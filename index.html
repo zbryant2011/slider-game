@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#161311" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Loot Lane" />
+    <meta
+      name="description"
+      content="Loot Lane: an arcade highway slider shooter with RPG loot tiers, random weapon affixes, and tactical upgrade gates."
+    />
+    <title>Loot Lane — Tactical Slider Looter-Shooter</title>
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  </head>
+  <body>
+    <main id="app" class="app-shell">
+      <div class="game-stage" id="game-stage">
+        <canvas id="game-canvas" aria-label="Loot Lane game canvas"></canvas>
+
+        <!-- Top Tactical HUD -->
+        <header class="hud-top hidden" id="hud-top">
+          <div class="hud-pill hud-wave">
+            <span class="hud-label">WAVE</span>
+            <span class="hud-val" id="hud-wave-val">1</span>
+          </div>
+          <div class="hud-progress-wrap">
+            <div class="hud-progress-meta">
+              <span id="hud-phase-label">HIGHWAY ASSAULT</span>
+              <span id="hud-score-val">0</span>
+            </div>
+            <div class="hud-progress-track">
+              <div class="hud-progress-fill" id="hud-progress-fill"></div>
+            </div>
+          </div>
+          <div class="hud-actions">
+            <button id="btn-mute" class="icon-btn" type="button" aria-label="Toggle sound" title="Toggle Sound">
+              🔊
+            </button>
+            <button id="btn-pause" class="icon-btn" type="button" aria-label="Pause game" title="Pause">
+              ❚❚
+            </button>
+          </div>
+        </header>
+
+        <!-- Compact Bottom Equipped Weapon & Squad Strip -->
+        <footer class="hud-bottom hidden" id="hud-bottom">
+          <div class="weapon-badge" id="weapon-badge" data-rarity="common">
+            <div class="weapon-rarity-bar" id="weapon-rarity-bar"></div>
+            <div class="weapon-info">
+              <div class="weapon-top-row">
+                <span class="weapon-name" id="weapon-name">Rusty Pulse Carbine</span>
+                <span class="weapon-dps" id="weapon-dps">28 DPS</span>
+              </div>
+              <div class="weapon-sub-row">
+                <span class="weapon-tier" id="weapon-tier">COMMON</span>
+                <span class="weapon-affix" id="weapon-affix">Standard Issue</span>
+              </div>
+            </div>
+          </div>
+          <div class="squad-chip" id="squad-chip">
+            <span class="squad-chip-label">SQUAD</span>
+            <span class="squad-chip-val" id="squad-val">1</span>
+          </div>
+        </footer>
+
+        <!-- Floating Loot Notification Toast -->
+        <div class="loot-toast hidden" id="loot-toast"></div>
+
+        <!-- Title / Start Overlay -->
+        <section class="overlay" id="overlay-start">
+          <div class="overlay-card start-card">
+            <div class="brand-emblem">
+              <span class="emblem-tag">HIGHWAY 09 // NO MICROTRANSACTIONS</span>
+              <h1>LOOT LANE</h1>
+              <p class="subtitle">Slide. Shoot Gates. Crack Crates. Roll Legendaries.</p>
+            </div>
+
+            <div class="how-to-grid">
+              <div class="how-item">
+                <span class="how-icon">👆</span>
+                <div>
+                  <strong>Slide to Steer</strong>
+                  <span>Drag anywhere left or right. Squad auto-fires ahead.</span>
+                </div>
+              </div>
+              <div class="how-item">
+                <span class="how-icon">⚡</span>
+                <div>
+                  <strong>Shoot Gates to Flip</strong>
+                  <span>Pump red gates green, or choose between upgrades &amp; enemies.</span>
+                </div>
+              </div>
+              <div class="how-item">
+                <span class="how-icon">📦</span>
+                <div>
+                  <strong>Crack Crates for Loot</strong>
+                  <span>Roll weapons across 5 RPG tiers with random affixes &amp; crits.</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="best-strip" id="start-best-strip">
+              <span>BEST WAVE <strong id="best-wave-val">0</strong></span>
+              <span>HIGH SCORE <strong id="best-score-val">0</strong></span>
+            </div>
+
+            <button id="btn-start" class="primary-btn" type="button">
+              DEPLOY SQUAD
+            </button>
+          </div>
+        </section>
+
+        <!-- Boss Loot Cache Draft Overlay (Pick 1 of 3 RPG Drops) -->
+        <section class="overlay hidden" id="overlay-draft">
+          <div class="overlay-card draft-card">
+            <span class="draft-kicker" id="draft-kicker">BOSS DEFEATED // WAVE 1 CLEAR</span>
+            <h2>CHOOSE LOOT CACHE</h2>
+            <p class="draft-sub">Pick 1 upgrade to carry into the next wave</p>
+            <div class="draft-choices" id="draft-choices"></div>
+          </div>
+        </section>
+
+        <!-- Pause Overlay -->
+        <section class="overlay hidden" id="overlay-pause">
+          <div class="overlay-card compact-card">
+            <h2>PAUSED</h2>
+            <div class="pause-stats" id="pause-stats"></div>
+            <div class="btn-stack">
+              <button id="btn-resume" class="primary-btn" type="button">RESUME RUN</button>
+              <button id="btn-restart-pause" class="secondary-btn" type="button">RESTART</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Game Over Overlay -->
+        <section class="overlay hidden" id="overlay-gameover">
+          <div class="overlay-card gameover-card">
+            <span class="gameover-kicker">SQUAD OVERRUN</span>
+            <h2>RUN COMPLETE</h2>
+            <div class="stats-grid" id="gameover-stats"></div>
+            <div class="final-weapon-box" id="gameover-weapon"></div>
+            <button id="btn-retry" class="primary-btn" type="button">DROP BACK IN</button>
+          </div>
+        </section>
+      </div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
