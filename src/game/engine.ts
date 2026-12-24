@@ -239,64 +239,123 @@ export class LootLaneEngine {
   };
 
   private bindInputs(): void {
+    const stageEl = this.canvas.parentElement ?? this.canvas;
+
     const clientXToWorldX = (clientX: number): number => {
       const rect = this.canvas.getBoundingClientRect();
       const norm = (clientX - rect.left) / Math.max(1, rect.width);
-      // Map slightly inside canvas edges to full road width so thumbs reach rails effortlessly
-      const roadPad = 0.08;
+      // Map the comfortable middle 74% of the screen to 100% of the highway width
+      // so one-handed thumb sweeps easily reach both left and right guardrails
+      const roadPad = 0.13;
       const roadNorm = (norm - roadPad) / (1 - roadPad * 2);
       return this.clampPlayerX(ROAD_LEFT + roadNorm * ROAD_W);
     };
 
-    const setFromClientX = (clientX: number) => {
-      this.targetX = clientXToWorldX(clientX);
+    const isInteractiveUi = (target: EventTarget | null): boolean => {
+      return target instanceof Element && Boolean(target.closest('button, .overlay:not(.hidden)'));
     };
 
-    this.canvas.addEventListener('pointerdown', (e) => {
-      this.audio.unlock();
-      if (this.state !== 'playing') return;
-      this.dragging = true;
-      setFromClientX(e.clientX);
-    });
-
-    window.addEventListener('pointermove', (e) => {
-      if (!this.dragging || this.state !== 'playing') return;
-      setFromClientX(e.clientX);
-    });
-
-    const stopDrag = () => {
-      this.dragging = false;
+    const moveToClientX = (clientX: number, instant = false) => {
+      const nextX = clientXToWorldX(clientX);
+      this.targetX = nextX;
+      if (instant) {
+        this.playerX = nextX;
+      }
     };
-    window.addEventListener('pointerup', stopDrag);
-    window.addEventListener('pointercancel', stopDrag);
-    window.addEventListener('blur', stopDrag);
 
-    // Explicit non-passive touch listeners so mobile Safari/Chrome never hijack horizontal slides
-    this.canvas.addEventListener(
+    // ---- Dedicated Touch Controller (non-passive, immune to pointercancel) ----
+    let activeTouchId: number | null = null;
+
+    stageEl.addEventListener(
       'touchstart',
       (e) => {
+        if (isInteractiveUi(e.target)) return;
         this.audio.unlock();
-        if (this.state !== 'playing' || e.touches.length === 0) return;
+        if (this.state !== 'playing' || e.changedTouches.length === 0) return;
         e.preventDefault();
+        const t = e.changedTouches[0];
+        activeTouchId = t.identifier;
         this.dragging = true;
-        setFromClientX(e.touches[0].clientX);
+        moveToClientX(t.clientX, false);
       },
       { passive: false }
     );
 
-    this.canvas.addEventListener(
+    window.addEventListener(
       'touchmove',
       (e) => {
         if (this.state !== 'playing' || e.touches.length === 0) return;
+        let t: Touch | null = null;
+        if (activeTouchId !== null) {
+          for (let i = 0; i < e.touches.length; i++) {
+            if (e.touches[i].identifier === activeTouchId) {
+              t = e.touches[i];
+              break;
+            }
+          }
+        }
+        if (!t && this.dragging) {
+          t = e.touches[0];
+          activeTouchId = t.identifier;
+        }
+        if (!t) return;
         e.preventDefault();
         this.dragging = true;
-        setFromClientX(e.touches[0].clientX);
+        // 1:1 instant thumb lock while actively sliding
+        moveToClientX(t.clientX, true);
       },
       { passive: false }
     );
 
-    this.canvas.addEventListener('touchend', stopDrag);
-    this.canvas.addEventListener('touchcancel', stopDrag);
+    const endTouch = (e: TouchEvent) => {
+      if (e.touches.length === 0) {
+        activeTouchId = null;
+        this.dragging = false;
+      } else if (activeTouchId !== null) {
+        let stillActive = false;
+        for (let i = 0; i < e.touches.length; i++) {
+          if (e.touches[i].identifier === activeTouchId) stillActive = true;
+        }
+        if (!stillActive) {
+          activeTouchId = e.touches[0].identifier;
+        }
+      }
+    };
+    window.addEventListener('touchend', endTouch);
+    window.addEventListener('touchcancel', endTouch);
+
+    // ---- Dedicated Mouse / Pen Pointer Controller ----
+    let mouseDown = false;
+
+    stageEl.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch' || isInteractiveUi(e.target)) return;
+      this.audio.unlock();
+      if (this.state !== 'playing') return;
+      e.preventDefault();
+      mouseDown = true;
+      this.dragging = true;
+      moveToClientX(e.clientX, false);
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch' || this.state !== 'playing') return;
+      if (!mouseDown && (e.buttons & 1) === 0) return;
+      mouseDown = true;
+      this.dragging = true;
+      moveToClientX(e.clientX, true);
+    });
+
+    const endMouse = (e?: PointerEvent) => {
+      if (e && e.pointerType === 'touch') return;
+      mouseDown = false;
+      if (activeTouchId === null) this.dragging = false;
+    };
+    window.addEventListener('pointerup', endMouse);
+    window.addEventListener('blur', () => {
+      mouseDown = false;
+      activeTouchId = null;
+      this.dragging = false;
+    });
 
     window.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') this.keys.left = true;
@@ -352,13 +411,12 @@ export class LootLaneEngine {
     this.roadScroll = (this.roadScroll + scrollSpeed * dt) % 80;
 
     // Keyboard movement fallback
-    const keySpeed = 440;
+    const keySpeed = 460;
     if (this.keys.left) this.targetX = this.clampPlayerX(this.targetX - keySpeed * dt);
     if (this.keys.right) this.targetX = this.clampPlayerX(this.targetX + keySpeed * dt);
 
-    // Ultra-snappy tracking so touch/mouse feels locked 1:1 with zero stiffness
-    const followRate = this.dragging ? 45 : 30;
-    this.playerX += (this.targetX - this.playerX) * Math.min(1, dt * followRate);
+    // Smooth rapid glide for tap-to-lane & keyboard (active thumb/mouse slides lock 1:1 immediately)
+    this.playerX += (this.targetX - this.playerX) * Math.min(1, dt * 36);
     this.playerX = this.clampPlayerX(this.playerX);
 
     if (this.muzzleFlashTimer > 0) this.muzzleFlashTimer -= dt;
