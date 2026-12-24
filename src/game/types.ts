@@ -81,6 +81,7 @@ export interface Enemy {
   hitFlash: number;
   wobblePhase: number;
   dropsLoot: boolean;
+  dead?: boolean;
 }
 
 export interface LootCrate {

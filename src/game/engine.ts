@@ -64,7 +64,6 @@ export class LootLaneEngine {
 
   // Input state
   private dragging = false;
-  private lastPointerX = 0;
   private keys = { left: false, right: false };
 
   // World & Wave state
@@ -116,8 +115,12 @@ export class LootLaneEngine {
     const tick = (now: number) => {
       const dt = Math.min((now - this.lastTs) / 1000, 0.05);
       this.lastTs = now;
-      this.update(dt);
-      this.render();
+      try {
+        this.update(dt);
+        this.render();
+      } catch (err) {
+        console.error('LootLane frame error:', err);
+      }
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
@@ -236,31 +239,64 @@ export class LootLaneEngine {
   };
 
   private bindInputs(): void {
-    const toWorldDeltaX = (clientDx: number): number => {
+    const clientXToWorldX = (clientX: number): number => {
       const rect = this.canvas.getBoundingClientRect();
-      return (clientDx / Math.max(1, rect.width)) * WORLD_W;
+      const norm = (clientX - rect.left) / Math.max(1, rect.width);
+      // Map slightly inside canvas edges to full road width so thumbs reach rails effortlessly
+      const roadPad = 0.08;
+      const roadNorm = (norm - roadPad) / (1 - roadPad * 2);
+      return this.clampPlayerX(ROAD_LEFT + roadNorm * ROAD_W);
+    };
+
+    const setFromClientX = (clientX: number) => {
+      this.targetX = clientXToWorldX(clientX);
     };
 
     this.canvas.addEventListener('pointerdown', (e) => {
       this.audio.unlock();
       if (this.state !== 'playing') return;
       this.dragging = true;
-      this.lastPointerX = e.clientX;
-      this.canvas.setPointerCapture(e.pointerId);
+      setFromClientX(e.clientX);
     });
 
-    this.canvas.addEventListener('pointermove', (e) => {
+    window.addEventListener('pointermove', (e) => {
       if (!this.dragging || this.state !== 'playing') return;
-      const dx = e.clientX - this.lastPointerX;
-      this.lastPointerX = e.clientX;
-      this.targetX = this.clampPlayerX(this.targetX + toWorldDeltaX(dx) * 1.18);
+      setFromClientX(e.clientX);
     });
 
     const stopDrag = () => {
       this.dragging = false;
     };
-    this.canvas.addEventListener('pointerup', stopDrag);
-    this.canvas.addEventListener('pointercancel', stopDrag);
+    window.addEventListener('pointerup', stopDrag);
+    window.addEventListener('pointercancel', stopDrag);
+    window.addEventListener('blur', stopDrag);
+
+    // Explicit non-passive touch listeners so mobile Safari/Chrome never hijack horizontal slides
+    this.canvas.addEventListener(
+      'touchstart',
+      (e) => {
+        this.audio.unlock();
+        if (this.state !== 'playing' || e.touches.length === 0) return;
+        e.preventDefault();
+        this.dragging = true;
+        setFromClientX(e.touches[0].clientX);
+      },
+      { passive: false }
+    );
+
+    this.canvas.addEventListener(
+      'touchmove',
+      (e) => {
+        if (this.state !== 'playing' || e.touches.length === 0) return;
+        e.preventDefault();
+        this.dragging = true;
+        setFromClientX(e.touches[0].clientX);
+      },
+      { passive: false }
+    );
+
+    this.canvas.addEventListener('touchend', stopDrag);
+    this.canvas.addEventListener('touchcancel', stopDrag);
 
     window.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') this.keys.left = true;
@@ -277,7 +313,7 @@ export class LootLaneEngine {
   }
 
   private clampPlayerX(x: number): number {
-    const margin = Math.min(54, 24 + Math.sqrt(this.squadCount) * 6);
+    const margin = Math.min(50, 22 + Math.sqrt(this.squadCount) * 5.5);
     return Math.max(ROAD_LEFT + margin, Math.min(ROAD_RIGHT - margin, x));
   }
 
@@ -316,12 +352,13 @@ export class LootLaneEngine {
     this.roadScroll = (this.roadScroll + scrollSpeed * dt) % 80;
 
     // Keyboard movement fallback
-    const keySpeed = 340;
+    const keySpeed = 440;
     if (this.keys.left) this.targetX = this.clampPlayerX(this.targetX - keySpeed * dt);
     if (this.keys.right) this.targetX = this.clampPlayerX(this.targetX + keySpeed * dt);
 
-    // Snappy exponential smoothing for crisp touch responsiveness
-    this.playerX += (this.targetX - this.playerX) * Math.min(1, dt * 22);
+    // Ultra-snappy tracking so touch/mouse feels locked 1:1 with zero stiffness
+    const followRate = this.dragging ? 45 : 30;
+    this.playerX += (this.targetX - this.playerX) * Math.min(1, dt * followRate);
     this.playerX = this.clampPlayerX(this.playerX);
 
     if (this.muzzleFlashTimer > 0) this.muzzleFlashTimer -= dt;
@@ -413,6 +450,7 @@ export class LootLaneEngine {
       const origin = troopers[idx];
 
       for (let p = 0; p < pellets; p++) {
+        if (this.bullets.length >= 240) break;
         const isCrit = Math.random() < critChance;
         const spreadOffset =
           pellets === 1
@@ -445,6 +483,8 @@ export class LootLaneEngine {
   }
 
   private updateBullets(dt: number): void {
+    let killedBoss = false;
+
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i];
       b.x += b.vx * dt;
@@ -505,10 +545,10 @@ export class LootLaneEngine {
         continue;
       }
 
-      // 3. Check Enemies
-      for (let ei = this.enemies.length - 1; ei >= 0; ei--) {
+      // 3. Check Enemies (deferred dead sweep prevents mid-loop array mutation crashes!)
+      for (let ei = 0; ei < this.enemies.length; ei++) {
         const e = this.enemies[ei];
-        if (b.hitIds.has(e.id)) continue;
+        if (!e || e.dead || e.hp <= 0 || b.hitIds.has(e.id)) continue;
         const dx = b.x - e.x;
         const dy = b.y - e.y;
         const hitR = e.radius + 7;
@@ -516,13 +556,13 @@ export class LootLaneEngine {
           b.hitIds.add(e.id);
           const mult = e.kind === 'boss' || e.kind === 'raider' ? 1 + b.bossBonus : 1;
           const finalDmg = Math.round(b.damage * mult);
-          this.hitEnemy(e, finalDmg, b.isCrit, b.x, b.y);
+          if (this.hitEnemy(e, finalDmg, b.isCrit, b.x, b.y)) killedBoss = true;
 
           if (b.splashRadius > 0) {
-            this.triggerSplash(b.x, b.y, b.splashRadius, Math.round(finalDmg * 0.6), e.id);
+            if (this.triggerSplash(b.x, b.y, b.splashRadius, Math.round(finalDmg * 0.6), e.id)) killedBoss = true;
           }
           if (b.chainCount > 0) {
-            this.triggerChainLightning(e, b.chainCount, Math.round(finalDmg * 0.55));
+            if (this.triggerChainLightning(e, b.chainCount, Math.round(finalDmg * 0.55))) killedBoss = true;
           }
 
           if (b.pierceLeft > 0) {
@@ -538,9 +578,17 @@ export class LootLaneEngine {
         this.bullets.splice(i, 1);
       }
     }
+
+    // Single safe sweep of all enemies killed this frame
+    this.enemies = this.enemies.filter((e) => !e.dead);
+
+    if (killedBoss && this.state === 'playing') {
+      this.triggerBossDraft();
+    }
   }
 
-  private hitEnemy(e: Enemy, dmg: number, isCrit: boolean, hitX: number, hitY: number): void {
+  private hitEnemy(e: Enemy, dmg: number, isCrit: boolean, hitX: number, hitY: number): boolean {
+    if (e.dead) return false;
     e.hp -= dmg;
     e.hitFlash = 0.085;
     if (isCrit && dmg > this.stats.highestCrit) {
@@ -551,11 +599,13 @@ export class LootLaneEngine {
     this.audio.playHit(isCrit);
 
     if (e.hp <= 0) {
-      this.killEnemy(e);
+      return this.killEnemy(e);
     }
+    return false;
   }
 
-  private triggerSplash(x: number, y: number, radius: number, splashDmg: number, ignoreId: number): void {
+  private triggerSplash(x: number, y: number, radius: number, splashDmg: number, ignoreId: number): boolean {
+    let killedBoss = false;
     this.rings.push({
       x,
       y,
@@ -565,22 +615,24 @@ export class LootLaneEngine {
       life: 0.22,
       maxLife: 0.22,
     });
-    for (let i = this.enemies.length - 1; i >= 0; i--) {
+    for (let i = 0; i < this.enemies.length; i++) {
       const target = this.enemies[i];
-      if (target.id === ignoreId || target.hp <= 0) continue;
+      if (!target || target.dead || target.id === ignoreId || target.hp <= 0) continue;
       const dist = Math.hypot(target.x - x, target.y - y);
       if (dist <= radius + target.radius) {
         target.hp -= splashDmg;
         target.hitFlash = 0.08;
         this.spawnDamageNumber(target.x, target.y - 10, splashDmg, false, '#fb923c');
         if (target.hp <= 0) {
-          this.killEnemy(target);
+          if (this.killEnemy(target)) killedBoss = true;
         }
       }
     }
+    return killedBoss;
   }
 
-  private triggerChainLightning(origin: Enemy, jumps: number, chainDmg: number): void {
+  private triggerChainLightning(origin: Enemy, jumps: number, chainDmg: number): boolean {
+    let killedBoss = false;
     const visited = new Set<number>([origin.id]);
     let currX = origin.x;
     let currY = origin.y;
@@ -589,7 +641,7 @@ export class LootLaneEngine {
       let best: Enemy | null = null;
       let bestDist = 135;
       for (const cand of this.enemies) {
-        if (cand.hp <= 0 || visited.has(cand.id)) continue;
+        if (!cand || cand.dead || cand.hp <= 0 || visited.has(cand.id)) continue;
         const d = Math.hypot(cand.x - currX, cand.y - currY);
         if (d < bestDist) {
           bestDist = d;
@@ -613,15 +665,15 @@ export class LootLaneEngine {
       currX = best.x;
       currY = best.y;
       if (best.hp <= 0) {
-        this.killEnemy(best);
+        if (this.killEnemy(best)) killedBoss = true;
       }
     }
+    return killedBoss;
   }
 
-  private killEnemy(e: Enemy): void {
-    const idx = this.enemies.indexOf(e);
-    if (idx === -1) return;
-    this.enemies.splice(idx, 1);
+  private killEnemy(e: Enemy): boolean {
+    if (e.dead) return false;
+    e.dead = true;
 
     this.stats.kills += 1;
     this.stats.score += e.score;
@@ -666,8 +718,9 @@ export class LootLaneEngine {
 
     if (isBoss) {
       this.spawnFloatingText(e.x, e.y, 'BOSS SLAIN!', '#fbbf24', 1.4, true);
-      this.triggerBossDraft();
+      return true;
     }
+    return false;
   }
 
   private damageGate(g: UpgradeGate, dmg: number): void {
@@ -1685,6 +1738,20 @@ export class LootLaneEngine {
     ctx.fillStyle = '#ffffff';
     const shieldStr = this.mods.armorShield > 0 ? ` 🛡${this.mods.armorShield}` : '';
     ctx.fillText(`x${this.squadCount}${shieldStr}`, this.playerX, badgeY);
+
+    // Subtle horizontal slider track so thumb/cursor tracking feels crisp & tactile
+    const railY = 698;
+    ctx.strokeStyle = 'rgba(245, 232, 210, 0.14)';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(ROAD_LEFT + 22, railY);
+    ctx.lineTo(ROAD_RIGHT - 22, railY);
+    ctx.stroke();
+
+    ctx.fillStyle = this.dragging ? '#f59e0b' : 'rgba(245, 158, 11, 0.72)';
+    this.roundRect(ctx, this.playerX - 18, railY - 4, 36, 8, 4);
+    ctx.fill();
     ctx.restore();
   }
 
