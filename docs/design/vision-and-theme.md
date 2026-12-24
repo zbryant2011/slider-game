@@ -52,5 +52,5 @@ Rather than dusty post-apocalyptic scrap, the visual identity blends **sleek, hi
 
 - [x] `core-loop.md` — Controls, bullet allocation (Flip-Gates/crates/hazards), attrition + Hero HP, per-node combat pacing, enemies, and bosses.
 - [x] `loot-and-rpg.md` — Hybrid squad (Trooper Pack + 4 Class Slots), mobile loot flow, rarity tiers, weapon archetypes, affixes, damage numbers, and deferred Elements.
+- [x] `../epics/phase-1-core-prototype.md` — **Phase 1 Implementation Epic** (`P1-1` through `P1-7`) for directing engineering agents through the playable vertical slice.
 - [ ] `phase-2-planning.md` — Draft notes for the Slay the Spire-style Highway Route Map, roguelite meta-progression, and deferred Phase 2+ features *(to be finalized after initial playtesting)*.
-- [ ] `roadmap.md` — Phased engineering backlog (Prototype → Vertical Slice → Full Loop), to be drafted alongside Phase 2 planning.
