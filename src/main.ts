@@ -4,6 +4,7 @@ import { initAutoUpdater } from './updater';
 import { RARITY_TABLE } from './game/config/weapons';
 import { BALANCE, DEFAULT_BALANCE_CONFIG } from './game/config/balance';
 import { BOSS_RELICS, DRONE_CONFIGS, WINGMAN_CONFIGS } from './game/config/classes';
+import { getEnemyLevel } from './game/config/encounters';
 import { MAP_NODE_META } from './game/config/map';
 import {
   generateChopShopInventory,
@@ -16,13 +17,16 @@ import {
   applyBossRelicToCampaign,
   applyCombatNodeResult,
   applyDraftOptionToCampaign,
+  applyPassiveAugmentStats,
   clearCampaignRun,
   createCampaignRun,
   loadCampaignRun,
   saveCampaignRun,
 } from './game/campaign';
 import {
+  createStarterWeaponForArchetype,
   generateSynthTerminalDraft,
+  generateWeapon,
   isAutoScrapWeapon,
   pickBossRelicChoices,
   rerollWeaponAffixes,
@@ -322,6 +326,8 @@ function boot(): void {
   const valSpread = getEl<HTMLElement>('dbg-val-spread');
   const sliderDmgMult = getEl<HTMLInputElement>('dbg-slider-dmgmult');
   const valDmgMult = getEl<HTMLElement>('dbg-val-dmgmult');
+  const sliderDensity = getEl<HTMLInputElement>('dbg-slider-density');
+  const valDensity = getEl<HTMLElement>('dbg-val-density');
   const sliderLaneSpeed = getEl<HTMLInputElement>('dbg-slider-lanespeed');
   const valLaneSpeed = getEl<HTMLElement>('dbg-val-lanespeed');
   const checkOnHit = getEl<HTMLInputElement>('dbg-check-onhit');
@@ -403,6 +409,9 @@ function boot(): void {
     sliderDmgMult.value = String(cfg.trooperDamageMult);
     valDmgMult.textContent = `${cfg.trooperDamageMult.toFixed(2)}x`;
 
+    sliderDensity.value = String(cfg.enemyDensityMult);
+    valDensity.textContent = `${cfg.enemyDensityMult.toFixed(2)}x`;
+
     sliderLaneSpeed.value = String(cfg.laneSpeedScale);
     valLaneSpeed.textContent = `${cfg.laneSpeedScale.toFixed(2)}x`;
 
@@ -430,7 +439,11 @@ function boot(): void {
     const meta = RARITY_TABLE[hud.weapon.rarity];
 
     // Top bar: Phase, Timer, Progress / Boss HP, Scrap
-    hudPhaseLabel.textContent = hud.phaseLabel;
+    const sectorTag = hud.sector >= 2 ? `S${hud.sector} OD` : `S${hud.sector}`;
+    const nodeShort = MAP_NODE_META[hud.nodeKind].shortLabel;
+    hudPhaseLabel.textContent = hud.bossActive
+      ? `${sectorTag} · BOSS LV.${hud.sector * 10}`
+      : `${sectorTag} D${hud.depth} · LV.${hud.enemyLevel} · ${nodeShort}`;
     hudTimerVal.textContent = formatTime(hud.elapsedSeconds);
     hudScrapVal.textContent = Math.floor(hud.runScrap).toLocaleString();
 
@@ -829,6 +842,12 @@ function boot(): void {
         if (runner.critChanceBonus > 0) {
           stats.push(`+${Math.round(runner.critChanceBonus * 100)}% CRIT`);
         }
+        if (runner.baseTrooperBonus && runner.baseTrooperBonus > 0) {
+          stats.push(`+${runner.baseTrooperBonus} BASE PACK`);
+        }
+        if (runner.gateFlipBonus && runner.gateFlipBonus > 0) {
+          stats.push(`+${Math.round(runner.gateFlipBonus * 100)}% GATE`);
+        }
 
         const card = document.createElement('div');
         card.className = `garage-item-card${selected ? ' is-selected' : ''}`;
@@ -1050,7 +1069,9 @@ function boot(): void {
       node.type === 'boss_interchange'
         ? `${meta.label.toUpperCase()} · FINALE`
         : `${meta.label.toUpperCase()} · D${node.row}`;
-    mapPreviewSub.textContent = meta.subtitle;
+    mapPreviewSub.textContent = meta.isCombat
+      ? `${meta.subtitle} · Hostiles Lv.${getEnemyLevel(node.row, activeCampaign?.sector ?? 1, node.type as CombatNodeKind)}`
+      : meta.subtitle;
 
     if (isInspectingLocked) {
       mapPreviewTag.textContent = node.cleared ? 'CLEARED' : 'FUTURE STOP';
@@ -1711,6 +1732,7 @@ function boot(): void {
         sector: result.sector,
         source: 'elite',
         lootGuard: campaign.lootGuard,
+        ownedAugmentIds: campaign.augmentIds,
       });
 
       options.forEach((opt) => {
@@ -1957,10 +1979,26 @@ function boot(): void {
     const critPct = Math.round(hud.critChanceTotal * 100);
     const effPwr =
       hud.veteranCount > 0 ? ` · ${hud.effectiveFirepowerTroopers.toFixed(1)} PWR` : '';
+    const nb = hud.nodeBuffs;
+    const nodeParts: string[] = [];
+    if (nb.damageAdd !== 0) {
+      nodeParts.push(`${nb.damageAdd > 0 ? '+' : ''}${Math.round(nb.damageAdd * 100)}% DMG`);
+    }
+    if (nb.fireRateAdd !== 0) {
+      nodeParts.push(`${nb.fireRateAdd > 0 ? '+' : ''}${Math.round(nb.fireRateAdd * 100)}% ROF`);
+    }
+    if (nb.critChanceAdd !== 0) {
+      nodeParts.push(`${nb.critChanceAdd > 0 ? '+' : ''}${Math.round(nb.critChanceAdd * 100)}% CRIT`);
+    }
+    const nodeGateLine =
+      nodeParts.length > 0
+        ? `NODE GATES (THIS STOP): <strong>${escapeHtml(nodeParts.join(' · '))}</strong>`
+        : 'NODE GATES: None yet (resets each stop)';
     pauseStats.innerHTML = `
       <div>SECTOR ${hud.sector} · DEPTH ${hud.depth} — <strong>${escapeHtml(hud.phaseLabel)}</strong></div>
       <div>PACK: <strong>x${hud.trooperCount}</strong> (BASE x${hud.baseStartingTroopers})${hud.veteranCount > 0 ? ` · ★${hud.veteranCount} Vet${effPwr}` : ''}</div>
       <div>TEAM DPS: <strong>${Math.round(hud.effectiveDps).toLocaleString()}</strong> (PACK: <strong>+${Math.round(hud.packDps).toLocaleString()}</strong>)</div>
+      <div>${nodeGateLine}</div>
       <div>CRIT: <strong>${critPct}%</strong> &nbsp;|&nbsp; SCRAP: <strong>⚙ ${Math.floor(hud.runScrap)}</strong></div>
       <div>SHD: <strong>${Math.ceil(hud.heroShield)}/${Math.round(hud.heroMaxShield)}</strong> &nbsp;|&nbsp; HP: <strong>${Math.ceil(hud.heroHp)}/${Math.round(hud.heroMaxHp)}</strong></div>
     `;
@@ -2235,6 +2273,127 @@ function boot(): void {
     launchDevCombatNode('boss_interchange');
   });
 
+  function launchBalancePreset(preset: 'd1' | 'd5' | 'd10_boss' | 's2_d5'): void {
+    const installAugs = (campaign: CampaignRunState, ids: string[]) => {
+      for (const id of ids) {
+        const { baseTrooperAdd } = applyPassiveAugmentStats(campaign.mods, id);
+        campaign.heroMaxHp = campaign.mods.heroMaxHp;
+        campaign.heroMaxShield = campaign.mods.heroMaxShield;
+        campaign.heroHp = campaign.heroMaxHp;
+        if (baseTrooperAdd > 0) campaign.baseStartingTroopers += baseTrooperAdd;
+        if (!campaign.augmentIds.includes(id)) campaign.augmentIds.push(id);
+      }
+    };
+
+    let campaign: CampaignRunState;
+    let nodeKind: CombatNodeKind = 'highway_clash';
+    let label = '';
+
+    if (preset === 'd1') {
+      campaign = createCampaignRun({
+        runnerId: 'street_runner',
+        weapon: createStarterWeaponForArchetype('pulse_repeater'),
+        baseStartingTroopers: 3,
+        gateFlipAdd: 0.1,
+      });
+      campaign.sector = 1;
+      campaign.depth = 1;
+      label = 'PRESET: D1 START (LV.1)';
+    } else if (preset === 'd5') {
+      campaign = createCampaignRun({
+        runnerId: 'street_runner',
+        weapon: generateWeapon({ depth: 5, sector: 1, forcedRarity: 'rare' }),
+        wingmen: [{ id: 'vanguard_bruiser', level: 2 }],
+        drones: [{ id: 'tesla_sentinel', level: 1 }],
+        baseStartingTroopers: 4,
+        startingScrap: 150,
+      });
+      installAugs(campaign, ['squad_overclock', 'aegis_hull']);
+      campaign.sector = 1;
+      campaign.depth = 5;
+      label = 'PRESET: D5 MID (LV.5)';
+    } else if (preset === 'd10_boss') {
+      campaign = createCampaignRun({
+        runnerId: 'street_runner',
+        weapon: generateWeapon({ depth: 10, sector: 1, forcedRarity: 'epic' }),
+        wingmen: [
+          { id: 'vanguard_bruiser', level: 2 },
+          { id: 'breacher_mech', level: 2 },
+        ],
+        drones: [
+          { id: 'lockon_sniper', level: 2 },
+          { id: 'gate_hacker', level: 2 },
+        ],
+        baseStartingTroopers: 5,
+        startingScrap: 300,
+      });
+      installAugs(campaign, ['overcrit_optics', 'squad_overclock', 'vault_buster_core', 'aegis_hull']);
+      campaign.sector = 1;
+      campaign.depth = 10;
+      nodeKind = 'boss_interchange';
+      label = 'PRESET: D10 BOSS (LV.10)';
+    } else {
+      campaign = createCampaignRun({
+        runnerId: 'street_runner',
+        weapon: generateWeapon({ depth: 5, sector: 2, forcedRarity: 'legendary' }),
+        wingmen: [
+          { id: 'vanguard_bruiser', level: 3 },
+          { id: 'heavy_gunner', level: 3 },
+        ],
+        drones: [
+          { id: 'lockon_sniper', level: 3 },
+          { id: 'tesla_sentinel', level: 3 },
+        ],
+        baseStartingTroopers: 5,
+        startingScrap: 500,
+      });
+      installAugs(campaign, [
+        'overcrit_optics',
+        'twin_capacitor',
+        'squad_overclock',
+        'vault_buster_core',
+        'aegis_hull',
+      ]);
+      applyBossRelicToCampaign(campaign, 'barracks_uplink');
+      campaign.sector = 2;
+      campaign.depth = 5;
+      label = 'PRESET: S2 OVERDRIVE (LV.15)';
+    }
+
+    activeCampaign = campaign;
+    sliderDepth.value = String(campaign.depth);
+    valDepth.textContent = String(campaign.depth);
+    selectSector.value = String(campaign.sector);
+    pendingNodeId = null;
+    lastWeaponAffixKey = '';
+    lastSlotsKey = '';
+    saveCampaignRun(campaign);
+    refreshResumeButton();
+    engine.audio.unlock();
+    setDebugOpen(false);
+    hideAllOverlays();
+    hudTop.classList.remove('hidden');
+    hudBottom.classList.remove('hidden');
+    lastTrooperCount = campaign.baseStartingTroopers;
+    lastVeteranCount = 0;
+    squadChip.classList.remove('is-gain', 'is-vet-burst');
+    engine.startCombatNode(campaign, {
+      nodeKind,
+      depth: campaign.depth,
+      sector: campaign.sector,
+    });
+    showToast(label, '#22d3ee');
+  }
+
+  Array.from(debugPanel.querySelectorAll<HTMLButtonElement>('[data-balance-preset]')).forEach(
+    (btn) => {
+      btn.addEventListener('click', () => {
+        const preset = btn.dataset.balancePreset as 'd1' | 'd5' | 'd10_boss' | 's2_d5' | undefined;
+        if (preset) launchBalancePreset(preset);
+      });
+    }
+  );
+
   sliderDepth.addEventListener('input', () => {
     valDepth.textContent = sliderDepth.value;
   });
@@ -2339,6 +2498,12 @@ function boot(): void {
     const val = Number(sliderDmgMult.value);
     valDmgMult.textContent = `${val.toFixed(2)}x`;
     applyBalancePatch({ trooperDamageMult: val });
+  });
+
+  sliderDensity.addEventListener('input', () => {
+    const val = Number(sliderDensity.value);
+    valDensity.textContent = `${val.toFixed(2)}x`;
+    applyBalancePatch({ enemyDensityMult: val });
   });
 
   sliderLaneSpeed.addEventListener('input', () => {

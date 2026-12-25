@@ -26,6 +26,8 @@ import {
   DEPTH_BAND_RARITY_WEIGHTS,
   DROP_SOURCE_MODIFIERS,
   ENCOUNTER_FLOOR_CAP,
+  getBonusPelletsForRank,
+  getMultishotDamageScale,
   LOOT_ANTI_DROUGHT,
   LOOT_LUCK_RARITY_SCALING,
   MAX_MAP_DEPTH,
@@ -93,6 +95,7 @@ export interface SynthDraftContext {
   sector?: number; // default 1
   source?: DropSource; // what opened the terminal (vault / elite / standard)
   lootGuard?: LootDroughtState | null;
+  ownedAugmentIds?: string[];
 }
 
 const ARCHETYPE_BASE_BADGES: Record<WeaponArchetypeId, [string, string]> = {
@@ -350,21 +353,26 @@ export function simulateRarityRolls(
  * Supports >100% crit chance (Overcrit tier adds an additional (critMult - 1) tier).
  */
 export function computeWeaponDps(w: Weapon): number {
+  const basePellets = WEAPON_ARCHETYPES[w.archetype].pellets;
+  const pelletScale = getMultishotDamageScale(basePellets, w.pellets);
   const critClamped = Math.max(0, w.critChance);
   const normalCritTier = Math.min(1, critClamped);
   const overcritTier = Math.max(0, critClamped - 1);
-  const critFactor = 1 + normalCritTier * (w.critMult - 1) + overcritTier * (w.critMult - 1);
+  const critFactor = 1 + normalCritTier * (w.critMult - 1) + overcritTier * (w.critMult * 0.5);
 
   const pierceBonus = w.pierce * 0.12 + (w.piercesShields ? 0.06 : 0);
-  const blastBonus = w.blastRadius > 0 ? 0.14 + Math.min(0.24, w.blastRadius / 260) : 0;
+  const blastBonus = w.blastRadius > 0 ? 0.22 + Math.min(0.24, w.blastRadius / 240) : 0;
+  const archetypeBonus =
+    w.archetype === 'arc_coil' ? 0.34 : w.archetype === 'ricochet_disc' ? 0.28 : 0;
   const vaultBonus = Math.max(0, w.vaultBreakerMult - 1) * 0.18;
   const gateBonus = Math.max(0, w.gateFlipMult - 1) * 0.14;
   const squadBonus = Math.max(0, w.squadFireRateBonus) * 0.22;
   const legendaryBonus = w.legendaryHook ? 0.28 : 0;
 
-  const utilityBonus = 1 + pierceBonus + blastBonus + vaultBonus + gateBonus + squadBonus + legendaryBonus;
+  const utilityBonus =
+    1 + pierceBonus + blastBonus + archetypeBonus + vaultBonus + gateBonus + squadBonus + legendaryBonus;
 
-  return Math.round(w.damage * w.pellets * w.fireRate * critFactor * utilityBonus);
+  return Math.round(w.damage * pelletScale * w.pellets * w.fireRate * critFactor * utilityBonus);
 }
 
 /**
@@ -434,7 +442,7 @@ function applyAffixToWeapon(weapon: Weapon, affixCfg: AffixConfig, value: number
       weapon.critMult = round2(weapon.critMult + value / 100);
       break;
     case 'multishot':
-      weapon.pellets += value;
+      weapon.pellets += getBonusPelletsForRank(WEAPON_ARCHETYPES[weapon.archetype].pellets, value);
       if (weapon.archetype === 'volt_rail_lance') {
         weapon.spreadRad = Math.max(weapon.spreadRad, 0.032);
       } else {
@@ -527,7 +535,7 @@ export function generateWeapon(options?: GenerateWeaponOptions): Weapon {
   const powerLevel =
     options?.powerLevel !== undefined
       ? Math.max(0, options.powerLevel)
-      : Math.max(0, (depth - 1) * 0.25 + (sector - 1) * 2.0);
+      : Math.max(0, (depth - 1) * 0.2 + (sector - 1) * 1.8);
   const lootLuckBonus = options?.lootLuckBonus ?? 0;
   const rarity =
     options?.forcedRarity ??
@@ -543,7 +551,7 @@ export function generateWeapon(options?: GenerateWeaponOptions): Weapon {
   const rarityIdx = RARITY_ORDER.indexOf(rarity);
 
   const level = Math.max(1, Math.round(powerLevel) + 1);
-  const powerScale = 1 + powerLevel * 0.22;
+  const powerScale = 1 + powerLevel * 0.16;
   const variance = 0.94 + Math.random() * 0.14;
 
   const baseDamage = Math.max(4, round1(cfg.baseDamage * meta.damageMult * powerScale * variance));
@@ -657,9 +665,11 @@ function makeDroneCard(droneId: DroneId, existing?: DroneSlot): DraftOption {
     const statsCfg = cfg.levelStats[nextLv];
     const isOverdrive = nextLv === 3;
     const secondStat =
-      statsCfg.luckBonus > 0
-        ? `+${Math.round(statsCfg.luckBonus * 100)}% LOOT LUCK`
-        : `${Math.round(statsCfg.damage * statsCfg.fireRate)} ZAP DPS`;
+      droneId === 'gate_hacker'
+        ? `${statsCfg.damage}% GATE HACK`
+        : statsCfg.luckBonus > 0
+          ? `+${Math.round(statsCfg.luckBonus * 100)}% LOOT LUCK`
+          : `${Math.round(statsCfg.damage * statsCfg.fireRate)} ZAP DPS`;
     return {
       id: `draft-${draftUid++}`,
       kind: 'drone',
@@ -676,9 +686,11 @@ function makeDroneCard(droneId: DroneId, existing?: DroneSlot): DraftOption {
 
   const lv1 = cfg.levelStats[1];
   const secondStat =
-    lv1.luckBonus > 0
-      ? `+${Math.round(lv1.luckBonus * 100)}% LOOT LUCK`
-      : `${Math.round(lv1.damage * lv1.fireRate)} ZAP DPS`;
+    droneId === 'gate_hacker'
+      ? `${lv1.damage}% GATE HACK`
+      : lv1.luckBonus > 0
+        ? `+${Math.round(lv1.luckBonus * 100)}% LOOT LUCK`
+        : `${Math.round(lv1.damage * lv1.fireRate)} ZAP DPS`;
   return {
     id: `draft-${draftUid++}`,
     kind: 'drone',
@@ -792,7 +804,9 @@ function pickAugmentOption(
   preferHighTier: boolean,
   legendaryOnly = false
 ): { option: DraftOption; key: string } | null {
-  const available = getActiveAugmentPool().filter((a) => !usedKeys.has(`augment:${a.id}`));
+  const activePool = getActiveAugmentPool();
+  const unowned = activePool.filter((a) => !usedKeys.has(`augment:${a.id}`));
+  const available = unowned.length > 0 ? unowned : activePool;
   if (available.length === 0) return null;
 
   if (legendaryOnly) {
@@ -863,6 +877,11 @@ export function generateSynthTerminalDraft(ctx: SynthDraftContext): DraftOption[
   const preferHighTier = getDepthBand(depth, sector) !== 'early';
   const cards: DraftOption[] = [];
   const usedKeys = new Set<string>();
+  if (ctx.ownedAugmentIds) {
+    for (const id of ctx.ownedAugmentIds) {
+      usedKeys.add(`augment:${id}`);
+    }
+  }
 
   const pushEntry = (entry: { option: DraftOption; key: string } | null): boolean => {
     if (!entry || usedKeys.has(entry.key)) return false;
@@ -976,7 +995,7 @@ export function rerollWeaponAffixes(weapon: Weapon): Weapon {
   const meta = RARITY_TABLE[weapon.rarity];
   const rarityIdx = RARITY_ORDER.indexOf(weapon.rarity);
   const powerLevel = Math.max(0, weapon.level - 1);
-  const powerScale = 1 + powerLevel * 0.22;
+  const powerScale = 1 + powerLevel * 0.16;
 
   const next: Weapon = {
     ...weapon,

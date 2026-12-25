@@ -49,6 +49,7 @@ export interface CreateCampaignOptions {
   rerollCharges?: number;
   lootLuckAdd?: number;
   critChanceAdd?: number;
+  gateFlipAdd?: number;
 }
 
 /** Creates a fresh persistent CampaignRunState ready for Sector 1, Depth 1. */
@@ -62,6 +63,7 @@ export function createCampaignRun(options?: CreateCampaignOptions): CampaignRunS
   mods.heroMaxShield = heroMaxShield;
   if (options?.lootLuckAdd) mods.lootLuckAdd += options.lootLuckAdd;
   if (options?.critChanceAdd) mods.critChanceAdd += options.critChanceAdd;
+  if (options?.gateFlipAdd) mods.gateFlipMult = Number((mods.gateFlipMult + options.gateFlipAdd).toFixed(2));
 
   const wingmen = (options?.wingmen ?? []).slice(0, 2).map((w, idx) => ({
     id: w.id,
@@ -161,22 +163,24 @@ export function clearCampaignRun(): void {
 export function applyPassiveAugmentStats(
   mods: PlayerMods,
   augmentId: string
-): { healHp: number; healShield: number; bonusTroopers: number } {
+): { healHp: number; healShield: number; bonusTroopers: number; baseTrooperAdd: number } {
   let healHp = 0;
   let healShield = 0;
   let bonusTroopers = 0;
+  let baseTrooperAdd = 0;
 
   switch (augmentId) {
     case 'overcrit_optics':
-      mods.critChanceAdd += 0.35;
-      mods.critDamageAdd += 0.45;
+      mods.critChanceAdd += 0.25;
+      mods.critDamageAdd += 0.35;
       break;
     case 'twin_capacitor':
       mods.extraPellets += 1;
-      mods.fireRateMult = Number((mods.fireRateMult + 0.15).toFixed(2));
+      mods.fireRateMult = Number((mods.fireRateMult + 0.1).toFixed(2));
       break;
     case 'synth_drop_pod':
-      bonusTroopers = 8;
+      baseTrooperAdd = 2;
+      bonusTroopers = 6;
       healShield = mods.heroMaxShield;
       break;
     case 'squad_overclock':
@@ -206,12 +210,12 @@ export function applyPassiveAugmentStats(
       mods.fireRateMult = Number((mods.fireRateMult + 0.22).toFixed(2));
       break;
     case 'prism_crit_amp':
-      mods.critChanceAdd += 0.25;
-      mods.critDamageAdd += 0.65;
+      mods.critChanceAdd += 0.2;
+      mods.critDamageAdd += 0.45;
       break;
   }
 
-  return { healHp, healShield, bonusTroopers };
+  return { healHp, healShield, bonusTroopers, baseTrooperAdd };
 }
 
 /**
@@ -238,6 +242,7 @@ export function applyCombatNodeResult(
     heroMaxShield: campaign.heroMaxShield,
   };
   campaign.runScrap = Math.max(0, Math.round(result.runScrap));
+  campaign.baseStartingTroopers = Math.max(1, Math.round(result.baseStartingTroopers));
   campaign.lootGuard = { ...result.lootGuard };
 
   campaign.totals.kills += result.stats.kills;
@@ -287,9 +292,12 @@ export function applyDraftOptionToCampaign(
       campaign.drones.push({ id: option.droneId, level: 1, slotIndex });
     }
   } else if (option.kind === 'augment' && option.augmentId) {
-    const { healHp } = applyPassiveAugmentStats(campaign.mods, option.augmentId);
+    const { healHp, baseTrooperAdd } = applyPassiveAugmentStats(campaign.mods, option.augmentId);
     campaign.heroMaxHp = campaign.mods.heroMaxHp;
     campaign.heroMaxShield = campaign.mods.heroMaxShield;
+    if (baseTrooperAdd > 0) {
+      campaign.baseStartingTroopers += baseTrooperAdd;
+    }
     if (healHp > 0) {
       campaign.heroHp = Math.min(campaign.heroMaxHp, campaign.heroHp + healHp);
     }
@@ -327,8 +335,8 @@ export function applyBossRelicToCampaign(campaign: CampaignRunState, relicId: st
       break;
     }
     case 'overcrit_engine':
-      campaign.mods.critChanceAdd = Number((campaign.mods.critChanceAdd + 0.25).toFixed(2));
-      campaign.mods.critDamageAdd = Number((campaign.mods.critDamageAdd + 0.6).toFixed(2));
+      campaign.mods.critChanceAdd = Number((campaign.mods.critChanceAdd + 0.22).toFixed(2));
+      campaign.mods.critDamageAdd = Number((campaign.mods.critDamageAdd + 0.45).toFixed(2));
       break;
     case 'hyper_ammo_forge':
       campaign.mods.extraPellets += 1;

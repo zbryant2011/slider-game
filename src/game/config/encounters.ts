@@ -1,4 +1,4 @@
-import type { CombatNodeKind, EnemyKind, GateKind, Rarity } from '../types';
+import type { CombatNodeKind, EnemyKind, EnemyTier, GateKind, Rarity } from '../types';
 
 export interface EnemyArchetypeConfig {
   kind: EnemyKind;
@@ -19,13 +19,13 @@ export const ENEMY_CONFIGS: Record<EnemyKind, EnemyArchetypeConfig> = {
   swarm_runner: {
     kind: 'swarm_runner',
     name: 'Swarm Runner',
-    baseHp: 32,
+    baseHp: 28,
     baseShieldHp: 0,
     speedY: 88,
     radius: 17,
     trooperDamage: 1,
     heroDamage: 10,
-    scrapReward: 4,
+    scrapReward: 3,
     score: 35,
     primaryColor: '#ff2e63',
     accentColor: '#ff9a3c',
@@ -130,18 +130,18 @@ export const GATE_TEMPLATES: Record<GateKind, GateTemplate> = {
   },
   fire_rate: {
     kind: 'fire_rate',
-    startMin: -15,
+    startMin: -10,
     startMax: -5,
     step: 5,
-    maxValue: 30,
+    maxValue: 20,
     dpsChargeSeconds: 0.42,
   },
   damage: {
     kind: 'damage',
-    startMin: -15,
+    startMin: -10,
     startMax: -5,
     step: 5,
-    maxValue: 35,
+    maxValue: 20,
     dpsChargeSeconds: 0.44,
   },
   crit_chance: {
@@ -149,7 +149,7 @@ export const GATE_TEMPLATES: Record<GateKind, GateTemplate> = {
     startMin: -10,
     startMax: 0,
     step: 5,
-    maxValue: 35,
+    maxValue: 20,
     dpsChargeSeconds: 0.44,
   },
 };
@@ -615,8 +615,207 @@ export const OVERCLOCK_CONFIG = {
   gateBonus: {
     troopers: 3,
     troopers_mult: 4,
-    fire_rate: 10,
-    damage: 10,
-    crit_chance: 10,
+    fire_rate: 8,
+    damage: 8,
+    crit_chance: 8,
   } as Record<GateKind, number>,
 };
+
+// ==================== ENEMY LEVELS, DETERMINISTIC SCALING & DENSITY ====================
+
+export interface ScaledEnemyStats {
+  hp: number;
+  shieldHp: number;
+  speedY: number;
+  trooperDamage: number;
+  heroDamage: number;
+  scrapReward: number;
+}
+
+export interface WaveDensityProfile {
+  level: number;
+  runnersPerWave: number;
+  maxActiveEnemies: number;
+  fillerInterval: number;
+  dualLaneChance: number;
+  picketChance: number;
+  picketCount: number;
+  overchargedChance: number;
+}
+
+/** Explicit Enemy Level derived from sector, depth, node kind, and optional wave offset. */
+export function getEnemyLevel(
+  depth: number,
+  sector: number,
+  nodeKind: CombatNodeKind,
+  offset = 0
+): number {
+  const s = Math.max(1, Math.round(sector));
+  const d = Math.max(1, Math.min(10, Math.round(depth)));
+  const base = (s - 1) * 10 + d;
+  const nodeOffset =
+    nodeKind === 'vault_heist'
+      ? -1
+      : nodeKind === 'elite_convoy' || nodeKind === 'boss_interchange'
+        ? 1
+        : 0;
+  return Math.max(1, base + nodeOffset + offset);
+}
+
+/** Visual silhouette/threat tier from Enemy Level. */
+export function getEnemyTier(level: number): EnemyTier {
+  if (level <= 3) return 'standard';
+  if (level <= 7) return 'armored';
+  if (level <= 12) return 'overcharged';
+  return 'apex';
+}
+
+/** Smooth 3-phase level multiplier (faster S1 D1–5 ramp, smooth S1 D6–10 taper, steady S2+ OD taper). */
+export function getEnemyLevelHpMult(level: number, rateS1: number, rateS2: number): number {
+  const lv = Math.max(1, level);
+  const earlySteps = Math.min(4, Math.max(0, lv - 1));
+  const lateS1Steps = Math.min(5, Math.max(0, lv - 5));
+  const odSteps = Math.max(0, lv - 10);
+  const midRate = (rateS1 + rateS2) / 2;
+  return (
+    Math.pow(rateS1, earlySteps) *
+    Math.pow(midRate, lateS1Steps) *
+    Math.pow(rateS2, odSteps)
+  );
+}
+
+/** Deterministic anti-meat-shield enemy stats (zero hidden teamDps rubber-banding). */
+export function getEnemyStatsForLevel(
+  kind: EnemyKind,
+  level: number,
+  isEliteVariant = false
+): ScaledEnemyStats {
+  const cfg = ENEMY_CONFIGS[kind];
+  const lv = Math.max(1, Math.round(level));
+  let hpBase = cfg.baseHp;
+  let shieldBase = cfg.baseShieldHp;
+  let hpRateS1 = 1.28;
+  let hpRateS2 = 1.13;
+
+  switch (kind) {
+    case 'swarm_runner':
+      hpBase = 28;
+      hpRateS1 = 1.28;
+      hpRateS2 = 1.13;
+      break;
+    case 'bomb_bot':
+      hpBase = 42;
+      hpRateS1 = 1.28;
+      hpRateS2 = 1.13;
+      break;
+    case 'lane_sniper':
+      hpBase = 74;
+      hpRateS1 = 1.46;
+      hpRateS2 = 1.13;
+      break;
+    case 'barrier_bruiser':
+      hpBase = 115;
+      shieldBase = 75;
+      hpRateS1 = 1.48;
+      hpRateS2 = 1.13;
+      break;
+    case 'mini_boss':
+      hpBase = 1350;
+      shieldBase = 420;
+      hpRateS1 = 1.46;
+      hpRateS2 = 1.13;
+      break;
+    case 'loot_speeder':
+      hpBase = 520;
+      shieldBase = 0;
+      hpRateS1 = 1.5;
+      hpRateS2 = 1.13;
+      break;
+  }
+
+  const hpMult = getEnemyLevelHpMult(lv, hpRateS1, hpRateS2);
+  const eliteMult = isEliteVariant ? 1.65 : 1.0;
+  const speedScale = 1 + Math.min(0.28, (lv - 1) * 0.016);
+  const heroDmgScale = 1 + Math.min(0.85, (lv - 1) * 0.038);
+  const scrapScale = 1 + Math.min(0.9, (lv - 1) * 0.055);
+
+  return {
+    hp: Math.round(hpBase * hpMult * eliteMult),
+    shieldHp: Math.round(shieldBase * hpMult * (isEliteVariant ? 1.3 : 1)),
+    speedY: cfg.speedY * speedScale,
+    trooperDamage: cfg.trooperDamage + (lv >= 11 && cfg.trooperDamage >= 2 ? 1 : 0),
+    heroDamage: Math.round(cfg.heroDamage * heroDmgScale),
+    scrapReward: Math.round(cfg.scrapReward * scrapScale) + (isEliteVariant ? 4 : 0),
+  };
+}
+
+/** Smooth target DPS baseline for hybrid Gate/Crate scaling and Boss HP tuning. */
+export function getExpectedDepthDps(depth: number, sector: number): number {
+  const s = Math.max(1, Math.round(sector));
+  const d = Math.max(1, Math.min(10, Math.round(depth)));
+  const lv = (s - 1) * 10 + d;
+  return Math.round(240 * getEnemyLevelHpMult(lv, 1.54, 1.13));
+}
+
+/** Deterministic Sector Boss HP split targeting ~19-24s for an average Depth 10 build. */
+export function getSectorBossHpForSector(sector: number): {
+  totalHp: number;
+  hullHp: number;
+  turretHp: number;
+  armorHp: number;
+  coreHp: number;
+  laserDamage: number;
+  level: number;
+} {
+  const s = Math.max(1, Math.round(sector));
+  const totalHp = Math.round(getExpectedDepthDps(10, s) * 19);
+  const hullHp = Math.round(totalHp * 0.38);
+  const turretHp = Math.round(totalHp * 0.12);
+  const armorHp = Math.round(totalHp * 0.16);
+  const coreHp = Math.max(1, totalHp - hullHp - turretHp * 2 - armorHp);
+  return {
+    totalHp,
+    hullHp,
+    turretHp,
+    armorHp,
+    coreHp,
+    laserDamage: Math.round(24 * (1 + (s - 1) * 0.35)),
+    level: s * 10,
+  };
+}
+
+/** Density-first wave cadence, active enemy cap, and multi-lane surge scaling by level. */
+export function getWaveDensityProfile(
+  depth: number,
+  sector: number,
+  nodeKind: CombatNodeKind
+): WaveDensityProfile {
+  const lv = getEnemyLevel(depth, sector, nodeKind);
+  const baseRunners = 5 + (lv - 1) * 1.15;
+  const nodeRunnerMult =
+    nodeKind === 'vault_heist' ? 0.65 : nodeKind === 'elite_convoy' ? 1.12 : 1.0;
+  const runnersPerWave = Math.max(3, Math.round(baseRunners * nodeRunnerMult));
+  const maxActiveEnemies = Math.min(76, Math.round(24 + (lv - 1) * 3.1));
+  const baseInterval = Math.max(2.0, 4.4 - (lv - 1) * 0.14);
+  const fillerInterval = Number(
+    Math.max(
+      1.85,
+      baseInterval + (nodeKind === 'vault_heist' ? 0.9 : nodeKind === 'elite_convoy' ? -0.2 : 0)
+    ).toFixed(2)
+  );
+  const dualLaneChance = lv < 5 ? 0 : lv < 8 ? 0.35 : lv < 11 ? 0.52 : 0.7;
+  const picketChance = Math.min(0.88, 0.45 + (lv - 1) * 0.04);
+  const picketCount = lv <= 2 ? 2 : lv <= 6 ? 3 : lv <= 11 ? 4 : 5;
+  const overchargedChance = lv < 6 ? 0 : Math.min(0.26, (lv - 5) * 0.03);
+
+  return {
+    level: lv,
+    runnersPerWave,
+    maxActiveEnemies,
+    fillerInterval,
+    dualLaneChance,
+    picketChance,
+    picketCount,
+    overchargedChance,
+  };
+}

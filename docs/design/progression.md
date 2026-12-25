@@ -32,7 +32,8 @@ Runs unfold across a **Slay the Spire-style branching highway network** rendered
 To preserve **both** the addictive per-node squad multiplication rush *and* persistent roguelite build identity:
 
 ### Resets Every Node (The Ramp)
-- **Active Trooper Pack:** Resets at the start of every combat node to the player's **`baseStartingTroopers`** (starts at `2` in a fresh run).
+- **Active Trooper Pack:** Resets at the start of every combat node to the player's **`baseStartingTroopers`** (starts at `2` baseline, `3` for Street Runner).
+- **Per-Node Flip-Gate Stat Buffs (`+DMG`, `+ROF`, `+CRIT`):** Reset at every combat node start alongside Active Troopers so mid-node ramps stay crisp without runaway cross-node DPS inflation across all 10 rows and Overdrive sectors.
 - Every node recreates the exciting `2 → 8 → 20 → x2` Trooper growth curve without unbounded 500-trooper snowballing across a Zone.
 
 ### Persists Across All Nodes in the Run (Your Identity)

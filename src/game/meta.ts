@@ -219,7 +219,11 @@ export function buildCampaignOptionsFromGarage(profile: GarageProfile): CreateCa
     heroMaxHp: runner.heroMaxHp,
     heroMaxShield: runner.heroMaxShield,
     critChanceAdd: runner.critChanceBonus,
-    baseStartingTroopers: BALANCE.startingTroopers + (profile.upgrades.squad_barracks ?? 0),
+    gateFlipAdd: runner.gateFlipBonus ?? 0,
+    baseStartingTroopers:
+      BALANCE.startingTroopers +
+      (runner.baseTrooperBonus ?? 0) +
+      (profile.upgrades.squad_barracks ?? 0),
     startingScrap: (profile.upgrades.starting_scrap ?? 0) * 30,
     rerollCharges: profile.upgrades.reroll_chip ?? 0,
     lootLuckAdd: (profile.upgrades.signal_scrambler ?? 0) * 0.04,

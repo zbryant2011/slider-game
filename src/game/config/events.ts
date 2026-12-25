@@ -149,9 +149,10 @@ export const GLITCH_SIGNAL_EVENTS: GlitchSignalEvent[] = [
       {
         label: 'Blind +1 Tier Prototype Swap',
         gainText: '+1 TIER (MIN RARE)',
-        costText: 'RANDOM ARCHETYPE',
+        costText: '-35 SCRAP · RANDOM',
         detail: 'Replaces equipped gun with a fresh higher-rarity roll.',
         riskTone: 'gamble',
+        scrapCost: 35,
       },
       {
         label: 'Reforge Current Affixes',
@@ -213,16 +214,17 @@ export const GLITCH_SIGNAL_EVENTS: GlitchSignalEvent[] = [
       {
         label: 'Compile Pierce Firmware',
         gainText: '+1 HERO PIERCE',
-        costText: 'FREE',
+        costText: '-10 HP',
         detail: 'Hero shots punch through an extra enemy or shield.',
-        riskTone: 'upgrade',
+        riskTone: 'tradeoff',
       },
       {
         label: 'Cluster Micro-Warheads',
-        gainText: '+28 BLAST RADIUS',
-        costText: 'FREE',
+        gainText: '+22 BLAST RADIUS',
+        costText: '-35 SCRAP',
         detail: 'Adds permanent AoE splash radius to Hero hits.',
         riskTone: 'upgrade',
+        scrapCost: 35,
       },
       {
         label: 'Download Salvage Manifest',
@@ -431,9 +433,10 @@ function grantRandomAugment(campaign: CampaignRunState): { title: string; color:
   const candidates = augPool.filter((a) => !campaign.augmentIds.includes(a.id));
   const pool = candidates.length > 0 ? candidates : augPool;
   const aug = pool[Math.floor(Math.random() * pool.length)];
-  const { healHp } = applyPassiveAugmentStats(campaign.mods, aug.id);
+  const { healHp, baseTrooperAdd } = applyPassiveAugmentStats(campaign.mods, aug.id);
   campaign.heroMaxHp = campaign.mods.heroMaxHp;
   campaign.heroMaxShield = campaign.mods.heroMaxShield;
+  if (baseTrooperAdd > 0) campaign.baseStartingTroopers += baseTrooperAdd;
   if (healHp > 0) campaign.heroHp = Math.min(campaign.heroMaxHp, campaign.heroHp + healHp);
   if (!campaign.augmentIds.includes(aug.id)) campaign.augmentIds.push(aug.id);
   return { title: aug.title, color: RARITY_TABLE[aug.rarity].color };
@@ -587,7 +590,8 @@ export function resolveGlitchChoice(
       };
 
     case 'synth_bazaar_gambler':
-      if (choiceIdx === 0) {
+      if (choiceIdx === 0 && campaign.runScrap >= 35) {
+        campaign.runScrap -= 35;
         const nextRarity =
           campaign.weapon.rarity === 'common'
             ? 'rare'
@@ -609,6 +613,7 @@ export function resolveGlitchChoice(
             RARITY_TABLE[rolled.rarity].label,
             rolled.shortName.toUpperCase(),
             `DPS ${prevDps} → ${Math.round(rolled.dps)}`,
+            '-35 SCRAP',
           ],
         };
       }
@@ -672,23 +677,26 @@ export function resolveGlitchChoice(
 
     case 'armory_blueprint_terminal':
       if (choiceIdx === 0) {
+        const loss = Math.min(campaign.heroHp - 1, 10);
+        campaign.heroHp = Math.max(1, campaign.heroHp - loss);
         campaign.mods.extraPierce += 1;
         return {
           title: 'PIERCE FIRMWARE INSTALLED',
           icon: '🧬',
           outcomeText: 'Hero projectiles now bore cleanly through an extra enemy or shield.',
           color: '#22c55e',
-          statChips: ['+1 HERO PIERCE', `PIERCE +${campaign.mods.extraPierce}`],
+          statChips: ['+1 HERO PIERCE', `PIERCE +${campaign.mods.extraPierce}`, `HP -${loss}`],
         };
       }
-      if (choiceIdx === 1) {
-        campaign.mods.blastRadiusAdd += 28;
+      if (choiceIdx === 1 && campaign.runScrap >= 35) {
+        campaign.runScrap -= 35;
+        campaign.mods.blastRadiusAdd += 22;
         return {
           title: 'CLUSTER WARHEADS ARMED',
           icon: '💥',
           outcomeText: 'Hero shots now detonate with permanent splash damage on impact.',
           color: '#fb923c',
-          statChips: ['+28 BLAST RADIUS'],
+          statChips: ['+22 BLAST RADIUS', '-35 SCRAP'],
         };
       }
       campaign.mods.lootLuckAdd = Number((campaign.mods.lootLuckAdd + 0.1).toFixed(2));

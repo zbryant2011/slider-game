@@ -209,6 +209,16 @@
             </div>
 
             <div class="debug-section">
+              <div class="debug-section-label">BALANCE PLAYTEST PRESETS</div>
+              <div class="debug-btn-grid debug-grid-2">
+                <button type="button" class="debug-btn debug-btn-cyan" data-balance-preset="d1">D1 Start (Lv.1)</button>
+                <button type="button" class="debug-btn" data-balance-preset="d5">D5 Mid (Lv.5)</button>
+                <button type="button" class="debug-btn debug-btn-orange" data-balance-preset="d10_boss">D10 Boss (Lv.10)</button>
+                <button type="button" class="debug-btn debug-btn-magenta" data-balance-preset="s2_d5">S2 OD (Lv.15)</button>
+              </div>
+            </div>
+
+            <div class="debug-section">
               <div class="debug-section-label">RARITY ECONOMY SIMULATOR</div>
               <label class="debug-slider-row">
                 <div class="debug-slider-meta">
@@ -292,7 +302,7 @@
               <label class="debug-slider-row">
                 <div class="debug-slider-meta">
                   <span>Trooper Soft Cap</span>
-                  <strong id="dbg-val-softcap">40</strong>
+                  <strong id="dbg-val-softcap">20</strong>
                 </div>
                 <input
                   type="range"
@@ -300,7 +310,7 @@
                   min="10"
                   max="80"
                   step="2"
-                  value="40"
+                  value="20"
                 />
               </label>
 
@@ -322,15 +332,30 @@
               <label class="debug-slider-row">
                 <div class="debug-slider-meta">
                   <span>Trooper Damage Mult</span>
-                  <strong id="dbg-val-dmgmult">0.34x</strong>
+                  <strong id="dbg-val-dmgmult">0.20x</strong>
                 </div>
                 <input
                   type="range"
                   id="dbg-slider-dmgmult"
-                  min="0.15"
+                  min="0.1"
                   max="0.8"
                   step="0.02"
-                  value="0.34"
+                  value="0.2"
+                />
+              </label>
+
+              <label class="debug-slider-row">
+                <div class="debug-slider-meta">
+                  <span>Enemy Density Mult</span>
+                  <strong id="dbg-val-density">1.00x</strong>
+                </div>
+                <input
+                  type="range"
+                  id="dbg-slider-density"
+                  min="0.5"
+                  max="2.0"
+                  step="0.1"
+                  value="1.0"
                 />
               </label>
 
