@@ -1,4 +1,4 @@
-import type { EnemyKind, GateKind, Rarity } from '../types';
+import type { CombatNodeKind, EnemyKind, GateKind, Rarity } from '../types';
 
 export interface EnemyArchetypeConfig {
   kind: EnemyKind;
@@ -341,4 +341,280 @@ export const SECTOR_BOSS_CONFIG = {
   attackInterval: 4.4,
   supplyGateInterval: 9.5,
   addSpawnInterval: 6.2,
+};
+
+// ==================== PHASE 2 NODE ENCOUNTER PROFILES (P2-3) ====================
+
+export interface NodeEncounterProfile {
+  kind: CombatNodeKind;
+  title: string;
+  durationSeconds: number;
+  hasBoss: boolean;
+  hasMiniBoss: boolean;
+  difficultyMult: number;
+  fillerIntervalBase: number;
+  clearScrapBonus: number;
+  timeline: ZoneTimelineEvent[];
+}
+
+/** Smooth enemy HP / pressure scaling across Depth 1..10 and Overdrive Sectors 2+. */
+export function getDepthDifficultyScale(depth: number, sector: number): number {
+  const d = Math.max(1, Math.min(10, Math.round(depth)));
+  const s = Math.max(1, Math.round(sector));
+  return Number(((0.82 + (d - 1) * 0.16) * Math.pow(1.65, s - 1)).toFixed(2));
+}
+
+/** Builds a node-tailored encounter timeline for Highway Clash, Elite Convoy, Vault Heist, or Boss Interchange. */
+export function buildNodeEncounter(
+  kind: CombatNodeKind,
+  depth: number,
+  sector: number
+): NodeEncounterProfile {
+  const d = Math.max(1, Math.min(10, Math.round(depth)));
+  const s = Math.max(1, Math.round(sector));
+  const diff = getDepthDifficultyScale(d, s);
+  const sectorTag = s >= 2 ? `S${s} OD` : `S${s}`;
+
+  switch (kind) {
+    case 'elite_convoy':
+      return {
+        kind,
+        title: `${sectorTag} D${d} · ELITE CONVOY`,
+        durationSeconds: 78,
+        hasBoss: false,
+        hasMiniBoss: true,
+        difficultyMult: Number((diff * 1.18).toFixed(2)),
+        fillerIntervalBase: 5.8,
+        clearScrapBonus: 55 + d * 10,
+        timeline: [
+          {
+            atSeconds: 1.0,
+            type: 'opening_gate_crate',
+            phaseLabel: `${sectorTag} D${d} · ELITE CONVOY`,
+            bannerText: '☠ ELITE CONVOY',
+            bannerSubtext: 'ARMORED ESCORTS · MINI-BOSS INBOUND',
+            minRarity: 'uncommon',
+            difficultyScale: diff * 1.05,
+          },
+          {
+            atSeconds: 11.0,
+            type: 'shielded_crate',
+            phaseLabel: `${sectorTag} D${d} · ELITE CONVOY`,
+            minRarity: 'rare',
+            difficultyScale: diff * 1.12,
+          },
+          {
+            atSeconds: 22.0,
+            type: 'sniper_lane_pressure',
+            phaseLabel: `${sectorTag} D${d} · ELITE CONVOY`,
+            difficultyScale: diff * 1.18,
+          },
+          {
+            atSeconds: 32.0,
+            type: 'barrel_ambush',
+            phaseLabel: `${sectorTag} D${d} · ELITE CONVOY`,
+            difficultyScale: diff * 1.22,
+          },
+          {
+            atSeconds: 42.0,
+            type: 'escalation_gauntlet',
+            phaseLabel: `${sectorTag} D${d} · ELITE CONVOY`,
+            minRarity: 'rare',
+            difficultyScale: diff * 1.26,
+          },
+          {
+            atSeconds: 52.0,
+            type: 'mini_boss_wave',
+            phaseLabel: `${sectorTag} D${d} · ENFORCER INTERCEPT`,
+            bannerText: '⚠ ENFORCER DREADNOUGHT',
+            bannerSubtext: 'DESTROY FOR ELITE REWARD DRAFT',
+            difficultyScale: diff * 1.32,
+          },
+          {
+            atSeconds: 66.0,
+            type: 'swarm_and_gate',
+            phaseLabel: `${sectorTag} D${d} · FINAL ESCORT`,
+            difficultyScale: diff * 1.25,
+          },
+        ],
+      };
+
+    case 'vault_heist':
+      return {
+        kind,
+        title: `${sectorTag} D${d} · VAULT HEIST`,
+        durationSeconds: 46,
+        hasBoss: false,
+        hasMiniBoss: false,
+        difficultyMult: Number((diff * 0.85).toFixed(2)),
+        fillerIntervalBase: 7.5,
+        clearScrapBonus: 40 + d * 8,
+        timeline: [
+          {
+            atSeconds: 1.0,
+            type: 'opening_gate_crate',
+            phaseLabel: `${sectorTag} D${d} · VAULT HEIST`,
+            bannerText: '💎 VAULT HEIST',
+            bannerSubtext: 'CRACK VAULTS · MELT THE LOOT-SPEEDER!',
+            minRarity: 'uncommon',
+            difficultyScale: diff * 0.82,
+          },
+          {
+            atSeconds: 9.0,
+            type: 'shielded_crate',
+            phaseLabel: `${sectorTag} D${d} · VAULT HEIST`,
+            minRarity: 'rare',
+            difficultyScale: diff * 0.88,
+          },
+          {
+            atSeconds: 17.0,
+            type: 'vault_heist',
+            phaseLabel: `${sectorTag} D${d} · VAULT HEIST`,
+            minRarity: 'rare',
+            difficultyScale: diff * 0.9,
+          },
+          {
+            atSeconds: 25.0,
+            type: 'loot_speeder',
+            phaseLabel: `${sectorTag} D${d} · LOOT-SPEEDER!`,
+            bannerText: '⚡ OUTRUN LOOT-SPEEDER!',
+            bannerSubtext: 'MELT IT BEFORE EXIT FOR A LOOT FOUNTAIN',
+            difficultyScale: diff * 0.92,
+          },
+          {
+            atSeconds: 34.0,
+            type: 'shielded_crate',
+            phaseLabel: `${sectorTag} D${d} · VAULT HEIST`,
+            minRarity: 'rare',
+            difficultyScale: diff * 0.95,
+          },
+          {
+            atSeconds: 40.0,
+            type: 'vault_heist',
+            phaseLabel: `${sectorTag} D${d} · FINAL VAULT`,
+            minRarity: 'rare',
+            difficultyScale: diff * 0.95,
+          },
+        ],
+      };
+
+    case 'boss_interchange':
+      return {
+        kind,
+        title: `${sectorTag} · BOSS INTERCHANGE`,
+        durationSeconds: 20,
+        hasBoss: true,
+        hasMiniBoss: false,
+        difficultyMult: Number((diff * 1.15).toFixed(2)),
+        fillerIntervalBase: 7.0,
+        clearScrapBonus: 100 + s * 60,
+        timeline: [
+          {
+            atSeconds: 1.0,
+            type: 'opening_gate_crate',
+            phaseLabel: `${sectorTag} · BOSS APPROACH`,
+            bannerText: `⚠ SECTOR ${s} INTERCHANGE`,
+            bannerSubtext: 'POWER UP — WAR-RIG INBOUND IN 18S',
+            minRarity: 'rare',
+            difficultyScale: diff * 0.95,
+          },
+          {
+            atSeconds: 9.0,
+            type: 'fork_choice',
+            phaseLabel: `${sectorTag} · BOSS APPROACH`,
+            difficultyScale: diff * 1.0,
+          },
+          {
+            atSeconds: 18.0,
+            type: 'sector_boss',
+            phaseLabel: `${sectorTag} · OUTRUN WAR-RIG`,
+            bannerText: s >= 2 ? `⚠ OVERDRIVE WAR-RIG MK-${s + 3}` : '⚠ SECTOR BOSS: OUTRUN WAR-RIG',
+            bannerSubtext: 'BREAK TURRETS & ARMOR PODS TO EXPOSE CRIT CORES',
+            difficultyScale: diff * 1.25,
+          },
+        ],
+      };
+
+    case 'highway_clash':
+    default:
+      return {
+        kind: 'highway_clash',
+        title: `${sectorTag} D${d} · HIGHWAY CLASH`,
+        durationSeconds: 64,
+        hasBoss: false,
+        hasMiniBoss: false,
+        difficultyMult: diff,
+        fillerIntervalBase: 6.2,
+        clearScrapBonus: 25 + d * 6,
+        timeline: [
+          {
+            atSeconds: 1.0,
+            type: 'opening_gate_crate',
+            phaseLabel: `${sectorTag} D${d} · HIGHWAY CLASH`,
+            bannerText: `SECTOR ${String(s).padStart(2, '0')} · DEPTH ${d}`,
+            bannerSubtext: 'SLIDE · FLIP RED GATES GREEN · CRACK CRATES',
+            minRarity: 'uncommon',
+            difficultyScale: diff * 0.9,
+          },
+          {
+            atSeconds: 10.0,
+            type: 'swarm_and_gate',
+            phaseLabel: `${sectorTag} D${d} · HIGHWAY CLASH`,
+            difficultyScale: diff * 0.95,
+          },
+          {
+            atSeconds: 19.0,
+            type: 'barrel_ambush',
+            phaseLabel: `${sectorTag} D${d} · HIGHWAY CLASH`,
+            difficultyScale: diff * 1.0,
+          },
+          {
+            atSeconds: 29.0,
+            type: 'fork_choice',
+            phaseLabel: `${sectorTag} D${d} · HIGHWAY CLASH`,
+            difficultyScale: diff * 1.04,
+          },
+          {
+            atSeconds: 38.0,
+            type: 'shielded_crate',
+            phaseLabel: `${sectorTag} D${d} · HIGHWAY CLASH`,
+            minRarity: 'rare',
+            difficultyScale: diff * 1.08,
+          },
+          {
+            atSeconds: 48.0,
+            type: d >= 4 ? 'multiplier_gamble' : 'sniper_lane_pressure',
+            phaseLabel: `${sectorTag} D${d} · HIGHWAY CLASH`,
+            difficultyScale: diff * 1.12,
+          },
+          {
+            atSeconds: 56.0,
+            type: 'vault_heist',
+            phaseLabel: `${sectorTag} D${d} · FINAL STRETCH`,
+            difficultyScale: diff * 1.15,
+          },
+        ],
+      };
+  }
+}
+
+// ==================== SINGLE-TIER OVERCLOCK BANNERS & CRATES (P2-5) ====================
+
+export const OVERCLOCK_CONFIG = {
+  /** Fraction of Flip-Gates that expose a push-your-luck Overclock meter once flipped positive. */
+  gateChance: 0.72,
+  /** Fraction of sub-Legendary Armored Crates that enter Overclock charge mode once cracked. */
+  crateChance: 0.68,
+  /** Team DPS-seconds needed to push an unlocked green Flip-Gate from 0% → 100% Overclock. */
+  gateChargeSeconds: 0.85,
+  /** Fraction of crate maxHp needed to push a cracked Armored Crate from 0% → 100% Overclock. */
+  crateChargeRatio: 0.52,
+  /** Strict single-tier (+1 max) reward upgrade granted on reaching 100% Overclock. */
+  gateBonus: {
+    troopers: 3,
+    troopers_mult: 4,
+    fire_rate: 10,
+    damage: 10,
+    crit_chance: 10,
+  } as Record<GateKind, number>,
 };

@@ -14,25 +14,46 @@ import {
 } from './config/balance';
 import { DRONE_CONFIGS, PASSIVE_AUGMENTS, WINGMAN_CONFIGS } from './config/classes';
 import {
+  buildNodeEncounter,
   ENEMY_CONFIGS,
   GATE_TEMPLATES,
+  OVERCLOCK_CONFIG,
   SECTOR_BOSS_CONFIG,
-  ZONE_1_TIMELINE,
+  type NodeEncounterProfile,
   type ZoneTimelineEvent,
 } from './config/encounters';
-import { RARITY_TABLE, WEAPON_ARCHETYPES } from './config/weapons';
-import { createStarterWeapon, generateSynthTerminalDraft, generateWeapon } from './loot';
+import { RARITY_ORDER, RARITY_TABLE, WEAPON_ARCHETYPES } from './config/weapons';
+import {
+  applyPassiveAugmentStats,
+  createCampaignRun,
+  createDefaultPlayerMods,
+} from './campaign';
+import {
+  bumpRarity,
+  clampEncounterFloor,
+  cloneWeapon,
+  createLootDroughtState,
+  createStarterWeapon,
+  generateSynthTerminalDraft,
+  generateWeapon,
+  rollRarity,
+} from './loot';
 import { SynthwaveRenderer } from './renderer';
 import type {
   BalanceConfig,
   BossPart,
   Bullet,
   BulletSource,
+  CampaignRunState,
+  CombatNodeKind,
+  CombatNodeParams,
+  CombatNodeResult,
   CrateKind,
   DamageNumber,
   DraftOption,
   DroneId,
   DroneSlot,
+  DropSource,
   EffectRing,
   Enemy,
   EnemyKind,
@@ -45,6 +66,7 @@ import type {
   LaserZap,
   LootCrate,
   LootDrop,
+  LootDroughtState,
   Particle,
   PlayerMods,
   Rarity,
@@ -70,6 +92,7 @@ export interface EngineCallbacks {
     wingmen: HudSnapshot['wingmen'],
     drones: HudSnapshot['drones']
   ) => void;
+  onNodeComplete?: (result: CombatNodeResult) => void;
 }
 
 export class LootLaneEngine {
@@ -83,6 +106,23 @@ export class LootLaneEngine {
   private lastTs = 0;
   private clock = 0;
   public state: GameState = 'title';
+
+  // Campaign / Node context (P2-1)
+  private currentDepth = 1;
+  private currentSector = 1;
+  private currentNodeKind: CombatNodeKind = 'highway_clash';
+  private baseStartingTroopers = BALANCE.startingTroopers;
+  private augmentIds: string[] = [];
+  private relicIds: string[] = [];
+  private lootGuard: LootDroughtState = createLootDroughtState();
+  private nodeStartScrap = 0;
+  private nodeElitesDefeated = 0;
+  private currentEncounter: NodeEncounterProfile = buildNodeEncounter('highway_clash', 1, 1);
+  private currentTimeline: ZoneTimelineEvent[] = this.currentEncounter.timeline;
+  private currentNodeDuration = this.currentEncounter.durationSeconds;
+  private nodeTimelineDone = false;
+  private nodeSweepTimer = 0;
+  private miniBossDefeated = false;
 
   // Hero & Hybrid Squad
   private playerX = ROAD_CENTER;
@@ -100,7 +140,7 @@ export class LootLaneEngine {
   private wingmen: WingmanSlot[] = [];
   private drones: DroneSlot[] = [];
   private weapon: Weapon = createStarterWeapon();
-  private mods: PlayerMods = this.createDefaultMods();
+  private mods: PlayerMods = createDefaultPlayerMods();
   private runScrap = 0;
 
   // Firing timers & counters
@@ -206,6 +246,9 @@ export class LootLaneEngine {
         b.active = true;
         b.hitIds.clear();
         b.homingTargetId = undefined;
+        b.bouncesLeft = 0;
+        b.hasSplit = false;
+        b.chainCount = 0;
         this.activeBullets.push(b);
         return b;
       }
@@ -231,25 +274,77 @@ export class LootLaneEngine {
   }
 
   public startNewRun(): void {
+    this.startCombatNode(createCampaignRun());
+  }
+
+  /**
+   * Starts a single combat node from persistent CampaignRunState (P2-1).
+   * Resets per-node Active Troopers to `baseStartingTroopers` and refills Hero Shield to max,
+   * while preserving Hero HP, equipped weapon, class slots, augments, relics, scrap, and loot guard.
+   */
+  public startCombatNode(campaign: CampaignRunState, params?: CombatNodeParams): void {
     this.audio.unlock();
+    this.currentDepth = params?.depth ?? campaign.depth;
+    this.currentSector = params?.sector ?? campaign.sector;
+    this.currentNodeKind = params?.nodeKind ?? 'highway_clash';
+    this.baseStartingTroopers = Math.max(1, campaign.baseStartingTroopers);
+    this.augmentIds = [...campaign.augmentIds];
+    this.relicIds = [...campaign.relicIds];
+    this.lootGuard = { ...campaign.lootGuard };
+    this.nodeStartScrap = Math.max(0, Math.round(campaign.runScrap));
+    this.nodeElitesDefeated = 0;
+
+    this.currentEncounter = buildNodeEncounter(
+      this.currentNodeKind,
+      this.currentDepth,
+      this.currentSector
+    );
+    this.currentTimeline = this.currentEncounter.timeline;
+    this.currentNodeDuration = this.currentEncounter.durationSeconds;
+    this.nodeTimelineDone = false;
+    this.nodeSweepTimer = 0;
+    this.miniBossDefeated = false;
+
     this.playerX = ROAD_CENTER;
     this.prevPlayerX = ROAD_CENTER;
     this.targetX = ROAD_CENTER;
     this.playerBankAngle = 0;
 
-    this.mods = this.createDefaultMods();
-    this.heroHp = this.mods.heroMaxHp;
+    this.mods = {
+      ...campaign.mods,
+      heroMaxHp: Math.max(1, Math.round(campaign.heroMaxHp)),
+      heroMaxShield: Math.max(0, Math.round(campaign.heroMaxShield)),
+    };
+    this.heroHp = Math.max(1, Math.min(this.mods.heroMaxHp, Math.round(campaign.heroHp)));
     this.heroShield = this.mods.heroMaxShield;
     this.shieldRegenCooldown = 0;
     this.heroInvulnTimer = 0;
     this.heroHurtFlash = 0;
     this.graceTimer = 0.4;
 
-    this.trooperCount = BALANCE.startingTroopers;
-    this.wingmen = [];
-    this.drones = [];
-    this.weapon = createStarterWeapon();
-    this.runScrap = 0;
+    // Fresh Trooper Pack every node (preserves the +5 / x2 ramp)
+    this.trooperCount = this.baseStartingTroopers;
+    this.wingmen = campaign.wingmen.slice(0, 2).map((w) => ({
+      id: w.id,
+      level: w.level,
+      side: w.side,
+      cooldown: 0.25,
+      muzzleFlash: 0,
+    }));
+    this.drones = campaign.drones.slice(0, 2).map((d) => ({
+      id: d.id,
+      level: d.level,
+      slotIndex: d.slotIndex,
+      x: ROAD_CENTER + (d.slotIndex === 0 ? -34 : 34),
+      y: PLAYER_Y - 38,
+      cooldown: 0.3,
+      beamTimer: 0,
+      beamTargetX: ROAD_CENTER,
+      beamTargetY: PLAYER_Y - 120,
+      beamColor: DRONE_CONFIGS[d.id].color,
+    }));
+    this.weapon = cloneWeapon(campaign.weapon);
+    this.runScrap = this.nodeStartScrap;
 
     this.heroFireCooldown = 0.08;
     this.trooperFireCooldown = 0.16;
@@ -258,10 +353,10 @@ export class LootLaneEngine {
 
     this.elapsedSeconds = 0;
     this.timelineIndex = 0;
-    this.fillerCooldown = 4.8;
+    this.fillerCooldown = 4.2;
     this.activeHordeLane = 2;
     this.laneWaveCounter = 0;
-    this.phaseLabel = 'BEAT 1 · NEON ON-RAMP';
+    this.phaseLabel = this.currentEncounter.title;
     this.bannerTimer = 0;
     this.trooperDmgBuffer.clear();
 
@@ -281,8 +376,25 @@ export class LootLaneEngine {
     this.zaps = [];
 
     this.stats = this.createEmptyStats();
+    this.stats.maxTroopers = this.trooperCount;
     this.state = 'playing';
     this.audio.startMusic('highway');
+    this.emitHud();
+  }
+
+  public returnToMenu(nextState: 'title' | 'map' = 'title'): void {
+    for (const b of this.bulletPool) b.active = false;
+    this.activeBullets = [];
+    this.enemies = [];
+    this.sniperBeams = [];
+    this.boss = null;
+    this.gates = [];
+    this.crates = [];
+    this.barrels = [];
+    this.barriers = [];
+    this.drops = [];
+    this.state = nextState;
+    this.audio.setMusicMode('ducked');
     this.emitHud();
   }
 
@@ -331,6 +443,8 @@ export class LootLaneEngine {
       forcedArchetype: archetype,
       forcedRarity: rarity,
       lootLuckBonus: this.getTotalLootLuck(),
+      depth: this.currentDepth,
+      sector: this.currentSector,
     });
     this.equipWeapon(w);
   }
@@ -338,7 +452,7 @@ export class LootLaneEngine {
   public debugTriggerDraft(): void {
     if (this.state === 'title') this.startNewRun();
     if (this.state !== 'playing') return;
-    this.openSynthTerminalDraft('DEBUG TERMINAL // PLAYTEST DRAFT');
+    this.openSynthTerminalDraft('DEBUG TERMINAL // PLAYTEST DRAFT', 'standard');
   }
 
   public debugJumpToBoss(): void {
@@ -350,8 +464,8 @@ export class LootLaneEngine {
     this.crates = [];
     this.barrels = [];
     this.barriers = [];
-    this.elapsedSeconds = BALANCE.zoneDurationSeconds;
-    this.timelineIndex = ZONE_1_TIMELINE.length;
+    this.elapsedSeconds = this.currentNodeDuration;
+    this.timelineIndex = this.currentTimeline.length;
     this.spawnSectorBoss();
     this.emitHud();
   }
@@ -398,6 +512,16 @@ export class LootLaneEngine {
     this.emitHud();
   }
 
+  public debugAddScrap(amount: number): void {
+    this.runScrap = Math.max(0, this.runScrap + amount);
+    this.emitHud();
+  }
+
+  public debugAddBaseTroopers(delta: number): void {
+    this.baseStartingTroopers = Math.max(1, this.baseStartingTroopers + delta);
+    this.emitHud();
+  }
+
   // ==================== HUD SNAPSHOT ====================
 
   public getHudSnapshot(): HudSnapshot {
@@ -407,7 +531,7 @@ export class LootLaneEngine {
       this.trooperCount >= BALANCE.trooperHardCap ? 1 : standardCount / ratio;
     const progress = this.boss
       ? 1
-      : Math.min(1, this.elapsedSeconds / Math.max(1, BALANCE.zoneDurationSeconds));
+      : Math.min(1, this.elapsedSeconds / Math.max(1, this.currentNodeDuration));
 
     return {
       state: this.state,
@@ -450,26 +574,10 @@ export class LootLaneEngine {
         };
       }),
       mods: { ...this.mods },
-    };
-  }
-
-  private createDefaultMods(): PlayerMods {
-    return {
-      damageMult: 1,
-      fireRateMult: 1,
-      critChanceAdd: 0,
-      critDamageAdd: 0,
-      extraPellets: 0,
-      extraPierce: 0,
-      blastRadiusAdd: 0,
-      gateFlipMult: 1,
-      vaultBreakerMult: 1,
-      squadFireRateMult: 1,
-      lootLuckAdd: 0,
-      scrapGainMult: 1,
-      magnetRangeAdd: 0,
-      heroMaxHp: BALANCE.heroBaseHp,
-      heroMaxShield: BALANCE.heroBaseShield,
+      depth: this.currentDepth,
+      sector: this.currentSector,
+      baseStartingTroopers: this.baseStartingTroopers,
+      nodeKind: this.currentNodeKind,
     };
   }
 
@@ -677,6 +785,10 @@ export class LootLaneEngine {
     return range;
   }
 
+  public hasRelic(id: string): boolean {
+    return this.relicIds.includes(id);
+  }
+
   private getSquadFireRateMult(): number {
     return this.mods.squadFireRateMult + this.weapon.squadFireRateBonus;
   }
@@ -695,7 +807,8 @@ export class LootLaneEngine {
     const mult = this.getTotalCritMult();
     if (critTier === 1) return Math.max(1, Math.round(baseDmg * mult));
     // OVERCRIT! Massive escalation reward for stacking crit past 100%
-    return Math.max(1, Math.round(baseDmg * mult * 1.75));
+    const overMult = this.hasRelic('overcrit_engine') ? 2.0 : 1.75;
+    return Math.max(1, Math.round(baseDmg * mult * overMult));
   }
 
   private getSquadBreakdown(): { veteranCount: number; standardCount: number; effectiveFirepowerTroopers: number } {
@@ -901,41 +1014,12 @@ export class LootLaneEngine {
 
   private applyPassiveAugment(augmentId: string, rarity: Rarity): void {
     const aug = PASSIVE_AUGMENTS.find((a) => a.id === augmentId);
-    switch (augmentId) {
-      case 'overcrit_optics':
-        this.mods.critChanceAdd += 0.35;
-        this.mods.critDamageAdd += 0.45;
-        break;
-      case 'twin_capacitor':
-        this.mods.extraPellets += 1;
-        this.mods.fireRateMult = Number((this.mods.fireRateMult + 0.15).toFixed(2));
-        break;
-      case 'synth_drop_pod':
-        this.setTrooperCount(this.trooperCount + 8);
-        this.heroShield = this.mods.heroMaxShield;
-        break;
-      case 'squad_overclock':
-        this.mods.squadFireRateMult = Number((this.mods.squadFireRateMult + 0.35).toFixed(2));
-        this.mods.damageMult = Number((this.mods.damageMult + 0.2).toFixed(2));
-        break;
-      case 'vault_buster_core':
-        this.mods.vaultBreakerMult = Number((this.mods.vaultBreakerMult + 0.55).toFixed(2));
-        this.mods.gateFlipMult = Number((this.mods.gateFlipMult + 0.35).toFixed(2));
-        break;
-      case 'aegis_hull':
-        this.mods.heroMaxShield += 45;
-        this.heroShield = Math.min(this.mods.heroMaxShield, this.heroShield + 45);
-        this.mods.heroMaxHp += 35;
-        this.heroHp = Math.min(this.mods.heroMaxHp, this.heroHp + 35);
-        break;
-      case 'pierce_rail_mod':
-        this.mods.extraPierce += 2;
-        this.mods.damageMult = Number((this.mods.damageMult + 0.25).toFixed(2));
-        break;
-      case 'lucky_salvager':
-        this.mods.lootLuckAdd += 0.35;
-        this.mods.scrapGainMult = Number((this.mods.scrapGainMult + 0.4).toFixed(2));
-        break;
+    const { healHp, healShield, bonusTroopers } = applyPassiveAugmentStats(this.mods, augmentId);
+    if (bonusTroopers > 0) this.setTrooperCount(this.trooperCount + bonusTroopers);
+    if (healShield > 0) this.heroShield = Math.min(this.mods.heroMaxShield, this.heroShield + healShield);
+    if (healHp > 0) this.heroHp = Math.min(this.mods.heroMaxHp, this.heroHp + healHp);
+    if (!this.augmentIds.includes(augmentId)) {
+      this.augmentIds.push(augmentId);
     }
     const color = RARITY_TABLE[rarity].color;
     this.audio.playLootPickup(rarity);
@@ -948,7 +1032,7 @@ export class LootLaneEngine {
   private update(dt: number): void {
     this.clock += dt;
 
-    if (this.state === 'title') {
+    if (this.state === 'title' || this.state === 'map') {
       this.roadScroll = (this.roadScroll + 165 * dt) % 80;
       return;
     }
@@ -990,7 +1074,11 @@ export class LootLaneEngine {
     if (this.shieldRegenCooldown > 0) {
       this.shieldRegenCooldown -= dt;
     } else if (this.heroShield < this.mods.heroMaxShield) {
-      this.heroShield = Math.min(this.mods.heroMaxShield, this.heroShield + BALANCE.shieldRegenRate * dt);
+      const regenMult = this.hasRelic('aegis_reactor') ? 1.5 : 1.0;
+      this.heroShield = Math.min(
+        this.mods.heroMaxShield,
+        this.heroShield + BALANCE.shieldRegenRate * regenMult * dt
+      );
     }
 
     // Zone Timeline & Spawning
@@ -1062,12 +1150,19 @@ export class LootLaneEngine {
         const laneOffset = ((p / (finalPellets - 1)) - 0.5) * 14;
         originX = this.playerX + laneOffset;
         angle = (Math.random() - 0.5) * spreadRad;
+      } else if (this.weapon.archetype === 'ricochet_disc') {
+        const dir = (this.heroVolleyCount + p) % 2 === 0 ? 1 : -1;
+        angle =
+          finalPellets <= 2
+            ? dir * (0.34 + p * 0.08)
+            : ((p / (finalPellets - 1)) - 0.5) * 0.92;
       } else if (finalPellets === 1) {
         angle = (Math.random() - 0.5) * spreadRad;
       } else {
         angle = ((p / (finalPellets - 1)) - 0.5) * spreadRad + (Math.random() - 0.5) * 0.02;
       }
 
+      const rarityTier = Math.floor(RARITY_ORDER.indexOf(this.weapon.rarity) / 2);
       b.source = 'hero';
       b.archetype = this.weapon.archetype;
       b.rarity = this.weapon.rarity;
@@ -1091,8 +1186,11 @@ export class LootLaneEngine {
             : arch.projectileColor;
       b.width = arch.projectileWidth + (critTier === 2 ? 1.8 : critTier === 1 ? 0.8 : 0);
       b.length = arch.projectileLength + (critTier === 2 ? 6 : 0);
-      b.life = 1.45;
+      b.life = this.weapon.archetype === 'ricochet_disc' ? 2.4 : 1.45;
       b.legendaryHook = this.weapon.legendaryHook;
+      b.bouncesLeft = this.weapon.archetype === 'ricochet_disc' ? 2 + rarityTier : 0;
+      b.hasSplit = false;
+      b.chainCount = this.weapon.archetype === 'arc_coil' ? 2 + rarityTier : 0;
     }
 
     this.audio.playShot(this.weapon.archetype);
@@ -1467,6 +1565,36 @@ export class LootLaneEngine {
       b.y += b.vy * dt;
       b.life -= dt;
 
+      // Ricochet Disc guardrail bounce physics (P2-6)
+      if (b.bouncesLeft && b.bouncesLeft > 0) {
+        const minX = ROAD_LEFT + 7;
+        const maxX = ROAD_RIGHT - 7;
+        if ((b.x <= minX && b.vx < 0) || (b.x >= maxX && b.vx > 0)) {
+          b.x = b.x <= minX ? minX : maxX;
+          b.vx = -b.vx;
+          b.bouncesLeft -= 1;
+          b.hitIds.clear();
+          this.spawnSparks(b.x, b.y, '#00f0ff', 7);
+          this.spawnSparks(b.x, b.y, '#ff2bd6', 4);
+          this.rings.push({
+            x: b.x,
+            y: b.y,
+            radius: 4,
+            maxRadius: 24,
+            color: '#00f0ff',
+            life: 0.16,
+            maxLife: 0.16,
+            lineWidth: 2,
+          });
+          this.audio.playGateBump(true);
+
+          if (b.legendaryHook === 'disc_bounce_split' && !b.hasSplit) {
+            b.hasSplit = true;
+            this.spawnSplitDisc(b);
+          }
+        }
+      }
+
       if (b.life <= 0 || b.y < -40 || b.x < ROAD_LEFT - 24 || b.x > ROAD_RIGHT + 24) {
         b.active = false;
         this.activeBullets.splice(i, 1);
@@ -1517,10 +1645,14 @@ export class LootLaneEngine {
       // 2. Flip-Gates
       for (const g of this.gates) {
         if (g.consumed || g.lockedOut || b.hitIds.has(g.id)) continue;
+        // Let bullets pass cleanly through fully Overclocked gates so players pivot DPS elsewhere
+        if (g.overclocked && (BALANCE.gateClaimMode === 'on_pass' || g.value >= g.maxValue)) {
+          continue;
+        }
         if (b.x >= g.x && b.x <= g.x + g.w && b.y >= g.y && b.y <= g.y + g.h) {
           b.hitIds.add(g.id);
           this.damageGate(g, b.damage * b.gateFlipMult);
-          this.spawnSparks(b.x, b.y, g.value >= 0 ? '#22c55e' : '#ff2e63', 2);
+          this.spawnSparks(b.x, b.y, g.overclocked ? '#ff2bd6' : g.value >= 0 ? '#22c55e' : '#ff2e63', 2);
           consumed = true;
           break;
         }
@@ -1543,6 +1675,22 @@ export class LootLaneEngine {
           if (barrel.hp <= 0) {
             if (this.detonateBarrel(barrel)) triggerMiniBossDraft = true;
           }
+          if (b.chainCount && b.chainCount > 0) {
+            if (
+              this.triggerArcChain(
+                barrel.x,
+                barrel.y,
+                b.damage,
+                b.critTier,
+                b.chainCount,
+                -1,
+                barrel.id,
+                b.legendaryHook === 'arc_overload_burst'
+              )
+            ) {
+              triggerMiniBossDraft = true;
+            }
+          }
           if (b.pierceLeft > 0) {
             b.pierceLeft -= 1;
           } else {
@@ -1560,7 +1708,7 @@ export class LootLaneEngine {
       // 4. Armored & Vault Crates
       for (let ci = this.crates.length - 1; ci >= 0; ci--) {
         const c = this.crates[ci];
-        if (c.hp <= 0 || b.hitIds.has(c.id)) continue;
+        if (c.broken || b.hitIds.has(c.id)) continue;
         if (
           b.x >= c.x - c.w / 2 &&
           b.x <= c.x + c.w / 2 &&
@@ -1678,6 +1826,22 @@ export class LootLaneEngine {
               triggerMiniBossDraft = true;
             }
           }
+          if (b.chainCount && b.chainCount > 0) {
+            if (
+              this.triggerArcChain(
+                e.x,
+                e.y,
+                finalDmg,
+                b.critTier,
+                b.chainCount,
+                e.id,
+                -1,
+                b.legendaryHook === 'arc_overload_burst'
+              )
+            ) {
+              triggerMiniBossDraft = true;
+            }
+          }
           if (b.legendaryHook === 'crit_split_3' && b.critTier >= 1) {
             this.spawnCritSplitBolts(b.x, b.y, finalDmg * 0.55, e.id);
           } else if (b.legendaryHook === 'gyro_cluster_mini') {
@@ -1705,13 +1869,158 @@ export class LootLaneEngine {
 
     // Safe single-pass sweeps
     this.enemies = this.enemies.filter((e) => !e.dead);
-    this.crates = this.crates.filter((c) => c.hp > 0);
+    this.crates = this.crates.filter((c) => !c.broken);
     this.barrels = this.barrels.filter((bar) => !bar.detonated);
     this.barriers = this.barriers.filter((bar) => !bar.broken);
 
     if (triggerMiniBossDraft && this.state === 'playing') {
-      this.openSynthTerminalDraft('MINI-BOSS DEFEATED // SYNTH-TERMINAL');
+      this.openSynthTerminalDraft('MINI-BOSS DEFEATED // SYNTH-TERMINAL', 'elite');
     }
+  }
+
+  private spawnSplitDisc(src: Bullet): void {
+    const nb = this.acquireBullet();
+    if (!nb) return;
+    nb.source = 'hero';
+    nb.archetype = 'ricochet_disc';
+    nb.rarity = src.rarity;
+    nb.x = src.x;
+    nb.y = src.y;
+    nb.vx = src.vx * 1.15;
+    nb.vy = src.vy * 0.78;
+    nb.damage = Math.max(1, Math.round(src.damage * 0.8));
+    nb.critTier = src.critTier;
+    nb.pierceLeft = Math.max(0, src.pierceLeft);
+    nb.piercesShields = src.piercesShields;
+    nb.blastRadius = src.blastRadius;
+    nb.gateFlipMult = src.gateFlipMult;
+    nb.vaultBreakerMult = src.vaultBreakerMult;
+    nb.knockback = 0;
+    nb.color = '#ff2bd6';
+    nb.width = src.width * 0.92;
+    nb.length = src.length;
+    nb.life = 1.8;
+    nb.legendaryHook = null;
+    nb.bouncesLeft = Math.max(1, src.bouncesLeft ?? 1);
+    nb.hasSplit = true;
+    nb.chainCount = 0;
+  }
+
+  private triggerArcChain(
+    originX: number,
+    originY: number,
+    baseDmg: number,
+    critTier: 0 | 1 | 2,
+    chains: number,
+    excludeEnemyId: number,
+    excludeBarrelId: number,
+    isHyperdrive: boolean
+  ): boolean {
+    let curX = originX;
+    let curY = originY;
+    let remaining = chains;
+    let bonusUsed = 0;
+    let killedMini = false;
+    const hitEnemies = new Set<number>();
+    const hitBarrels = new Set<number>();
+    if (excludeEnemyId >= 0) hitEnemies.add(excludeEnemyId);
+    if (excludeBarrelId >= 0) hitBarrels.add(excludeBarrelId);
+
+    const arcRange = 165;
+    const arcColor = critTier === 2 ? '#ff7b00' : critTier === 1 ? '#fde047' : '#a855f7';
+
+    while (remaining > 0) {
+      remaining -= 1;
+      let bestDist = arcRange;
+      let bestEnemy: Enemy | null = null;
+      let bestBarrel: ExplosiveBarrel | null = null;
+
+      for (const e of this.enemies) {
+        if (e.dead || e.hp <= 0 || hitEnemies.has(e.id)) continue;
+        const d = Math.hypot(e.x - curX, e.y - curY);
+        if (d < bestDist) {
+          bestDist = d;
+          bestEnemy = e;
+          bestBarrel = null;
+        }
+      }
+      for (const bar of this.barrels) {
+        if (bar.detonated || hitBarrels.has(bar.id)) continue;
+        const d = Math.hypot(bar.x - curX, bar.y - curY);
+        if (d < bestDist) {
+          bestDist = d;
+          bestBarrel = bar;
+          bestEnemy = null;
+        }
+      }
+
+      if (!bestEnemy && !bestBarrel) break;
+
+      if (bestBarrel) {
+        hitBarrels.add(bestBarrel.id);
+        this.zaps.push({
+          x1: curX,
+          y1: curY,
+          x2: bestBarrel.x,
+          y2: bestBarrel.y,
+          color: '#00f0ff',
+          width: 2.8,
+          life: 0.16,
+          maxLife: 0.16,
+        });
+        bestBarrel.hp -= Math.max(1, Math.round(baseDmg * 0.85));
+        bestBarrel.hitFlash = 0.08;
+        this.spawnSparks(bestBarrel.x, bestBarrel.y, '#00f0ff', 4);
+        curX = bestBarrel.x;
+        curY = bestBarrel.y;
+        if (bestBarrel.hp <= 0 && this.detonateBarrel(bestBarrel)) {
+          killedMini = true;
+        }
+      } else if (bestEnemy) {
+        hitEnemies.add(bestEnemy.id);
+        this.zaps.push({
+          x1: curX,
+          y1: curY,
+          x2: bestEnemy.x,
+          y2: bestEnemy.y,
+          color: arcColor,
+          width: critTier >= 1 ? 3.2 : 2.5,
+          life: 0.17,
+          maxLife: 0.17,
+        });
+        const chainDmg = Math.max(1, Math.round(baseDmg * 0.68));
+        const wasAlive = bestEnemy.hp > 0 && !bestEnemy.dead;
+        if (this.hitEnemy(bestEnemy, chainDmg, critTier, bestEnemy.x, bestEnemy.y, 'hero', 0, false)) {
+          killedMini = true;
+        }
+        curX = bestEnemy.x;
+        curY = bestEnemy.y;
+        this.spawnSparks(curX, curY, '#00f0ff', 4);
+
+        // Legendary Tesla Hyperdrive: chained kills emit a voltaic shockwave & extend chain!
+        if (isHyperdrive && wasAlive && (bestEnemy.dead || bestEnemy.hp <= 0)) {
+          this.rings.push({
+            x: curX,
+            y: curY,
+            radius: 10,
+            maxRadius: 105,
+            color: '#00f0ff',
+            life: 0.24,
+            maxLife: 0.24,
+            lineWidth: 3,
+          });
+          if (this.triggerBlastAoE(curX, curY, 105, Math.round(baseDmg * 0.55), bestEnemy.id)) {
+            killedMini = true;
+          }
+          if (bonusUsed < 2) {
+            bonusUsed += 1;
+            remaining += 1;
+          }
+        }
+      }
+    }
+
+    return killedMini;
   }
 
   private spawnCritSplitBolts(x: number, y: number, dmg: number, ignoreId: number): void {
@@ -1870,9 +2179,12 @@ export class LootLaneEngine {
       // OUTRUN LOOT FOUNTAIN!
       this.spawnFloatingText(e.x, e.y - 16, 'LOOT FOUNTAIN!', '#ff7b00', 1.4, 2);
       const fountainWeapon = generateWeapon({
-        powerLevel: this.getPowerLevel() + 0.5,
-        minRarity: 'epic',
-        lootLuckBonus: this.getTotalLootLuck() + 0.35,
+        powerLevel: this.getPowerLevel() + 0.35,
+        source: 'vault',
+        depth: this.currentDepth,
+        sector: this.currentSector,
+        lootLuckBonus: this.getTotalLootLuck(),
+        lootGuard: this.lootGuard,
       });
       this.drops.push({
         id: this.nextEntityId++,
@@ -1931,6 +2243,8 @@ export class LootLaneEngine {
     }
 
     if (e.kind === 'mini_boss') {
+      this.nodeElitesDefeated += 1;
+      this.miniBossDefeated = true;
       this.spawnFloatingText(e.x, e.y, 'ENFORCER DESTROYED!', '#fbbf24', 1.35, 2);
       return true;
     }
@@ -2001,6 +2315,46 @@ export class LootLaneEngine {
   }
 
   private hitCrate(c: LootCrate, dmg: number, critTier: 0 | 1 | 2, hitX: number, hitY: number): void {
+    if (c.broken) return;
+
+    if (c.unlocked) {
+      if (!c.overclockEligible || c.overclocked) return;
+      c.overclockCharge = Math.min(c.overclockNeeded, c.overclockCharge + dmg);
+      c.hitFlash = 0.08;
+      this.recordDamage(dmg, critTier);
+      this.spawnSparks(hitX, hitY, '#ff2bd6', 3);
+      this.audio.playHit(critTier);
+
+      if (c.overclockCharge >= c.overclockNeeded) {
+        c.overclocked = true;
+        c.rarity = bumpRarity(c.rarity, 1);
+        c.weapon = generateWeapon({
+          powerLevel: this.getPowerLevel(),
+          forcedRarity: c.rarity,
+          lootLuckBonus: this.getTotalLootLuck(),
+          depth: this.currentDepth,
+          sector: this.currentSector,
+        });
+        const nextMeta = RARITY_TABLE[c.rarity];
+        this.spawnFloatingText(c.x, c.y - 18, `OVERCLOCKED! → ${nextMeta.label}`, '#ff2bd6', 1.25, 2);
+        this.rings.push({
+          x: c.x,
+          y: c.y,
+          radius: 12,
+          maxRadius: 72,
+          color: '#ff2bd6',
+          life: 0.34,
+          maxLife: 0.34,
+          lineWidth: 4,
+        });
+        this.spawnSparks(c.x, c.y, '#fbbf24', 18);
+        this.audio.playLootPickup(c.rarity);
+        this.addShake(6, 0.18);
+        this.breakCrate(c);
+      }
+      return;
+    }
+
     if (c.hp <= 0) return;
     c.hp -= dmg;
     c.hitFlash = 0.08;
@@ -2010,11 +2364,22 @@ export class LootLaneEngine {
     this.audio.playHit(critTier);
 
     if (c.hp <= 0) {
-      this.breakCrate(c);
+      if (c.kind === 'armored' && c.overclockEligible && !c.overclocked) {
+        c.hp = 0;
+        c.unlocked = true;
+        c.hitFlash = 0.16;
+        this.spawnFloatingText(c.x, c.y - 14, 'OVERCLOCK OPEN!', '#ff2bd6', 1.12, 1);
+        this.spawnSparks(c.x, c.y, '#fbbf24', 12);
+        this.audio.playGateBump(true);
+      } else {
+        this.breakCrate(c);
+      }
     }
   }
 
   private breakCrate(c: LootCrate): void {
+    if (c.broken) return;
+    c.broken = true;
     const meta = RARITY_TABLE[c.rarity];
     this.stats.cratesBroken += 1;
     this.stats.score += c.kind === 'vault' ? 350 : 140;
@@ -2035,7 +2400,7 @@ export class LootLaneEngine {
       this.stats.vaultsCracked += 1;
       this.spawnFloatingText(c.x, c.y - 14, 'VAULT CRACKED!', '#fbbf24', 1.3, 2);
       if (this.state === 'playing') {
-        this.openSynthTerminalDraft('VAULT CRATE CRACKED // SYNTH-TERMINAL');
+        this.openSynthTerminalDraft('VAULT CRATE CRACKED // SYNTH-TERMINAL', 'vault');
       }
     } else if (c.weapon) {
       this.drops.push({
@@ -2122,7 +2487,61 @@ export class LootLaneEngine {
 
   private damageGate(g: FlipGate, dmg: number): void {
     g.hitFlash = 0.08;
-    if (g.consumed || g.lockedOut || g.value >= g.maxValue) return;
+    if (g.consumed || g.lockedOut) return;
+
+    // Single-tier Overclock charging once flipped positive/green (capped strictly at 1 upgrade)
+    if (g.value > 0 && g.overclockEligible && !g.overclocked) {
+      g.overclockCharge = Math.min(g.overclockNeeded, g.overclockCharge + dmg);
+      if (g.overclockCharge >= g.overclockNeeded) {
+        g.overclocked = true;
+        g.flipFlash = 0.5;
+        const bonus = OVERCLOCK_CONFIG.gateBonus[g.kind];
+        const gx = g.x + g.w / 2;
+        const gy = g.y + g.h / 2;
+
+        if (BALANCE.gateClaimMode === 'on_hit') {
+          if (g.kind === 'troopers' || g.kind === 'troopers_mult') {
+            this.setTrooperCount(this.trooperCount + bonus);
+          } else if (g.kind === 'fire_rate') {
+            this.mods.fireRateMult = Number((this.mods.fireRateMult + bonus / 100).toFixed(2));
+          } else if (g.kind === 'damage') {
+            this.mods.damageMult = Number((this.mods.damageMult + bonus / 100).toFixed(2));
+          } else if (g.kind === 'crit_chance') {
+            this.mods.critChanceAdd = Number((this.mods.critChanceAdd + bonus / 100).toFixed(2));
+          }
+          if (g.value >= g.maxValue) {
+            g.value = g.maxValue + (g.kind === 'troopers_mult' ? 0 : bonus);
+          }
+          this.emitHud();
+        } else {
+          g.value += bonus;
+          g.maxValue = Math.max(g.maxValue, g.value);
+        }
+
+        const ocLabel =
+          g.kind === 'troopers' || g.kind === 'troopers_mult'
+            ? `OVERCLOCKED! +${bonus}`
+            : `OVERCLOCKED! +${bonus}%`;
+        this.spawnFloatingText(gx, g.y - 14, ocLabel, '#ff2bd6', 1.28, 2);
+        this.rings.push({
+          x: gx,
+          y: gy,
+          radius: 12,
+          maxRadius: 72,
+          color: '#ff2bd6',
+          life: 0.34,
+          maxLife: 0.34,
+          lineWidth: 4,
+        });
+        this.spawnSparks(gx, gy, '#fbbf24', 18);
+        this.spawnSparks(gx, gy, '#ff2bd6', 12);
+        this.addShake(5.5, 0.16);
+        this.audio.playLootPickup('epic');
+        return;
+      }
+    }
+
+    if (g.value >= g.maxValue) return;
 
     g.charge += dmg;
     while (g.charge >= g.chargeNeeded && g.value < g.maxValue) {
@@ -2140,7 +2559,7 @@ export class LootLaneEngine {
 
       if (BALANCE.gateClaimMode === 'on_hit' && g.value > 0) {
         this.grantGateHitBonus(g);
-        if (g.value >= g.maxValue) {
+        if (g.value >= g.maxValue && (!g.overclockEligible || g.overclocked)) {
           g.consumed = true;
           this.rings.push({
             x: g.x + g.w / 2,
@@ -2222,7 +2641,7 @@ export class LootLaneEngine {
     this.stats.elapsedSeconds = this.elapsedSeconds;
     this.stats.zoneProgress = victory
       ? 1
-      : Math.min(1, this.elapsedSeconds / Math.max(1, BALANCE.zoneDurationSeconds));
+      : Math.min(1, this.elapsedSeconds / Math.max(1, this.currentNodeDuration));
     this.state = victory ? 'victory' : 'gameover';
     this.audio.setMusicMode('summary');
     if (victory) {
@@ -2230,7 +2649,32 @@ export class LootLaneEngine {
     }
     const hud = this.getHudSnapshot();
     this.emitHud();
-    this.callbacks.onRunEnd({ ...this.stats }, this.weapon, hud.wingmen, hud.drones);
+
+    if (this.callbacks.onNodeComplete) {
+      const result: CombatNodeResult = {
+        victory,
+        nodeKind: this.currentNodeKind,
+        depth: this.currentDepth,
+        sector: this.currentSector,
+        heroHp: victory ? Math.max(1, Math.ceil(this.heroHp)) : 0,
+        heroMaxHp: Math.round(this.mods.heroMaxHp),
+        heroMaxShield: Math.round(this.mods.heroMaxShield),
+        weapon: cloneWeapon(this.weapon),
+        wingmen: this.wingmen.map((w) => ({ id: w.id, level: w.level, side: w.side })),
+        drones: this.drones.map((d) => ({ id: d.id, level: d.level, slotIndex: d.slotIndex })),
+        augmentIds: [...this.augmentIds],
+        mods: { ...this.mods },
+        runScrap: Math.round(this.runScrap),
+        scrapEarned: Math.max(0, Math.round(this.runScrap - this.nodeStartScrap)),
+        elitesDefeated: this.nodeElitesDefeated,
+        bossDefeated: Boolean(this.boss?.defeated),
+        lootGuard: { ...this.lootGuard },
+        stats: { ...this.stats },
+      };
+      this.callbacks.onNodeComplete(result);
+    } else {
+      this.callbacks.onRunEnd({ ...this.stats }, this.weapon, hud.wingmen, hud.drones);
+    }
   }
 
   // ==================== ENTITY UPDATES ====================
@@ -2365,7 +2809,11 @@ export class LootLaneEngine {
       c.y += c.vy * BALANCE.laneSpeedScale * dt;
       if (c.hitFlash > 0) c.hitFlash -= dt;
 
-      if (c.y > WORLD_H + 55) {
+      if (c.unlocked && !c.broken && c.y >= PLAYER_Y - 24) {
+        this.breakCrate(c);
+      }
+
+      if (c.broken || c.y > WORLD_H + 55) {
         this.crates.splice(i, 1);
       }
     }
@@ -2633,7 +3081,8 @@ export class LootLaneEngine {
 
   private spawnSectorBoss(): void {
     const teamDps = Math.max(120, this.getEffectiveTeamDps());
-    const scale = Math.max(1, teamDps / 210);
+    const sectorScale = Math.pow(1.45, Math.max(0, this.currentSector - 1));
+    const scale = Math.max(1, teamDps / 210) * sectorScale;
     const hullHp = Math.round(SECTOR_BOSS_CONFIG.baseHullHp * scale);
     const turretHp = Math.round(SECTOR_BOSS_CONFIG.turretHp * scale);
     const armorHp = Math.round(SECTOR_BOSS_CONFIG.armorPodHp * scale);
@@ -2699,11 +3148,12 @@ export class LootLaneEngine {
     ];
 
     const totalMaxHp = hullHp + turretHp * 2 + armorHp + coreHp;
-    this.phaseLabel = 'BOSS INTERCHANGE · WAR-RIG';
+    const bossName = `OUTRUN WAR-RIG MK-${this.currentSector + 3}${this.currentSector >= 2 ? ' OVERDRIVE' : ''}`;
+    this.phaseLabel = `S${this.currentSector} · BOSS INTERCHANGE`;
     this.audio.setMusicMode('boss');
     this.boss = {
       id: this.nextEntityId++,
-      name: SECTOR_BOSS_CONFIG.name,
+      name: bossName,
       x: ROAD_CENTER,
       y: -95,
       targetY: SECTOR_BOSS_CONFIG.targetY,
@@ -2969,35 +3419,78 @@ export class LootLaneEngine {
 
     // Trigger scripted timeline beats in exact order
     while (
-      this.timelineIndex < ZONE_1_TIMELINE.length &&
-      this.elapsedSeconds >= ZONE_1_TIMELINE[this.timelineIndex].atSeconds
+      this.timelineIndex < this.currentTimeline.length &&
+      this.elapsedSeconds >= this.currentTimeline[this.timelineIndex].atSeconds
     ) {
-      const ev = ZONE_1_TIMELINE[this.timelineIndex];
+      const ev = this.currentTimeline[this.timelineIndex];
       this.timelineIndex += 1;
       this.executeTimelineEvent(ev);
-      this.fillerCooldown = 6.2;
+      this.fillerCooldown = this.currentEncounter.fillerIntervalBase;
+    }
+
+    // Check clean completion for non-boss combat nodes (Highway Clash, Elite Convoy, Vault Heist)
+    if (
+      !this.currentEncounter.hasBoss &&
+      this.timelineIndex >= this.currentTimeline.length &&
+      this.elapsedSeconds >= this.currentNodeDuration
+    ) {
+      if (!this.nodeTimelineDone) {
+        this.nodeTimelineDone = true;
+        this.nodeSweepTimer = 5.0;
+        this.showBanner('CHECKPOINT REACHED!', 'CLEAR REMAINING HOSTILES', '#22c55e', 2.4);
+      } else {
+        this.nodeSweepTimer -= dt;
+      }
+      const objectivesMet =
+        !this.currentEncounter.hasMiniBoss || this.miniBossDefeated;
+      if ((this.enemies.length === 0 && objectivesMet) || this.nodeSweepTimer <= 0) {
+        this.addScrap(Math.round(this.currentEncounter.clearScrapBonus * this.getTotalScrapMult()));
+        this.finishRun(true);
+      }
+      return;
     }
 
     // Continuous lively 3-lane triage waves: 1 Horde Lane + 2 Power-Up Option Lanes
     this.fillerCooldown -= dt;
     if (this.fillerCooldown <= 0 && this.enemies.length < 10 && !this.boss) {
-      this.fillerCooldown = Math.max(4.6, 6.4 - this.getPowerLevel() * 0.45);
-      const scale = 0.9 + this.getPowerLevel() * 0.5;
+      const isVault = this.currentNodeKind === 'vault_heist';
+      const baseInt = this.currentEncounter.fillerIntervalBase;
+      this.fillerCooldown = Math.max(4.4, baseInt - this.getPowerLevel() * 0.35);
+      const scale = this.currentEncounter.difficultyMult * (0.95 + this.getPowerLevel() * 0.14);
       this.advanceLaneRotation();
       const { powerLaneA, powerLaneB, hordeX } = this.getThreeLaneSetup();
       const roll = Math.random();
 
-      if (roll < 0.48) {
+      if (isVault) {
+        // High-greed Vault Heist sprint: armored crate + gate vs light horde column
+        const rarity = rollRarity(
+          {
+            depth: this.currentDepth,
+            sector: this.currentSector,
+            source: 'vault',
+            lootLuck: this.getTotalLootLuck(),
+          },
+          this.lootGuard
+        );
+        this.spawnFlipGate(powerLaneA, this.pickStatGateKind(), null, true);
+        this.spawnCrate(powerLaneB, 'armored', rarity, scale, null, -58);
+        this.spawnHordeColumn(hordeX, 3, scale * 0.8, false, false);
+      } else if (roll < 0.48) {
         // Classic 3-lane triage: Trooper Gate + Stat Gate vs Marching Horde Column!
         this.spawnFlipGate(powerLaneA, 'troopers', null, true);
         this.spawnFlipGate(powerLaneB, this.pickStatGateKind(), null, true);
         this.spawnHordeColumn(hordeX, 5 + Math.floor(this.getPowerLevel()), scale, false, false);
       } else if (roll < 0.82) {
         // Weapon Crate + Flip-Gate vs Marching Horde + Explosive Barrel!
-        const rarity = generateWeapon({
-          powerLevel: this.getPowerLevel(),
-          lootLuckBonus: this.getTotalLootLuck(),
-        }).rarity;
+        const rarity = rollRarity(
+          {
+            depth: this.currentDepth,
+            sector: this.currentSector,
+            source: 'standard',
+            lootLuck: this.getTotalLootLuck(),
+          },
+          this.lootGuard
+        );
         this.spawnFlipGate(powerLaneA, Math.random() < 0.55 ? 'troopers' : this.pickStatGateKind(), null, true);
         this.spawnCrate(powerLaneB, 'armored', rarity, scale, null, -58);
         this.spawnHordeColumn(hordeX, 5, scale, Math.random() < 0.35, false);
@@ -3028,8 +3521,18 @@ export class LootLaneEngine {
       case 'opening_gate_crate': {
         // Signature Opening 3-Lane Beat: Troopers Gate (L) + Weapon Crate (C) vs Marching Horde (R)!
         this.activeHordeLane = 2;
+        const rarity = rollRarity(
+          {
+            depth: this.currentDepth,
+            sector: this.currentSector,
+            source: 'standard',
+            lootLuck: this.getTotalLootLuck(),
+            minRarity: clampEncounterFloor(minRarity, this.currentDepth, this.currentSector),
+          },
+          this.lootGuard
+        );
         this.spawnFlipGate(0, 'troopers', null, true);
-        this.spawnCrate(1, 'armored', minRarity ?? 'uncommon', scale, null, -60);
+        this.spawnCrate(1, 'armored', rarity, scale, null, -60);
         this.spawnHordeColumn(getLaneCenter(2), 5, scale, false, false);
         break;
       }
@@ -3041,15 +3544,18 @@ export class LootLaneEngine {
       }
       case 'barrel_ambush': {
         // Chain-detonatable barrels inside the Horde lane while 2 Power-Up options tempt you!
-        this.spawnFlipGate(powerLaneA, this.pickStatGateKind(), null, true);
-        this.spawnCrate(
-          powerLaneB,
-          'armored',
-          minRarity ?? 'uncommon',
-          scale,
-          null,
-          -62
+        const rarity = rollRarity(
+          {
+            depth: this.currentDepth,
+            sector: this.currentSector,
+            source: 'standard',
+            lootLuck: this.getTotalLootLuck(),
+            minRarity: clampEncounterFloor(minRarity, this.currentDepth, this.currentSector),
+          },
+          this.lootGuard
         );
+        this.spawnFlipGate(powerLaneA, this.pickStatGateKind(), null, true);
+        this.spawnCrate(powerLaneB, 'armored', rarity, scale, null, -62);
         this.spawnBarrel(hordeX - 18, -50, scale);
         this.spawnBarrel(hordeX + 18, -94, scale);
         this.spawnHordeColumn(hordeX, 7, scale, false, false);
@@ -3065,11 +3571,16 @@ export class LootLaneEngine {
       }
       case 'shielded_crate': {
         // Shield Barrier screening a juicy Crate in Power Lane B + Gate in Power Lane A vs Bruiser Horde!
-        const crateRarity = generateWeapon({
-          powerLevel: this.getPowerLevel(),
-          minRarity: minRarity ?? 'rare',
-          lootLuckBonus: this.getTotalLootLuck(),
-        }).rarity;
+        const crateRarity = rollRarity(
+          {
+            depth: this.currentDepth,
+            sector: this.currentSector,
+            source: 'vault',
+            lootLuck: this.getTotalLootLuck(),
+            minRarity: clampEncounterFloor(minRarity, this.currentDepth, this.currentSector),
+          },
+          this.lootGuard
+        );
         this.spawnFlipGate(powerLaneA, 'troopers', null, true);
         this.spawnShieldBarrier(powerBX, -36, scale);
         this.spawnCrate(powerLaneB, 'armored', crateRarity, scale, null, -112);
@@ -3111,8 +3622,18 @@ export class LootLaneEngine {
         break;
       }
       case 'escalation_gauntlet': {
+        const crateRarity = rollRarity(
+          {
+            depth: this.currentDepth,
+            sector: this.currentSector,
+            source: 'vault',
+            lootLuck: this.getTotalLootLuck(),
+            minRarity: clampEncounterFloor(minRarity, this.currentDepth, this.currentSector),
+          },
+          this.lootGuard
+        );
         this.spawnShieldBarrier(powerAX, -34, scale);
-        this.spawnCrate(powerLaneA, 'armored', minRarity ?? 'epic', scale, null, -108);
+        this.spawnCrate(powerLaneA, 'armored', crateRarity, scale, null, -108);
         this.spawnFlipGate(powerLaneB, 'troopers_mult', null, true);
         this.spawnEnemy('lane_sniper', powerBX, -52, scale);
         this.spawnBarrel(hordeX, -48, scale);
@@ -3154,6 +3675,8 @@ export class LootLaneEngine {
     }
 
     const chargeNeeded = Math.max(26, Math.round(teamDps * tmpl.dpsChargeSeconds));
+    const overclockEligible = Math.random() < OVERCLOCK_CONFIG.gateChance;
+    const overclockNeeded = Math.max(40, Math.round(teamDps * OVERCLOCK_CONFIG.gateChargeSeconds));
 
     this.gates.push({
       id: this.nextEntityId++,
@@ -3175,6 +3698,10 @@ export class LootLaneEngine {
       flipFlash: 0,
       consumed: false,
       lockedOut: false,
+      overclockEligible,
+      overclockCharge: 0,
+      overclockNeeded,
+      overclocked: false,
     });
   }
 
@@ -3197,8 +3724,14 @@ export class LootLaneEngine {
             powerLevel: this.getPowerLevel(),
             forcedRarity: rarity,
             lootLuckBonus: this.getTotalLootLuck(),
+            depth: this.currentDepth,
+            sector: this.currentSector,
           })
         : null;
+
+    const overclockEligible =
+      kind === 'armored' && rarity !== 'legendary' && Math.random() < OVERCLOCK_CONFIG.crateChance;
+    const overclockNeeded = Math.max(45, Math.round(hp * OVERCLOCK_CONFIG.crateChargeRatio));
 
     this.crates.push({
       id: this.nextEntityId++,
@@ -3214,6 +3747,12 @@ export class LootLaneEngine {
       rarity,
       hitFlash: 0,
       weapon,
+      unlocked: false,
+      broken: false,
+      overclockEligible,
+      overclockCharge: 0,
+      overclockNeeded,
+      overclocked: false,
     });
   }
 
@@ -3342,7 +3881,7 @@ export class LootLaneEngine {
     });
   }
 
-  private openSynthTerminalDraft(sourceLabel: string): void {
+  private openSynthTerminalDraft(sourceLabel: string, source: DropSource = 'standard'): void {
     this.state = 'draft';
     this.audio.setMusicMode('ducked');
     this.audio.playDraftOpen();
@@ -3352,6 +3891,10 @@ export class LootLaneEngine {
       currentWeapon: this.weapon,
       wingmen: this.wingmen,
       drones: this.drones,
+      depth: this.currentDepth,
+      sector: this.currentSector,
+      source,
+      lootGuard: this.lootGuard,
     });
     this.callbacks.onDraftTrigger(sourceLabel, options);
     this.emitHud();
