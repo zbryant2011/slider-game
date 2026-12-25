@@ -283,6 +283,30 @@
                 Reset Defaults
               </button>
             </div>
+
+            <div class="debug-section">
+              <div class="debug-section-label">AUDIO // SYNTHWAVE BGM</div>
+
+              <label class="debug-check-row">
+                <input type="checkbox" id="dbg-check-music" checked />
+                <span>Highway Music Loop</span>
+              </label>
+
+              <label class="debug-slider-row">
+                <div class="debug-slider-meta">
+                  <span>Music Volume</span>
+                  <strong id="dbg-val-musicvol">75%</strong>
+                </div>
+                <input
+                  type="range"
+                  id="dbg-slider-musicvol"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  value="0.75"
+                />
+              </label>
+            </div>
           </div>
         </aside>
 

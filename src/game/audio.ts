@@ -1,9 +1,18 @@
 import type { Rarity, WeaponArchetypeId } from './types';
 import { RARITY_ORDER } from './config/weapons';
+import highwayLoopUrl from '../assets/audio/highway_outrun_loop.mp3';
+
+export type MusicMode = 'stopped' | 'highway' | 'boss' | 'ducked' | 'summary';
+
+const HIGHWAY_LOOP_DURATION_SEC = 64.0;
+const STORAGE_MUSIC_ENABLED = 'lootlane_music_enabled';
+const STORAGE_MUSIC_VOLUME = 'lootlane_music_volume';
 
 /**
- * Procedural Synthwave Outrun Web Audio synthesizer for arcade shooter feedback.
- * Zero external audio assets required; unlocks cleanly on first pointer/touch gesture.
+ * Synthwave Outrun Web Audio engine:
+ * - Pre-rendered stereo 32-bar Outrun highway loop with seamless Web Audio looping
+ *   and dynamic low-pass ducking (drafts, pause, boss intensity, summary bed).
+ * - Procedural zero-latency arcade shooter SFX layered cleanly above the mix.
  */
 export class SoundFX {
   private ctx: AudioContext | null = null;
@@ -13,6 +22,80 @@ export class SoundFX {
   private lastHitAt = 0;
   private lastCritAt = 0;
   private critStreak = 0;
+
+  // Background music graph
+  private musicBuffer: AudioBuffer | null = null;
+  private musicSource: AudioBufferSourceNode | null = null;
+  private musicFilter: BiquadFilterNode | null = null;
+  private musicGain: GainNode | null = null;
+  private musicLoading = false;
+  private musicMode: MusicMode = 'stopped';
+  private musicEnabled = true;
+  private musicVolume = 0.75;
+  private visibilityHooked = false;
+
+  constructor() {
+    this.loadMusicPrefs();
+  }
+
+  private loadMusicPrefs(): void {
+    try {
+      const enabledRaw = localStorage.getItem(STORAGE_MUSIC_ENABLED);
+      if (enabledRaw === '0' || enabledRaw === 'false') {
+        this.musicEnabled = false;
+      }
+      const volRaw = localStorage.getItem(STORAGE_MUSIC_VOLUME);
+      if (volRaw !== null) {
+        const parsed = Number(volRaw);
+        if (Number.isFinite(parsed)) {
+          this.musicVolume = Math.max(0, Math.min(1, parsed));
+        }
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+
+  private saveMusicPrefs(): void {
+    try {
+      localStorage.setItem(STORAGE_MUSIC_ENABLED, this.musicEnabled ? '1' : '0');
+      localStorage.setItem(STORAGE_MUSIC_VOLUME, this.musicVolume.toFixed(2));
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+
+  private ensureMusicNodes(ctx: AudioContext): void {
+    if (!this.musicFilter) {
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(20000, ctx.currentTime);
+      filter.Q.setValueAtTime(0.75, ctx.currentTime);
+      this.musicFilter = filter;
+    }
+    if (!this.musicGain) {
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      this.musicGain = gain;
+      this.musicFilter.connect(gain);
+      gain.connect(ctx.destination);
+    }
+  }
+
+  private attachVisibilityHandler(): void {
+    if (this.visibilityHooked || typeof document === 'undefined') return;
+    this.visibilityHooked = true;
+    document.addEventListener('visibilitychange', () => {
+      if (!this.ctx) return;
+      if (document.hidden) {
+        if (this.ctx.state === 'running') {
+          void this.ctx.suspend().catch(() => {});
+        }
+      } else if (this.musicMode !== 'stopped' && !this.muted) {
+        void this.ctx.resume().catch(() => {});
+      }
+    });
+  }
 
   public unlock(): void {
     try {
@@ -25,14 +108,165 @@ export class SoundFX {
         }
       }
       if (this.ctx && this.ctx.state === 'suspended') {
-        void this.ctx.resume().catch(() => {});
+        void this.ctx.resume().then(() => {
+          this.syncMusicPlayback();
+        }).catch(() => {});
       }
       if (this.ctx && !this.noiseBuffer) {
         this.noiseBuffer = this.createNoiseBuffer(this.ctx);
       }
+      if (this.ctx) {
+        this.ensureMusicNodes(this.ctx);
+        this.attachVisibilityHandler();
+        void this.preloadMusic();
+        this.syncMusicPlayback();
+      }
     } catch {
       this.ctx = null;
     }
+  }
+
+  private async preloadMusic(): Promise<void> {
+    if (this.musicBuffer || this.musicLoading || !this.ctx) return;
+    this.musicLoading = true;
+    try {
+      const resp = await fetch(highwayLoopUrl);
+      if (!resp.ok) throw new Error(`BGM fetch failed: ${resp.status}`);
+      const arr = await resp.arrayBuffer();
+      if (!this.ctx) return;
+      this.musicBuffer = await this.ctx.decodeAudioData(arr);
+      this.syncMusicPlayback();
+    } catch {
+      // Fail gracefully — procedural SFX remains fully operational
+    } finally {
+      this.musicLoading = false;
+    }
+  }
+
+  public startMusic(mode: Exclude<MusicMode, 'stopped'> = 'highway'): void {
+    this.musicMode = mode;
+    this.unlock();
+    this.syncMusicPlayback();
+  }
+
+  public setMusicMode(mode: MusicMode): void {
+    this.musicMode = mode;
+    this.syncMusicPlayback();
+  }
+
+  public stopMusic(): void {
+    this.musicMode = 'stopped';
+    this.syncMusicPlayback();
+  }
+
+  public isMusicEnabled(): boolean {
+    return this.musicEnabled;
+  }
+
+  public setMusicEnabled(enabled: boolean): void {
+    this.musicEnabled = enabled;
+    this.saveMusicPrefs();
+    this.syncMusicPlayback();
+  }
+
+  public getMusicVolume(): number {
+    return this.musicVolume;
+  }
+
+  public setMusicVolume(vol: number): void {
+    this.musicVolume = Math.max(0, Math.min(1, vol));
+    this.saveMusicPrefs();
+    this.syncMusicPlayback();
+  }
+
+  public getMusicDebugState(): {
+    mode: MusicMode;
+    loaded: boolean;
+    playing: boolean;
+    duration: number;
+    enabled: boolean;
+    volume: number;
+  } {
+    return {
+      mode: this.musicMode,
+      loaded: Boolean(this.musicBuffer),
+      playing: Boolean(this.musicSource),
+      duration: this.musicBuffer ? this.musicBuffer.duration : 0,
+      enabled: this.musicEnabled,
+      volume: this.musicVolume,
+    };
+  }
+
+  private getTargetMusicParams(): { gain: number; filterHz: number } {
+    if (this.muted || !this.musicEnabled || this.musicMode === 'stopped') {
+      return { gain: 0, filterHz: 20000 };
+    }
+    const base = this.musicVolume;
+    switch (this.musicMode) {
+      case 'boss':
+        return { gain: base * 0.50, filterHz: 20000 };
+      case 'ducked':
+        return { gain: base * 0.22, filterHz: 760 };
+      case 'summary':
+        return { gain: base * 0.14, filterHz: 540 };
+      case 'highway':
+      default:
+        return { gain: base * 0.42, filterHz: 20000 };
+    }
+  }
+
+  private syncMusicPlayback(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    this.ensureMusicNodes(ctx);
+    if (!this.musicFilter || !this.musicGain) return;
+
+    const now = ctx.currentTime;
+    const { gain: targetGain, filterHz: targetFilter } = this.getTargetMusicParams();
+
+    if (this.musicMode === 'stopped') {
+      this.musicGain.gain.cancelScheduledValues(now);
+      this.musicGain.gain.setTargetAtTime(0, now, 0.12);
+      if (this.musicSource) {
+        const src = this.musicSource;
+        this.musicSource = null;
+        try {
+          src.stop(now + 0.45);
+        } catch {
+          // Already stopped
+        }
+      }
+      return;
+    }
+
+    // Spawn looping BufferSource once audio buffer is decoded
+    if (!this.musicSource && this.musicBuffer && ctx.state === 'running') {
+      const src = ctx.createBufferSource();
+      src.buffer = this.musicBuffer;
+      src.loop = true;
+
+      // Trim any unstripped MP3 encoder padding so the 64.000s loop stays mathematically gapless
+      const dur = this.musicBuffer.duration;
+      if (dur > HIGHWAY_LOOP_DURATION_SEC + 0.003) {
+        const pad = dur - HIGHWAY_LOOP_DURATION_SEC;
+        const loopStart = Math.min(0.0131, pad * 0.5);
+        src.loopStart = loopStart;
+        src.loopEnd = Math.min(dur, loopStart + HIGHWAY_LOOP_DURATION_SEC);
+      } else {
+        src.loopStart = 0;
+        src.loopEnd = dur;
+      }
+
+      src.connect(this.musicFilter);
+      src.start(now, src.loopStart);
+      this.musicSource = src;
+    }
+
+    this.musicFilter.frequency.cancelScheduledValues(now);
+    this.musicFilter.frequency.setTargetAtTime(targetFilter, now, 0.14);
+
+    this.musicGain.gain.cancelScheduledValues(now);
+    this.musicGain.gain.setTargetAtTime(targetGain, now, targetGain === 0 ? 0.04 : 0.16);
   }
 
   public isMuted(): boolean {
@@ -41,6 +275,7 @@ export class SoundFX {
 
   public toggleMute(): boolean {
     this.muted = !this.muted;
+    this.syncMusicPlayback();
     return this.muted;
   }
 
