@@ -151,6 +151,9 @@ function boot(): void {
   const valSpread = getEl<HTMLElement>('dbg-val-spread');
   const sliderDmgMult = getEl<HTMLInputElement>('dbg-slider-dmgmult');
   const valDmgMult = getEl<HTMLElement>('dbg-val-dmgmult');
+  const sliderLaneSpeed = getEl<HTMLInputElement>('dbg-slider-lanespeed');
+  const valLaneSpeed = getEl<HTMLElement>('dbg-val-lanespeed');
+  const checkOnHit = getEl<HTMLInputElement>('dbg-check-onhit');
   const checkAggregate = getEl<HTMLInputElement>('dbg-check-aggregate');
 
   let toastTimer: number | null = null;
@@ -199,6 +202,10 @@ function boot(): void {
     sliderDmgMult.value = String(cfg.trooperDamageMult);
     valDmgMult.textContent = `${cfg.trooperDamageMult.toFixed(2)}x`;
 
+    sliderLaneSpeed.value = String(cfg.laneSpeedScale);
+    valLaneSpeed.textContent = `${cfg.laneSpeedScale.toFixed(2)}x`;
+
+    checkOnHit.checked = cfg.gateClaimMode === 'on_hit';
     checkAggregate.checked = cfg.aggregateTrooperDamageNumbers;
   }
 
@@ -628,6 +635,21 @@ function boot(): void {
     const val = Number(sliderDmgMult.value);
     valDmgMult.textContent = `${val.toFixed(2)}x`;
     applyBalancePatch({ trooperDamageMult: val });
+  });
+
+  sliderLaneSpeed.addEventListener('input', () => {
+    const val = Number(sliderLaneSpeed.value);
+    valLaneSpeed.textContent = `${val.toFixed(2)}x`;
+    applyBalancePatch({ laneSpeedScale: val });
+  });
+
+  checkOnHit.addEventListener('change', () => {
+    const mode = checkOnHit.checked ? 'on_hit' : 'on_pass';
+    applyBalancePatch({ gateClaimMode: mode });
+    showToast(
+      mode === 'on_hit' ? 'Gates: Claim on Bullet Hit' : 'Gates: Claim on Pass-Through',
+      '#22d3ee'
+    );
   });
 
   checkAggregate.addEventListener('change', () => {

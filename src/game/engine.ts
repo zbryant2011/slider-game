@@ -1,6 +1,8 @@
 import { SoundFX } from './audio';
 import {
   BALANCE,
+  getLaneCenter,
+  getLaneLeft,
   LANE_W,
   PLAYER_Y,
   resetBalanceConfig,
@@ -39,6 +41,7 @@ import type {
   GameState,
   GateKind,
   HudSnapshot,
+  LaneIndex,
   LaserZap,
   LootCrate,
   LootDrop,
@@ -117,6 +120,8 @@ export class LootLaneEngine {
   private elapsedSeconds = 0;
   private timelineIndex = 0;
   private fillerCooldown = 3.5;
+  private activeHordeLane: LaneIndex = 2;
+  private laneWaveCounter = 0;
   private phaseLabel = 'BEAT 1 · NEON ON-RAMP';
   private nextEntityId = 1;
   private nextForkId = 1;
@@ -253,7 +258,9 @@ export class LootLaneEngine {
 
     this.elapsedSeconds = 0;
     this.timelineIndex = 0;
-    this.fillerCooldown = 4.2;
+    this.fillerCooldown = 4.8;
+    this.activeHordeLane = 2;
+    this.laneWaveCounter = 0;
     this.phaseLabel = 'BEAT 1 · NEON ON-RAMP';
     this.bannerTimer = 0;
     this.trooperDmgBuffer.clear();
@@ -900,7 +907,10 @@ export class LootLaneEngine {
     this.elapsedSeconds += dt;
     this.stats.elapsedSeconds = this.elapsedSeconds;
 
-    const scrollSpeed = this.boss ? BALANCE.baseScrollSpeed * 0.72 : BALANCE.baseScrollSpeed + this.elapsedSeconds * 0.22;
+    const baseScroll = this.boss
+      ? BALANCE.baseScrollSpeed * 0.72
+      : BALANCE.baseScrollSpeed + this.elapsedSeconds * 0.14;
+    const scrollSpeed = baseScroll * BALANCE.laneSpeedScale;
     this.roadScroll = (this.roadScroll + scrollSpeed * dt) % 80;
 
     // Keyboard fallback
@@ -1733,8 +1743,11 @@ export class LootLaneEngine {
 
     // Knockback pulse (e.g. Vanguard Bruiser Wingman)
     if (knockback > 0 && e.kind !== 'mini_boss' && e.kind !== 'loot_speeder') {
-      e.y = Math.max(40, e.y - knockback * 0.45);
+      e.y = Math.max(40, e.y - knockback * 0.48);
       e.knockbackTimer = 0.16;
+      if (e.engaged && e.y < PLAYER_Y - 46) {
+        e.engaged = false;
+      }
     }
 
     if (e.hp <= 0) {
@@ -1954,9 +1967,74 @@ export class LootLaneEngine {
     }
   }
 
+  private lockOutFork(claimedGate: FlipGate): void {
+    if (claimedGate.forkId === null) return;
+    for (const other of this.gates) {
+      if (other.id !== claimedGate.id && other.forkId === claimedGate.forkId && !other.lockedOut) {
+        other.lockedOut = true;
+        other.consumed = true;
+        this.spawnSparks(other.x + other.w / 2, other.y + other.h / 2, '#94a3b8', 10);
+      }
+    }
+  }
+
+  private grantGateHitBonus(g: FlipGate): void {
+    const gx = g.x + g.w / 2;
+    const gy = g.y + g.h / 2;
+    let callout = '';
+    let color = '#22c55e';
+
+    if (g.kind === 'troopers') {
+      this.setTrooperCount(this.trooperCount + g.step);
+      callout = `+${g.step} TROOPER!`;
+      color = '#22c55e';
+    } else if (g.kind === 'troopers_mult') {
+      if (g.value >= 2) {
+        const added = Math.max(2, this.trooperCount);
+        this.setTrooperCount(this.trooperCount + added);
+        callout = 'x2 TROOPERS!!';
+        color = '#00f0ff';
+      } else {
+        this.setTrooperCount(this.trooperCount + 2);
+        callout = '+2 TROOPERS!';
+        color = '#22c55e';
+      }
+    } else if (g.kind === 'fire_rate') {
+      this.mods.fireRateMult = Math.max(0.55, Number((this.mods.fireRateMult + g.step / 100).toFixed(2)));
+      callout = `+${g.step}% ROF`;
+      color = '#38bdf8';
+    } else if (g.kind === 'damage') {
+      this.mods.damageMult = Math.max(0.55, Number((this.mods.damageMult + g.step / 100).toFixed(2)));
+      callout = `+${g.step}% DMG`;
+      color = '#fbbf24';
+    } else if (g.kind === 'crit_chance') {
+      this.mods.critChanceAdd = Math.max(-0.1, Number((this.mods.critChanceAdd + g.step / 100).toFixed(2)));
+      callout = `+${g.step}% CRIT`;
+      color = '#f472b6';
+    }
+
+    g.claimedCount += 1;
+    // Neon energy transfer beam straight from gate to Hero so bullet-hit grants feel unmistakable!
+    this.zaps.push({
+      x1: gx,
+      y1: gy,
+      x2: this.playerX,
+      y2: PLAYER_Y - 12,
+      color,
+      width: 3.2,
+      life: 0.18,
+      maxLife: 0.18,
+    });
+    this.spawnFloatingText(gx, g.y - 10, callout, color, 1.08, g.kind === 'troopers_mult' && g.value >= 2 ? 2 : 1);
+    this.spawnSparks(this.playerX, PLAYER_Y - 12, color, 6);
+    this.audio.playGateTrigger(true);
+    this.lockOutFork(g);
+    this.emitHud();
+  }
+
   private damageGate(g: FlipGate, dmg: number): void {
     g.hitFlash = 0.08;
-    if (g.value >= g.maxValue) return;
+    if (g.consumed || g.lockedOut || g.value >= g.maxValue) return;
 
     g.charge += dmg;
     while (g.charge >= g.chargeNeeded && g.value < g.maxValue) {
@@ -1968,10 +2046,29 @@ export class LootLaneEngine {
       if (wasNeg && g.value >= 0) {
         g.flipFlash = 0.35;
         this.stats.gatesFlipped += 1;
-        this.spawnFloatingText(g.x + g.w / 2, g.y - 10, 'GATE FLIPPED!', '#22c55e', 1.1, 1);
+        this.spawnFloatingText(g.x + g.w / 2, g.y - 10, 'UNLOCKED!', '#22c55e', 1.05, 1);
         this.spawnSparks(g.x + g.w / 2, g.y + g.h / 2, '#22c55e', 12);
       }
-      g.chargeNeeded = Math.round(g.chargeNeeded * 1.15);
+
+      if (BALANCE.gateClaimMode === 'on_hit' && g.value > 0) {
+        this.grantGateHitBonus(g);
+        if (g.value >= g.maxValue) {
+          g.consumed = true;
+          this.rings.push({
+            x: g.x + g.w / 2,
+            y: g.y + g.h / 2,
+            radius: 10,
+            maxRadius: 56,
+            color: '#22c55e',
+            life: 0.25,
+            maxLife: 0.25,
+          });
+          this.spawnSparks(g.x + g.w / 2, g.y + g.h / 2, '#22c55e', 16);
+          break;
+        }
+      }
+
+      g.chargeNeeded = Math.round(g.chargeNeeded * 1.12);
     }
   }
 
@@ -2050,7 +2147,7 @@ export class LootLaneEngine {
   // ==================== ENTITY UPDATES ====================
 
   private updateGates(dt: number): void {
-    const gateSpeed = 124 + this.elapsedSeconds * 0.14;
+    const gateSpeed = (74 + this.elapsedSeconds * 0.07) * BALANCE.laneSpeedScale;
     for (let i = this.gates.length - 1; i >= 0; i--) {
       const g = this.gates[i];
       g.y += gateSpeed * dt;
@@ -2060,18 +2157,17 @@ export class LootLaneEngine {
       if (!g.consumed && !g.lockedOut && g.y + g.h >= PLAYER_Y - 14 && g.y <= PLAYER_Y + 20) {
         if (this.playerX >= g.x - 10 && this.playerX <= g.x + g.w + 10) {
           g.consumed = true;
-          this.applyGateEffect(g);
-
-          // Split-Lane Fork lockout: despawn paired gate cleanly!
-          if (g.forkId !== null) {
-            for (const other of this.gates) {
-              if (other.id !== g.id && other.forkId === g.forkId) {
-                other.lockedOut = true;
-                other.consumed = true;
-                this.spawnSparks(other.x + other.w / 2, other.y + other.h / 2, '#94a3b8', 8);
-              }
+          if (BALANCE.gateClaimMode === 'on_hit') {
+            // Unflipped negative red gates still penalize on collision; unlocked/claimed gates dissolve cleanly
+            if (g.value < 0) {
+              this.applyGateEffect(g);
+            } else {
+              this.spawnSparks(g.x + g.w / 2, g.y + g.h / 2, '#22c55e', 8);
             }
+          } else {
+            this.applyGateEffect(g);
           }
+          this.lockOutFork(g);
         }
       }
 
@@ -2137,10 +2233,10 @@ export class LootLaneEngine {
   private updateBarriers(dt: number): void {
     for (let i = this.barriers.length - 1; i >= 0; i--) {
       const bar = this.barriers[i];
-      bar.y += bar.vy * dt;
+      bar.y += bar.vy * BALANCE.laneSpeedScale * dt;
       if (bar.hitFlash > 0) bar.hitFlash -= dt;
 
-      // Colliding with unbroken barrier shaves 1 trooper / jolts squad
+      // Colliding with unbroken barrier shaves troopers / jolts squad
       if (
         !bar.broken &&
         Math.abs(bar.y - PLAYER_Y) < 22 &&
@@ -2160,7 +2256,7 @@ export class LootLaneEngine {
   private updateBarrels(dt: number): void {
     for (let i = this.barrels.length - 1; i >= 0; i--) {
       const bar = this.barrels[i];
-      bar.y += bar.vy * dt;
+      bar.y += bar.vy * BALANCE.laneSpeedScale * dt;
       if (bar.hitFlash > 0) bar.hitFlash -= dt;
 
       if (!bar.detonated && Math.hypot(bar.x - this.playerX, bar.y - PLAYER_Y) < bar.radius + 26) {
@@ -2177,7 +2273,7 @@ export class LootLaneEngine {
   private updateCrates(dt: number): void {
     for (let i = this.crates.length - 1; i >= 0; i--) {
       const c = this.crates[i];
-      c.y += c.vy * dt;
+      c.y += c.vy * BALANCE.laneSpeedScale * dt;
       if (c.hitFlash > 0) c.hitFlash -= dt;
 
       if (c.y > WORLD_H + 55) {
@@ -2204,10 +2300,10 @@ export class LootLaneEngine {
         } else {
           d.x += d.vx * dt;
           d.vx *= 0.94;
-          d.y += d.vy * dt;
+          d.y += d.vy * BALANCE.laneSpeedScale * dt;
         }
       } else {
-        d.y += d.vy * dt;
+        d.y += d.vy * BALANCE.laneSpeedScale * dt;
       }
 
       // Collection check
@@ -2257,6 +2353,10 @@ export class LootLaneEngine {
   }
 
   private updateEnemies(dt: number): void {
+    const speedScale = BALANCE.laneSpeedScale;
+    const squadRadius = Math.min(48, 22 + Math.sqrt(Math.max(1, this.trooperCount)) * 4.5);
+    const engageLineY = PLAYER_Y - 22;
+
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (e.dead) {
@@ -2267,12 +2367,12 @@ export class LootLaneEngine {
       e.wobblePhase += dt * 5;
       if (e.hitFlash > 0) e.hitFlash -= dt;
       if (e.knockbackTimer > 0) e.knockbackTimer -= dt;
+      if (e.attackFlash && e.attackFlash > 0) e.attackFlash = Math.max(0, e.attackFlash - dt);
 
       if (e.kind === 'loot_speeder') {
-        // Horizontal drift across the highway!
         const dir = e.speederDir ?? 1;
-        e.x += dir * 92 * dt;
-        e.y += Math.sin(e.wobblePhase * 0.6) * 26 * dt;
+        e.x += dir * 82 * speedScale * dt;
+        e.y += Math.sin(e.wobblePhase * 0.6) * 24 * dt;
         if (e.x < ROAD_LEFT - 55 || e.x > ROAD_RIGHT + 55) {
           this.spawnFloatingText(ROAD_CENTER, e.y, 'SPEEDER ESCAPED!', '#94a3b8', 1.0, 0);
           this.enemies.splice(i, 1);
@@ -2282,48 +2382,97 @@ export class LootLaneEngine {
 
       if (e.kind === 'lane_sniper') {
         this.updateLaneSniper(e, dt);
-      } else if (e.kind === 'mini_boss') {
-        e.y += e.vy * dt;
-        e.x = ROAD_CENTER + Math.sin(e.wobblePhase * 0.35) * 95;
-      } else {
-        e.y += e.vy * dt;
-        e.x += e.vx * dt;
-        if (e.kind === 'swarm_runner' && e.y > PLAYER_Y - 190) {
-          e.x += Math.sign(this.playerX - e.x) * 34 * dt;
-        }
-        e.x = Math.max(ROAD_LEFT + e.radius, Math.min(ROAD_RIGHT - e.radius, e.x));
-      }
-
-      // Collision with squad
-      const squadRadius = Math.min(48, 22 + Math.sqrt(Math.max(1, this.trooperCount)) * 4.5);
-      const dist = Math.hypot(e.x - this.playerX, e.y - (PLAYER_Y + 6));
-      if (dist <= e.radius + squadRadius * 0.72) {
-        this.applySquadDamage(e.trooperDamage, e.heroDamage, false);
-        this.spawnSparks(e.x, e.y, '#ff2e63', 15);
-        if (e.kind === 'mini_boss') {
-          e.y -= 105;
-        } else {
-          if (e.kind === 'bomb_bot') {
-            this.audio.playExplosion(true);
-            this.rings.push({
-              x: e.x,
-              y: e.y,
-              radius: 10,
-              maxRadius: 68,
-              color: '#ff7b00',
-              life: 0.24,
-              maxLife: 0.24,
-            });
-          }
+        if (e.y > WORLD_H + 55) {
           this.sniperBeams = this.sniperBeams.filter((beam) => beam.enemyId !== e.id);
           this.enemies.splice(i, 1);
         }
         continue;
       }
 
-      if (e.y > WORLD_H + 55) {
-        this.sniperBeams = this.sniperBeams.filter((beam) => beam.enemyId !== e.id);
-        this.enemies.splice(i, 1);
+      if (e.kind === 'bomb_bot') {
+        e.y += e.vy * speedScale * dt;
+        // Bomb-Bots funnel aggressively toward the squad below enemyConvergeY!
+        if (e.y >= BALANCE.enemyConvergeY) {
+          const dx = this.playerX - e.x;
+          const t = Math.min(1, (e.y - BALANCE.enemyConvergeY) / Math.max(1, engageLineY - BALANCE.enemyConvergeY));
+          const chaseSpeed = (75 + 130 * t) * speedScale;
+          e.x += Math.sign(dx) * Math.min(Math.abs(dx), chaseSpeed * dt);
+        }
+        if (e.y >= engageLineY) {
+          e.y = engageLineY;
+          const dx = this.playerX - e.x;
+          e.x += Math.sign(dx) * Math.min(Math.abs(dx), 215 * speedScale * dt);
+        }
+        e.x = Math.max(ROAD_LEFT + e.radius, Math.min(ROAD_RIGHT - e.radius, e.x));
+
+        const dist = Math.hypot(e.x - this.playerX, e.y - (PLAYER_Y - 4));
+        if (dist <= e.radius + squadRadius * 0.78) {
+          this.applySquadDamage(e.trooperDamage, e.heroDamage, false);
+          this.audio.playExplosion(true);
+          this.spawnSparks(e.x, e.y, '#ff7b00', 18);
+          this.rings.push({
+            x: e.x,
+            y: e.y,
+            radius: 10,
+            maxRadius: 70,
+            color: '#ff7b00',
+            life: 0.24,
+            maxLife: 0.24,
+          });
+          this.enemies.splice(i, 1);
+        }
+        continue;
+      }
+
+      // Marching Horde Units: swarm_runner, barrier_bruiser, mini_boss
+      // They march down their Horde Lane, funnel toward the squad below enemyConvergeY,
+      // and lock onto the Defense Line to attack your squad until gunned down!
+      if (!e.engaged) {
+        e.y += e.vy * speedScale * dt;
+        if (e.kind === 'mini_boss') {
+          const targetX = e.y >= BALANCE.enemyConvergeY ? this.playerX : ROAD_CENTER + Math.sin(e.wobblePhase * 0.35) * 85;
+          const dx = targetX - e.x;
+          e.x += Math.sign(dx) * Math.min(Math.abs(dx), 85 * speedScale * dt);
+        } else {
+          e.x += e.vx * dt;
+          if (e.y >= BALANCE.enemyConvergeY) {
+            const dx = this.playerX - e.x;
+            const t = Math.min(1, (e.y - BALANCE.enemyConvergeY) / Math.max(1, engageLineY - BALANCE.enemyConvergeY));
+            const chaseSpeed = (e.kind === 'barrier_bruiser' ? 52 + 88 * t : 72 + 125 * t) * speedScale;
+            e.x += Math.sign(dx) * Math.min(Math.abs(dx), chaseSpeed * dt);
+          }
+        }
+        e.x = Math.max(ROAD_LEFT + e.radius, Math.min(ROAD_RIGHT - e.radius, e.x));
+
+        const dist = Math.hypot(e.x - this.playerX, e.y - (PLAYER_Y - 4));
+        if (e.y >= engageLineY || dist <= e.radius + squadRadius * 0.78) {
+          e.engaged = true;
+          e.y = Math.min(e.y, engageLineY);
+          e.attackCooldown = 0.25; // quick first strike once they reach you!
+        }
+      } else {
+        // Engaged at the Defense Line: relentlessly close onto playerX and melee-attack your squad!
+        // Clamp Y just in front of Hero muzzle (PLAYER_Y - 26..PLAYER_Y - 16) so sliding over lets you shoot them cleanly!
+        const meleeY = e.kind === 'mini_boss' ? PLAYER_Y - 44 : PLAYER_Y - 26;
+        e.y += (meleeY - e.y) * Math.min(1, dt * 8);
+
+        const desiredOffset = ((e.id % 5) - 2) * 14;
+        const targetX = Math.max(
+          ROAD_LEFT + e.radius,
+          Math.min(ROAD_RIGHT - e.radius, this.playerX + desiredOffset)
+        );
+        const dx = targetX - e.x;
+        const chaseSpeed = (e.kind === 'mini_boss' ? 115 : e.kind === 'barrier_bruiser' ? 145 : 195) * speedScale;
+        e.x += Math.sign(dx) * Math.min(Math.abs(dx), chaseSpeed * dt);
+
+        e.attackCooldown = (e.attackCooldown ?? BALANCE.enemyAttackInterval) - dt;
+        const inStrikeRange = Math.abs(e.x - this.playerX) <= squadRadius + e.radius + 14;
+        if (inStrikeRange && e.attackCooldown <= 0) {
+          e.attackCooldown = BALANCE.enemyAttackInterval * (e.kind === 'barrier_bruiser' ? 1.2 : 1.0);
+          e.attackFlash = 0.22;
+          this.applySquadDamage(e.trooperDamage, e.heroDamage, false);
+          this.spawnSparks(e.x, e.y + e.radius * 0.6, '#ff2e63', 10);
+        }
       }
     }
   }
@@ -2671,7 +2820,7 @@ export class LootLaneEngine {
     boss.supplyGateCooldown -= dt;
     if (boss.supplyGateCooldown <= 0) {
       boss.supplyGateCooldown = SECTOR_BOSS_CONFIG.supplyGateInterval;
-      const lane: 'left' | 'right' = Math.random() < 0.5 ? 'left' : 'right';
+      const lane: LaneIndex = Math.random() < 0.5 ? 0 : 2;
       const kind: GateKind = Math.random() < 0.55 ? 'troopers' : 'crit_chance';
       this.spawnFlipGate(lane, kind, null, true);
     }
@@ -2683,13 +2832,47 @@ export class LootLaneEngine {
     boss.spawnAddCooldown -= dt;
     if (boss.spawnAddCooldown <= 0 && turretsAlive > 0) {
       boss.spawnAddCooldown = SECTOR_BOSS_CONFIG.addSpawnInterval;
-      const sideX = Math.random() < 0.5 ? ROAD_LEFT + 64 : ROAD_RIGHT - 64;
-      this.spawnEnemy(Math.random() < 0.35 ? 'bomb_bot' : 'swarm_runner', sideX, boss.y + 42, 2.0);
-      this.spawnEnemy('swarm_runner', sideX + (sideX < ROAD_CENTER ? 32 : -32), boss.y + 52, 2.0);
+      const sideLane: LaneIndex = Math.random() < 0.5 ? 0 : 2;
+      const sideX = getLaneCenter(sideLane);
+      this.spawnEnemy(Math.random() < 0.35 ? 'bomb_bot' : 'swarm_runner', sideX - 18, boss.y + 42, 2.0);
+      this.spawnEnemy('swarm_runner', sideX + 18, boss.y + 52, 2.0);
     }
   }
 
-  // ==================== ZONE TIMELINE DIRECTOR (P1-6) ====================
+  // ==================== 3-LANE ZONE TIMELINE DIRECTOR (1 Horde + 2 Power-Up Options) ====================
+
+  private getThreeLaneSetup(): {
+    hordeLane: LaneIndex;
+    powerLaneA: LaneIndex;
+    powerLaneB: LaneIndex;
+    hordeX: number;
+    powerAX: number;
+    powerBX: number;
+  } {
+    const hordeLane = this.activeHordeLane;
+    const allLanes: LaneIndex[] = [0, 1, 2];
+    const powerLanes = allLanes.filter((l) => l !== hordeLane);
+    const powerLaneA = powerLanes[0];
+    const powerLaneB = powerLanes[1];
+    return {
+      hordeLane,
+      powerLaneA,
+      powerLaneB,
+      hordeX: getLaneCenter(hordeLane),
+      powerAX: getLaneCenter(powerLaneA),
+      powerBX: getLaneCenter(powerLaneB),
+    };
+  }
+
+  private advanceLaneRotation(): void {
+    this.laneWaveCounter += 1;
+    // Hold the Horde lane steady for 3 waves so lane-reading feels clear, then rotate cleanly
+    if (this.laneWaveCounter % 3 === 0) {
+      const rotation: LaneIndex[] = [2, 0, 1];
+      const nextIdx = (rotation.indexOf(this.activeHordeLane) + 1) % rotation.length;
+      this.activeHordeLane = rotation[nextIdx];
+    }
+  }
 
   private updateZoneDirector(dt: number): void {
     if (this.boss) return;
@@ -2702,29 +2885,40 @@ export class LootLaneEngine {
       const ev = ZONE_1_TIMELINE[this.timelineIndex];
       this.timelineIndex += 1;
       this.executeTimelineEvent(ev);
-      this.fillerCooldown = 4.6;
+      this.fillerCooldown = 6.2;
     }
 
-    // Continuous lively filler encounters so there are ZERO dead-air gaps
+    // Continuous lively 3-lane triage waves: 1 Horde Lane + 2 Power-Up Option Lanes
     this.fillerCooldown -= dt;
-    if (this.fillerCooldown <= 0 && this.enemies.length < 7 && !this.boss) {
-      this.fillerCooldown = Math.max(3.4, 5.0 - this.getPowerLevel() * 0.45);
-      const scale = 0.9 + this.getPowerLevel() * 0.52;
+    if (this.fillerCooldown <= 0 && this.enemies.length < 10 && !this.boss) {
+      this.fillerCooldown = Math.max(4.6, 6.4 - this.getPowerLevel() * 0.45);
+      const scale = 0.9 + this.getPowerLevel() * 0.5;
+      this.advanceLaneRotation();
+      const { powerLaneA, powerLaneB, hordeX } = this.getThreeLaneSetup();
       const roll = Math.random();
-      const lane: 'left' | 'right' = Math.random() < 0.5 ? 'left' : 'right';
-      const otherCenter = lane === 'left' ? ROAD_CENTER + LANE_W / 2 : ROAD_LEFT + LANE_W / 2;
 
-      if (roll < 0.38) {
-        this.spawnFlipGate(lane, Math.random() < 0.6 ? 'troopers' : this.pickStatGateKind(), null, true);
-        this.spawnSwarmPack(otherCenter, 4, scale);
-      } else if (roll < 0.72) {
-        const rarity = generateWeapon({ powerLevel: this.getPowerLevel(), lootLuckBonus: this.getTotalLootLuck() }).rarity;
-        this.spawnCrate(lane, 'armored', rarity, scale, null, -54);
-        this.spawnSwarmPack(otherCenter, 3, scale);
-        this.spawnBarrel(otherCenter, -125, scale);
+      if (roll < 0.48) {
+        // Classic 3-lane triage: Trooper Gate + Stat Gate vs Marching Horde Column!
+        this.spawnFlipGate(powerLaneA, 'troopers', null, true);
+        this.spawnFlipGate(powerLaneB, this.pickStatGateKind(), null, true);
+        this.spawnHordeColumn(hordeX, 5 + Math.floor(this.getPowerLevel()), scale, false, false);
+      } else if (roll < 0.82) {
+        // Weapon Crate + Flip-Gate vs Marching Horde + Explosive Barrel!
+        const rarity = generateWeapon({
+          powerLevel: this.getPowerLevel(),
+          lootLuckBonus: this.getTotalLootLuck(),
+        }).rarity;
+        this.spawnFlipGate(powerLaneA, Math.random() < 0.55 ? 'troopers' : this.pickStatGateKind(), null, true);
+        this.spawnCrate(powerLaneB, 'armored', rarity, scale, null, -58);
+        this.spawnHordeColumn(hordeX, 5, scale, Math.random() < 0.35, false);
+        if (Math.random() < 0.55) {
+          this.spawnBarrel(hordeX, -42, scale);
+        }
       } else {
-        this.spawnSwarmPack(ROAD_LEFT + LANE_W / 2, 3, scale);
-        this.spawnEnemy('barrier_bruiser', ROAD_CENTER + LANE_W / 2, -55, scale);
+        // Heavy Bruiser Horde vs Dual Stat/Trooper Power-Up Lanes
+        this.spawnFlipGate(powerLaneA, 'troopers', null, true);
+        this.spawnFlipGate(powerLaneB, 'damage', null, true);
+        this.spawnHordeColumn(hordeX, 4, scale, true, Math.random() < 0.4);
       }
     }
   }
@@ -2735,98 +2929,104 @@ export class LootLaneEngine {
       this.showBanner(ev.bannerText, ev.bannerSubtext ?? '', '#22d3ee', 2.8);
     }
 
-    const leftCenter = ROAD_LEFT + LANE_W / 2;
-    const rightCenter = ROAD_CENTER + LANE_W / 2;
     const scale = ev.difficultyScale;
     const minRarity = ev.minRarity;
+    this.advanceLaneRotation();
+    const { powerLaneA, powerLaneB, hordeX, powerAX, powerBX } = this.getThreeLaneSetup();
 
     switch (ev.type) {
       case 'opening_gate_crate': {
-        this.spawnFlipGate('left', 'troopers', null, true);
-        this.spawnCrate('right', 'armored', minRarity ?? 'uncommon', scale, null, -60);
-        this.spawnSwarmPack(leftCenter, 3, scale);
+        // Signature Opening 3-Lane Beat: Troopers Gate (L) + Weapon Crate (C) vs Marching Horde (R)!
+        this.activeHordeLane = 2;
+        this.spawnFlipGate(0, 'troopers', null, true);
+        this.spawnCrate(1, 'armored', minRarity ?? 'uncommon', scale, null, -60);
+        this.spawnHordeColumn(getLaneCenter(2), 5, scale, false, false);
         break;
       }
       case 'swarm_and_gate': {
-        const lane: 'left' | 'right' = Math.random() < 0.5 ? 'left' : 'right';
-        const enemyCenter = lane === 'left' ? rightCenter : leftCenter;
-        this.spawnFlipGate(lane, Math.random() < 0.55 ? 'troopers' : this.pickStatGateKind(), null, true);
-        this.spawnSwarmPack(enemyCenter, 5, scale);
+        this.spawnFlipGate(powerLaneA, 'troopers', null, true);
+        this.spawnFlipGate(powerLaneB, this.pickStatGateKind(), null, true);
+        this.spawnHordeColumn(hordeX, 6, scale, false, false);
         break;
       }
       case 'barrel_ambush': {
-        // Paired chain-detonatable explosive barrels inside a swarm!
-        this.spawnSwarmPack(leftCenter, 4, scale);
-        this.spawnSwarmPack(rightCenter, 4, scale);
-        this.spawnBarrel(leftCenter + 18, -56, scale);
-        this.spawnBarrel(ROAD_CENTER, -74, scale);
-        this.spawnBarrel(rightCenter - 18, -56, scale);
+        // Chain-detonatable barrels inside the Horde lane while 2 Power-Up options tempt you!
+        this.spawnFlipGate(powerLaneA, this.pickStatGateKind(), null, true);
+        this.spawnCrate(
+          powerLaneB,
+          'armored',
+          minRarity ?? 'uncommon',
+          scale,
+          null,
+          -62
+        );
+        this.spawnBarrel(hordeX - 18, -50, scale);
+        this.spawnBarrel(hordeX + 18, -94, scale);
+        this.spawnHordeColumn(hordeX, 7, scale, false, false);
         break;
       }
       case 'fork_choice': {
-        // Mutually exclusive Split-Lane Fork!
+        // Mutually exclusive Split-Lane Fork across the 2 Power-Up lanes + Marching Horde in the 3rd lane!
         const forkId = this.nextForkId++;
-        this.spawnFlipGate('left', 'troopers', forkId, true);
-        this.spawnFlipGate('right', this.pickStatGateKind(), forkId, true);
-        this.spawnSwarmPack(ROAD_CENTER, 3, scale);
+        this.spawnFlipGate(powerLaneA, 'troopers', forkId, true);
+        this.spawnFlipGate(powerLaneB, this.pickStatGateKind(), forkId, true);
+        this.spawnHordeColumn(hordeX, 6, scale, false, false);
         break;
       }
       case 'shielded_crate': {
-        // Shield Barrier + Barrier Bruiser screening a juicy rarity crate!
-        const lane: 'left' | 'right' = Math.random() < 0.5 ? 'left' : 'right';
-        const crateCenter = lane === 'left' ? leftCenter : rightCenter;
-        const otherCenter = lane === 'left' ? rightCenter : leftCenter;
+        // Shield Barrier screening a juicy Crate in Power Lane B + Gate in Power Lane A vs Bruiser Horde!
         const crateRarity = generateWeapon({
           powerLevel: this.getPowerLevel(),
           minRarity: minRarity ?? 'rare',
           lootLuckBonus: this.getTotalLootLuck(),
         }).rarity;
-        this.spawnShieldBarrier(crateCenter, -36, scale);
-        this.spawnCrate(lane, 'armored', crateRarity, scale, null, -110);
-        this.spawnEnemy('barrier_bruiser', otherCenter, -52, scale);
-        this.spawnSwarmPack(otherCenter, 3, scale);
+        this.spawnFlipGate(powerLaneA, 'troopers', null, true);
+        this.spawnShieldBarrier(powerBX, -36, scale);
+        this.spawnCrate(powerLaneB, 'armored', crateRarity, scale, null, -112);
+        this.spawnHordeColumn(hordeX, 5, scale, true, false);
         break;
       }
       case 'vault_heist': {
-        // Armored Vault Crate -> triggers Synth-Terminal 3-Card Draft!
-        const lane: 'left' | 'right' = Math.random() < 0.5 ? 'left' : 'right';
-        const otherCenter = lane === 'left' ? rightCenter : leftCenter;
-        this.spawnCrate(lane, 'vault', 'legendary', scale, null, -64);
-        this.spawnEnemy('barrier_bruiser', otherCenter, -54, scale);
-        this.spawnEnemy('bomb_bot', otherCenter + (lane === 'left' ? -28 : 28), -110, scale);
+        // Armored Vault Crate (Synth-Terminal Draft) + Stat Gate vs Bruiser + Bomb-Bot Horde!
+        this.spawnFlipGate(powerLaneA, this.pickStatGateKind(), null, true);
+        this.spawnCrate(powerLaneB, 'vault', 'legendary', scale, null, -64);
+        this.spawnHordeColumn(hordeX, 4, scale, true, true);
         break;
       }
       case 'sniper_lane_pressure': {
-        this.spawnEnemy('lane_sniper', leftCenter, -45, scale);
-        this.spawnFlipGate('right', this.pickStatGateKind(), null, true);
-        this.spawnSwarmPack(rightCenter, 4, scale);
+        this.spawnFlipGate(powerLaneA, 'troopers', null, true);
+        this.spawnFlipGate(powerLaneB, 'crit_chance', null, true);
+        this.spawnEnemy('lane_sniper', powerAX, -46, scale);
+        this.spawnHordeColumn(hordeX, 6, scale, false, false);
         break;
       }
       case 'mini_boss_wave': {
-        this.spawnEnemy('mini_boss', ROAD_CENTER, -65, scale);
-        this.spawnEnemy('swarm_runner', leftCenter, -115, scale);
-        this.spawnEnemy('swarm_runner', rightCenter, -115, scale);
+        this.spawnEnemy('mini_boss', getLaneCenter(1), -65, scale);
+        this.spawnFlipGate(0, 'troopers', null, true);
+        this.spawnFlipGate(2, 'damage', null, true);
+        this.spawnHordeColumn(hordeX, 4, scale, false, false);
         break;
       }
       case 'multiplier_gamble': {
         const forkId = this.nextForkId++;
-        this.spawnFlipGate('left', 'troopers_mult', forkId, true);
-        this.spawnFlipGate('right', 'crit_chance', forkId, true);
-        this.spawnEnemy('bomb_bot', leftCenter, -135, scale);
-        this.spawnEnemy('bomb_bot', rightCenter, -135, scale);
+        this.spawnFlipGate(powerLaneA, 'troopers_mult', forkId, true);
+        this.spawnFlipGate(powerLaneB, 'crit_chance', forkId, true);
+        this.spawnHordeColumn(hordeX, 5, scale, false, true);
         break;
       }
       case 'loot_speeder': {
         this.spawnLootSpeeder();
-        this.spawnSwarmPack(ROAD_CENTER, 3, scale);
+        this.spawnFlipGate(powerLaneA, 'fire_rate', null, true);
+        this.spawnHordeColumn(hordeX, 4, scale, false, false);
         break;
       }
       case 'escalation_gauntlet': {
-        this.spawnShieldBarrier(leftCenter, -34, scale);
-        this.spawnCrate('left', 'armored', minRarity ?? 'epic', scale, null, -108);
-        this.spawnEnemy('lane_sniper', rightCenter, -48, scale);
-        this.spawnBarrel(ROAD_CENTER, -85, scale);
-        this.spawnSwarmPack(rightCenter, 4, scale);
+        this.spawnShieldBarrier(powerAX, -34, scale);
+        this.spawnCrate(powerLaneA, 'armored', minRarity ?? 'epic', scale, null, -108);
+        this.spawnFlipGate(powerLaneB, 'troopers_mult', null, true);
+        this.spawnEnemy('lane_sniper', powerBX, -52, scale);
+        this.spawnBarrel(hordeX, -48, scale);
+        this.spawnHordeColumn(hordeX, 6, scale, true, true);
         break;
       }
       case 'sector_boss': {
@@ -2846,15 +3046,15 @@ export class LootLaneEngine {
   }
 
   private spawnFlipGate(
-    lane: 'left' | 'right',
+    lane: LaneIndex,
     kind: GateKind,
     forkId: number | null,
     startNegative: boolean
   ): void {
     const tmpl = GATE_TEMPLATES[kind];
     const teamDps = Math.max(70, this.getEffectiveTeamDps());
-    const x = lane === 'left' ? ROAD_LEFT + 6 : ROAD_CENTER + 4;
-    const w = LANE_W - 10;
+    const x = getLaneLeft(lane) + 4;
+    const w = LANE_W - 8;
     const h = 60;
 
     let startVal = tmpl.step;
@@ -2863,7 +3063,7 @@ export class LootLaneEngine {
       startVal = tmpl.startMin + Math.floor(Math.random() * (stepsRange + 1)) * tmpl.step;
     }
 
-    const chargeNeeded = Math.max(28, Math.round(teamDps * tmpl.dpsChargeSeconds));
+    const chargeNeeded = Math.max(26, Math.round(teamDps * tmpl.dpsChargeSeconds));
 
     this.gates.push({
       id: this.nextEntityId++,
@@ -2880,6 +3080,7 @@ export class LootLaneEngine {
       chargeNeeded,
       minValue: tmpl.startMin,
       maxValue: tmpl.maxValue,
+      claimedCount: 0,
       hitFlash: 0,
       flipFlash: 0,
       consumed: false,
@@ -2888,7 +3089,7 @@ export class LootLaneEngine {
   }
 
   private spawnCrate(
-    lane: 'left' | 'right',
+    lane: LaneIndex,
     kind: CrateKind,
     rarity: Rarity,
     scale: number,
@@ -2896,7 +3097,7 @@ export class LootLaneEngine {
     startY = -56
   ): void {
     const teamDps = Math.max(80, this.getEffectiveTeamDps());
-    const cx = lane === 'left' ? ROAD_LEFT + LANE_W / 2 : ROAD_CENTER + LANE_W / 2;
+    const cx = getLaneCenter(lane);
     const hpMult = kind === 'vault' ? 1.55 : 0.92;
     const hp = Math.max(65, Math.round(teamDps * hpMult * (0.85 + scale * 0.14)));
 
@@ -2915,9 +3116,9 @@ export class LootLaneEngine {
       forkId,
       x: cx,
       y: startY,
-      w: kind === 'vault' ? 88 : 74,
-      h: kind === 'vault' ? 58 : 48,
-      vy: kind === 'vault' ? 92 : 110,
+      w: kind === 'vault' ? 84 : 68,
+      h: kind === 'vault' ? 56 : 46,
+      vy: kind === 'vault' ? 66 : 74,
       hp,
       maxHp: hp,
       rarity,
@@ -2931,13 +3132,13 @@ export class LootLaneEngine {
     const hp = Math.max(24, Math.round(teamDps * 0.25));
     this.barrels.push({
       id: this.nextEntityId++,
-      x: Math.max(ROAD_LEFT + 26, Math.min(ROAD_RIGHT - 26, x)),
+      x: Math.max(ROAD_LEFT + 24, Math.min(ROAD_RIGHT - 24, x)),
       y,
-      radius: 19,
-      vy: 112,
+      radius: 18,
+      vy: 74,
       hp,
       maxHp: hp,
-      blastRadius: 108,
+      blastRadius: 112,
       blastDamage: Math.round(95 * scale),
       hitFlash: 0,
       detonated: false,
@@ -2951,9 +3152,9 @@ export class LootLaneEngine {
       id: this.nextEntityId++,
       x,
       y,
-      w: 114,
+      w: Math.round(LANE_W - 14),
       h: 18,
-      vy: 110,
+      vy: 74,
       hp,
       maxHp: hp,
       hitFlash: 0,
@@ -2961,10 +3162,29 @@ export class LootLaneEngine {
     });
   }
 
-  private spawnSwarmPack(centerX: number, count: number, scale: number): void {
-    for (let i = 0; i < count; i++) {
-      const ox = ((i % 3) - 1) * 34 + (Math.random() - 0.5) * 14;
-      const oy = -34 - Math.floor(i / 3) * 40 - Math.random() * 14;
+  private spawnHordeColumn(
+    centerX: number,
+    runnerCount: number,
+    scale: number,
+    includeBruiser: boolean,
+    includeBombBot: boolean
+  ): void {
+    let leadOffsetY = 0;
+    if (includeBruiser) {
+      this.spawnEnemy('barrier_bruiser', centerX, -52, scale);
+      leadOffsetY = 56;
+    }
+    if (includeBombBot) {
+      this.spawnEnemy('bomb_bot', centerX + 20, -48 - leadOffsetY, scale);
+      leadOffsetY += 38;
+    }
+
+    // Disciplined 2-column marching horde inside the 117px lane
+    for (let i = 0; i < runnerCount; i++) {
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const ox = (col === 0 ? -24 : 24) + (Math.random() - 0.5) * 10;
+      const oy = -36 - leadOffsetY - row * 38 - Math.random() * 8;
       this.spawnEnemy('swarm_runner', centerX + ox, oy, scale);
     }
   }
@@ -2981,7 +3201,7 @@ export class LootLaneEngine {
       kind,
       x: Math.max(ROAD_LEFT + cfg.radius + 4, Math.min(ROAD_RIGHT - cfg.radius - 4, x)),
       y,
-      vx: kind === 'swarm_runner' ? (Math.random() - 0.5) * 22 : 0,
+      vx: kind === 'swarm_runner' ? (Math.random() - 0.5) * 8 : 0,
       vy: cfg.speedY,
       radius: cfg.radius,
       hp,
@@ -2995,6 +3215,9 @@ export class LootLaneEngine {
       hitFlash: 0,
       wobblePhase: Math.random() * Math.PI * 2,
       knockbackTimer: 0,
+      engaged: false,
+      attackCooldown: 0,
+      attackFlash: 0,
       sniperState: kind === 'lane_sniper' ? 'entering' : undefined,
       sniperStopY: kind === 'lane_sniper' ? 175 + Math.random() * 75 : undefined,
     });
@@ -3218,6 +3441,8 @@ export class LootLaneEngine {
       horizonPulse: 0.5 + 0.5 * Math.sin(this.clock * 1.8),
       shakeOffsetX: mag > 0 ? (Math.random() - 0.5) * mag : 0,
       shakeOffsetY: mag > 0 ? (Math.random() - 0.5) * mag : 0,
+      hordeLane: this.boss ? null : this.activeHordeLane,
+      gateClaimMode: BALANCE.gateClaimMode,
       playerX: this.playerX,
       playerBankAngle: this.playerBankAngle,
       heroHp: this.heroHp,
