@@ -36,11 +36,11 @@ function pickWeightedType(
 }
 
 function computeLanePos(col: number, count: number, jitter: number): number {
-  if (count <= 1) return 0.5;
-  const spanMin = 0.14;
-  const spanMax = 0.86;
+  if (count <= 1) return 0.54;
+  const spanMin = 0.21;
+  const spanMax = 0.87;
   const base = spanMin + (col / (count - 1)) * (spanMax - spanMin);
-  return Math.max(0.11, Math.min(0.89, Math.round((base + jitter) * 1000) / 1000));
+  return Math.max(0.19, Math.min(0.89, Math.round((base + jitter) * 1000) / 1000));
 }
 
 function wouldCross(
@@ -71,7 +71,7 @@ export function generateSectorMap(sector: number, seed: number): SectorMap {
 
   for (let row = 1; row <= totalRows; row++) {
     let count: number;
-    if (row === 1) count = 3;
+    if (row === 1) count = 1;
     else if (row === totalRows) count = 1;
     else if (row === totalRows - 1) count = 3;
     else count = rng() < 0.45 ? 4 : 3;
@@ -104,6 +104,11 @@ export function generateSectorMap(sector: number, seed: number): SectorMap {
       // Converge every pre-boss stop onto the Boss Interchange
       for (let i = 0; i < curr.length; i++) {
         edges.push([i, 0]);
+      }
+    } else if (curr.length === 1) {
+      // Fan out the single Row 1 On-Ramp cleanly into every Row 2 branch
+      for (let j = 0; j < next.length; j++) {
+        edges.push([0, j]);
       }
     } else {
       // Step 1: guaranteed non-crossing spine covering every node in curr and next
@@ -301,6 +306,24 @@ export function getSelectableNodeIds(map: SectorMap): Set<string> {
   const current = getMapNode(map, map.currentNodeId);
   if (!current) return new Set();
   return new Set(current.nextIds);
+}
+
+/** Returns every node reachable forward from the current selectable exits (including selectable nodes). */
+export function getReachableNodeIds(map: SectorMap): Set<string> {
+  const reachable = new Set<string>();
+  const queue = Array.from(getSelectableNodeIds(map));
+  const byId = new Map<string, MapNode>(map.nodes.map((n) => [n.id, n]));
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    if (reachable.has(id)) continue;
+    reachable.add(id);
+    const node = byId.get(id);
+    if (!node) continue;
+    for (const nextId of node.nextIds) {
+      if (!reachable.has(nextId)) queue.push(nextId);
+    }
+  }
+  return reachable;
 }
 
 /** Marks a node as visited/cleared and advances the map cursor. */

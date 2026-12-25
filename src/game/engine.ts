@@ -67,6 +67,7 @@ import type {
   LootCrate,
   LootDrop,
   LootDroughtState,
+  NodeOutroKind,
   Particle,
   PlayerMods,
   Rarity,
@@ -123,6 +124,14 @@ export class LootLaneEngine {
   private nodeTimelineDone = false;
   private nodeSweepTimer = 0;
   private miniBossDefeated = false;
+  private finishWarningShown = false;
+  private nodeOutroKind: NodeOutroKind = 'none';
+  private nodeOutroTimer = 0;
+  private nodeOutroDuration = 0;
+  private finishGateY: number | null = null;
+  private finishGateCrossed = false;
+  private bossBlastCooldown = 0;
+  private victorySoundPlayed = false;
 
   // Hero & Hybrid Squad
   private playerX = ROAD_CENTER;
@@ -304,6 +313,14 @@ export class LootLaneEngine {
     this.nodeTimelineDone = false;
     this.nodeSweepTimer = 0;
     this.miniBossDefeated = false;
+    this.finishWarningShown = false;
+    this.nodeOutroKind = 'none';
+    this.nodeOutroTimer = 0;
+    this.nodeOutroDuration = 0;
+    this.finishGateY = null;
+    this.finishGateCrossed = false;
+    this.bossBlastCooldown = 0;
+    this.victorySoundPlayed = false;
 
     this.playerX = ROAD_CENTER;
     this.prevPlayerX = ROAD_CENTER;
@@ -393,6 +410,14 @@ export class LootLaneEngine {
     this.barrels = [];
     this.barriers = [];
     this.drops = [];
+    this.nodeOutroKind = 'none';
+    this.nodeOutroTimer = 0;
+    this.nodeOutroDuration = 0;
+    this.finishGateY = null;
+    this.finishGateCrossed = false;
+    this.finishWarningShown = false;
+    this.bossBlastCooldown = 0;
+    this.victorySoundPlayed = false;
     this.state = nextState;
     this.audio.setMusicMode('ducked');
     this.emitHud();
@@ -1038,6 +1063,11 @@ export class LootLaneEngine {
     }
 
     if (this.state !== 'playing') return;
+
+    if (this.nodeOutroKind !== 'none') {
+      this.updateNodeOutro(dt);
+      return;
+    }
 
     this.elapsedSeconds += dt;
     this.stats.elapsedSeconds = this.elapsedSeconds;
@@ -2582,7 +2612,14 @@ export class LootLaneEngine {
   // ==================== TWO-LAYER SQUAD ATTRITION (P1-3) ====================
 
   private applySquadDamage(trooperLoss: number, heroDirectDamage: number, bypassTroopers = false): void {
-    if (this.heroInvulnTimer > 0 || this.graceTimer > 0 || this.state !== 'playing') return;
+    if (
+      this.nodeOutroKind !== 'none' ||
+      this.heroInvulnTimer > 0 ||
+      this.graceTimer > 0 ||
+      this.state !== 'playing'
+    ) {
+      return;
+    }
 
     if (!bypassTroopers && this.trooperCount > 0 && trooperLoss > 0) {
       // Layer 1: Shave Troopers first!
@@ -2609,7 +2646,7 @@ export class LootLaneEngine {
   }
 
   private applyHeroDamage(amount: number): void {
-    if (amount <= 0) return;
+    if (amount <= 0 || this.nodeOutroKind !== 'none') return;
     let remaining = amount;
     this.shieldRegenCooldown = BALANCE.shieldRegenDelay;
 
@@ -2632,11 +2669,168 @@ export class LootLaneEngine {
     this.emitHud();
 
     if (this.heroHp <= 0) {
-      this.finishRun(false);
+      this.nodeOutroKind = 'defeat_fade';
+      this.nodeOutroDuration = 1.45;
+      this.nodeOutroTimer = 1.45;
+      this.spawnSparks(this.playerX, PLAYER_Y, '#ff2e63', 34);
+      this.rings.push({
+        x: this.playerX,
+        y: PLAYER_Y,
+        radius: 10,
+        maxRadius: 110,
+        color: '#ff2e63',
+        life: 0.55,
+        maxLife: 0.55,
+        lineWidth: 4,
+      });
+      this.addShake(14, 0.4);
+      this.audio.playExplosion(true);
+      this.showBanner('RIG DISABLED', 'LOGGING TELEMETRY...', '#ff2e63', 1.45);
+    }
+  }
+
+  private magnetizeAllDrops(): void {
+    for (const d of this.drops) {
+      d.magnetized = true;
+    }
+  }
+
+  private beginVictoryCruise(): void {
+    if (this.nodeOutroKind !== 'none' || this.state !== 'playing') return;
+    this.nodeOutroKind = 'victory_cruise';
+    this.nodeOutroDuration = 2.1;
+    this.nodeOutroTimer = 2.1;
+    this.finishGateY = -48;
+    this.finishGateCrossed = false;
+    this.sniperBeams = [];
+    this.gates = [];
+    this.crates = [];
+    this.barriers = [];
+    this.barrels = [];
+    this.magnetizeAllDrops();
+
+    const bonus = Math.round(this.currentEncounter.clearScrapBonus * this.getTotalScrapMult());
+    this.addScrap(bonus);
+    this.spawnFloatingText(this.playerX, PLAYER_Y - 56, `+⚙ ${bonus} CLEAR BONUS`, '#fbbf24', 1.2, 2);
+
+    this.phaseLabel = 'EXIT INTERCHANGE · CLEAR';
+    this.showBanner('EXIT INTERCHANGE!', 'CRUISING TO HIGHWAY MAP', '#22c55e', 2.1);
+    this.audio.playVictory();
+    this.victorySoundPlayed = true;
+    this.emitHud();
+  }
+
+  private updateNodeOutro(dt: number): void {
+    this.nodeOutroTimer -= dt;
+    if (this.bannerTimer > 0) this.bannerTimer -= dt;
+    if (this.shakeTime > 0) this.shakeTime -= dt;
+    if (this.heroHurtFlash > 0) this.heroHurtFlash -= dt;
+    if (this.muzzleFlashTimer > 0) this.muzzleFlashTimer -= dt;
+
+    if (this.nodeOutroKind === 'victory_cruise') {
+      const scrollSpeed = BALANCE.baseScrollSpeed * 1.55 * BALANCE.laneSpeedScale;
+      this.roadScroll = (this.roadScroll + scrollSpeed * dt) % 80;
+
+      // Responsive sliding during victory cruise
+      const keySpeed = 470;
+      if (this.keys.left) this.targetX = this.clampPlayerX(this.targetX - keySpeed * dt);
+      if (this.keys.right) this.targetX = this.clampPlayerX(this.targetX + keySpeed * dt);
+      this.prevPlayerX = this.playerX;
+      this.playerX += (this.targetX - this.playerX) * Math.min(1, dt * 36);
+      this.playerX = this.clampPlayerX(this.playerX);
+      const vx = (this.playerX - this.prevPlayerX) / Math.max(0.001, dt);
+      const desiredBank = Math.max(-0.26, Math.min(0.26, vx * 0.00055));
+      this.playerBankAngle += (desiredBank - this.playerBankAngle) * Math.min(1, dt * 16);
+
+      this.finishGateY = (this.finishGateY ?? -48) + 410 * dt;
+      if (!this.finishGateCrossed && this.finishGateY >= PLAYER_Y - 12) {
+        this.finishGateCrossed = true;
+        this.rings.push({
+          x: this.playerX,
+          y: PLAYER_Y,
+          radius: 12,
+          maxRadius: 96,
+          color: '#22d3ee',
+          life: 0.42,
+          maxLife: 0.42,
+          lineWidth: 3.5,
+        });
+        this.rings.push({
+          x: this.playerX,
+          y: PLAYER_Y,
+          radius: 6,
+          maxRadius: 68,
+          color: '#fde047',
+          life: 0.34,
+          maxLife: 0.34,
+          lineWidth: 2.5,
+        });
+        this.spawnSparks(this.playerX, PLAYER_Y, '#fde047', 18);
+        this.spawnSparks(this.playerX, PLAYER_Y, '#22d3ee', 14);
+        this.addShake(4, 0.16);
+      }
+
+      this.magnetizeAllDrops();
+      this.updateDrops(dt);
+      this.updateBullets(dt);
+      this.updateVfx(dt);
+
+      if (this.nodeOutroTimer <= 0) {
+        this.finishRun(true);
+      }
+      return;
+    }
+
+    if (this.nodeOutroKind === 'boss_explode') {
+      const simDt = this.nodeOutroTimer > 1.25 ? dt * 0.45 : dt;
+      this.roadScroll = (this.roadScroll + BALANCE.baseScrollSpeed * 0.38 * simDt) % 80;
+
+      this.bossBlastCooldown -= dt;
+      if (this.bossBlastCooldown <= 0 && this.boss) {
+        this.bossBlastCooldown = 0.24;
+        const ox = this.boss.x + (Math.random() - 0.5) * 180;
+        const oy = this.boss.y + (Math.random() - 0.5) * 65;
+        const palette = ['#ff7b00', '#fde047', '#f43f8e'];
+        const col = palette[Math.floor(Math.random() * palette.length)];
+        this.rings.push({
+          x: ox,
+          y: oy,
+          radius: 10,
+          maxRadius: 62 + Math.random() * 44,
+          color: col,
+          life: 0.38,
+          maxLife: 0.38,
+          lineWidth: 3.5,
+        });
+        this.spawnSparks(ox, oy, col, 16);
+        this.audio.playExplosion(false);
+        this.addShake(8, 0.18);
+      }
+
+      this.magnetizeAllDrops();
+      this.updateDrops(dt);
+      this.updateVfx(simDt);
+
+      if (this.nodeOutroTimer <= 0) {
+        this.finishRun(true);
+      }
+      return;
+    }
+
+    if (this.nodeOutroKind === 'defeat_fade') {
+      const simDt = dt * 0.35;
+      this.roadScroll = (this.roadScroll + BALANCE.baseScrollSpeed * 0.25 * simDt) % 80;
+      this.updateVfx(simDt);
+      if (this.nodeOutroTimer <= 0) {
+        this.finishRun(false);
+      }
     }
   }
 
   private finishRun(victory: boolean): void {
+    this.nodeOutroKind = 'none';
+    this.finishGateY = null;
+    this.finishGateCrossed = false;
     this.stats.victory = victory;
     this.stats.elapsedSeconds = this.elapsedSeconds;
     this.stats.zoneProgress = victory
@@ -2644,7 +2838,7 @@ export class LootLaneEngine {
       : Math.min(1, this.elapsedSeconds / Math.max(1, this.currentNodeDuration));
     this.state = victory ? 'victory' : 'gameover';
     this.audio.setMusicMode('summary');
-    if (victory) {
+    if (victory && !this.victorySoundPlayed) {
       this.audio.playVictory();
     }
     const hud = this.getHudSnapshot();
@@ -3273,6 +3467,13 @@ export class LootLaneEngine {
     if (!this.boss || this.boss.defeated) return;
     this.boss.defeated = true;
     this.boss.laser.active = false;
+    this.sniperBeams = [];
+    for (const enemy of this.enemies) {
+      this.spawnSparks(enemy.x, enemy.y, '#ff7b00', 8);
+    }
+    this.enemies = [];
+    this.magnetizeAllDrops();
+
     this.stats.score += 2500;
     this.addScrap(Math.round(120 * this.getTotalScrapMult()));
     this.audio.playExplosion(true);
@@ -3288,7 +3489,16 @@ export class LootLaneEngine {
       maxLife: 0.45,
       lineWidth: 5,
     });
-    this.finishRun(true);
+
+    this.nodeOutroKind = 'boss_explode';
+    this.nodeOutroDuration = 2.2;
+    this.nodeOutroTimer = 2.2;
+    this.bossBlastCooldown = 0.22;
+    this.phaseLabel = 'WAR-RIG DESTROYED';
+    this.showBanner('WAR-RIG DESTROYED!', 'INTERCHANGE SECURED', '#ff7b00', 2.2);
+    this.audio.playVictory();
+    this.victorySoundPlayed = true;
+    this.emitHud();
   }
 
   private updateBoss(dt: number): void {
@@ -3428,6 +3638,17 @@ export class LootLaneEngine {
       this.fillerCooldown = this.currentEncounter.fillerIntervalBase;
     }
 
+    // 10-second warning before Exit Interchange arrives on non-boss combat nodes
+    if (
+      !this.currentEncounter.hasBoss &&
+      !this.finishWarningShown &&
+      this.elapsedSeconds >= Math.max(0, this.currentNodeDuration - 10)
+    ) {
+      this.finishWarningShown = true;
+      this.phaseLabel = `${this.currentEncounter.title} · FINAL STRETCH`;
+      this.showBanner('EXIT INTERCHANGE AHEAD', 'CLEAR THE LANE — FINAL 10 SECONDS', '#22d3ee', 1.9);
+    }
+
     // Check clean completion for non-boss combat nodes (Highway Clash, Elite Convoy, Vault Heist)
     if (
       !this.currentEncounter.hasBoss &&
@@ -3436,23 +3657,35 @@ export class LootLaneEngine {
     ) {
       if (!this.nodeTimelineDone) {
         this.nodeTimelineDone = true;
-        this.nodeSweepTimer = 5.0;
-        this.showBanner('CHECKPOINT REACHED!', 'CLEAR REMAINING HOSTILES', '#22c55e', 2.4);
+        this.nodeSweepTimer = 5.5;
+        this.magnetizeAllDrops();
+        if (this.enemies.length > 0) {
+          this.showBanner('FINAL HOSTILES!', 'CLEAR LANE FOR EXIT GATE', '#fbbf24', 1.8);
+        }
       } else {
         this.nodeSweepTimer -= dt;
+        this.magnetizeAllDrops();
       }
       const objectivesMet =
         !this.currentEncounter.hasMiniBoss || this.miniBossDefeated;
-      if ((this.enemies.length === 0 && objectivesMet) || this.nodeSweepTimer <= 0) {
-        this.addScrap(Math.round(this.currentEncounter.clearScrapBonus * this.getTotalScrapMult()));
-        this.finishRun(true);
+      if (
+        this.state === 'playing' &&
+        ((this.enemies.length === 0 && this.drops.length === 0 && objectivesMet) ||
+          this.nodeSweepTimer <= 0)
+      ) {
+        this.beginVictoryCruise();
       }
       return;
     }
 
     // Continuous lively 3-lane triage waves: 1 Horde Lane + 2 Power-Up Option Lanes
     this.fillerCooldown -= dt;
-    if (this.fillerCooldown <= 0 && this.enemies.length < 10 && !this.boss) {
+    if (
+      this.fillerCooldown <= 0 &&
+      this.enemies.length < 10 &&
+      !this.boss &&
+      (this.currentEncounter.hasBoss || this.elapsedSeconds < this.currentNodeDuration - 4.5)
+    ) {
       const isVault = this.currentNodeKind === 'vault_heist';
       const baseInt = this.currentEncounter.fillerIntervalBase;
       this.fillerCooldown = Math.max(4.4, baseInt - this.getPowerLevel() * 0.35);
@@ -3882,6 +4115,7 @@ export class LootLaneEngine {
   }
 
   private openSynthTerminalDraft(sourceLabel: string, source: DropSource = 'standard'): void {
+    if (this.nodeOutroKind !== 'none') return;
     this.state = 'draft';
     this.audio.setMusicMode('ducked');
     this.audio.playDraftOpen();
@@ -4111,6 +4345,13 @@ export class LootLaneEngine {
       bannerColor: this.bannerColor,
       bannerTimer: this.bannerTimer,
       graceTimer: this.graceTimer,
+      finishGateY: this.finishGateY,
+      finishGateCrossed: this.finishGateCrossed,
+      outroKind: this.nodeOutroKind,
+      outroProgress:
+        this.nodeOutroDuration > 0
+          ? Math.max(0, Math.min(1, 1 - this.nodeOutroTimer / this.nodeOutroDuration))
+          : 0,
     };
 
     this.renderer.render(this.ctx, this.canvas.width, this.canvas.height, renderState);

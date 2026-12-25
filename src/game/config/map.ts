@@ -21,7 +21,7 @@ export const MAP_NODE_META: Record<MapNodeType, MapNodeMeta> = {
     icon: '⚔',
     color: '#22d3ee',
     glow: 'rgba(34, 211, 238, 0.34)',
-    subtitle: '60s highway run · Scrap & weapon drops',
+    subtitle: '60s combat highway · Scrap & weapon crates',
     isCombat: true,
   },
   elite_convoy: {
@@ -67,11 +67,11 @@ export const MAP_NODE_META: Record<MapNodeType, MapNodeMeta> = {
   glitch_signal: {
     type: 'glitch_signal',
     label: 'Glitch Signal',
-    shortLabel: '?',
+    shortLabel: 'EVENT',
     icon: '?',
     color: '#c084fc',
     glow: 'rgba(192, 132, 252, 0.38)',
-    subtitle: 'Mystery event · Risk / reward choice',
+    subtitle: 'Random event · Upgrade choices & trade-offs',
     isCombat: false,
   },
   boss_interchange: {

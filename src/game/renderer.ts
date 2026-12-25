@@ -59,6 +59,9 @@ export class SynthwaveRenderer {
     this.drawBackdrop(ctx, state);
     this.drawLaneTelegraphs(ctx, state);
     this.drawGatesAndForks(ctx, state);
+    if (state.finishGateY !== null) {
+      this.drawFinishGate(ctx, state.finishGateY, state.finishGateCrossed, state.time);
+    }
     this.drawBarriers(ctx, state);
     this.drawBarrels(ctx, state);
     this.drawCrates(ctx, state);
@@ -2107,9 +2110,14 @@ export class SynthwaveRenderer {
     const hw = boss.w / 2;
     const hh = boss.h / 2;
     const pulse = 0.75 + 0.25 * Math.sin(time * 8);
+    if (boss.defeated) {
+      const flicker = 0.55 + 0.35 * Math.sin(time * 42);
+      ctx.globalAlpha = flicker;
+      ctx.translate((Math.sin(time * 61) * 4), (Math.cos(time * 53) * 3));
+    }
 
     // Roaring hover-rig engine thrusters along rear (top) edge
-    const engineXs = [-hw * 0.68, -hw * 0.28, hw * 0.28, hw * 0.68];
+    const engineXs = boss.defeated ? [] : [-hw * 0.68, -hw * 0.28, hw * 0.28, hw * 0.68];
     for (let i = 0; i < engineXs.length; i++) {
       const ex = bx + engineXs[i];
       const flameH = 18 + 10 * Math.sin(time * 24 + i * 1.7);
@@ -3541,6 +3549,45 @@ export class SynthwaveRenderer {
       ctx.restore();
     }
 
+    // Smooth outro vignette for defeat shatter fade
+    if (state.outroKind === 'defeat_fade') {
+      const alpha = Math.min(0.62, state.outroProgress * 0.62);
+      const vig = ctx.createRadialGradient(
+        WORLD_W / 2,
+        WORLD_H / 2,
+        WORLD_W * 0.14,
+        WORLD_W / 2,
+        WORLD_H / 2,
+        WORLD_H * 0.68
+      );
+      vig.addColorStop(0, `rgba(28, 6, 18, ${alpha * 0.55})`);
+      vig.addColorStop(1, `rgba(20, 4, 14, ${Math.min(0.85, alpha * 1.35)})`);
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+    }
+
+    // Celebratory turbo speed lines along margins during Exit Interchange cruise
+    if (state.outroKind === 'victory_cruise') {
+      ctx.save();
+      const lineAlpha = 0.28 + 0.22 * (1 - state.outroProgress);
+      for (let i = 0; i < 14; i++) {
+        const side = i % 2 === 0 ? 1 : -1;
+        const x = side < 0 ? 6 + ((i * 7) % 24) : WORLD_W - 6 - ((i * 7) % 24);
+        const speedY = ((state.time * 920 + i * 110) % (WORLD_H + 140)) - 70;
+        const len = 46 + (i % 4) * 20;
+        ctx.strokeStyle =
+          i % 3 === 0
+            ? `rgba(253, 224, 71, ${lineAlpha})`
+            : `rgba(34, 211, 238, ${lineAlpha})`;
+        ctx.lineWidth = i % 3 === 0 ? 2.6 : 1.8;
+        ctx.beginPath();
+        ctx.moveTo(x, speedY);
+        ctx.lineTo(x, speedY + len);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // Phase / Boss callout banner
     if (state.bannerTimer > 0 && state.bannerText) {
       this.drawCalloutBanner(
@@ -3551,6 +3598,84 @@ export class SynthwaveRenderer {
         state.bannerTimer,
       );
     }
+  }
+
+  private drawFinishGate(
+    ctx: CanvasRenderingContext2D,
+    gateY: number,
+    crossed: boolean,
+    time: number
+  ): void {
+    ctx.save();
+    const stripH = 26;
+    const cols = 12;
+    const cellW = ROAD_W / cols;
+    const pulse = 0.8 + 0.2 * Math.sin(time * 16);
+
+    // Subtle glowing laser runway ahead/behind finish line
+    const glowGrad = ctx.createLinearGradient(0, gateY - 46, 0, gateY + stripH + 22);
+    glowGrad.addColorStop(0, 'rgba(34, 211, 238, 0)');
+    glowGrad.addColorStop(0.5, crossed ? `rgba(253, 224, 71, ${0.28 * pulse})` : `rgba(34, 197, 94, ${0.24 * pulse})`);
+    glowGrad.addColorStop(1, 'rgba(34, 211, 238, 0)');
+    ctx.fillStyle = glowGrad;
+    ctx.fillRect(ROAD_LEFT, gateY - 46, ROAD_W, stripH + 68);
+
+    // Checkered cyan/gold neon finish cells
+    for (let r = 0; r < 2; r++) {
+      for (let c = 0; c < cols; c++) {
+        const isLit = (r + c) % 2 === 0;
+        if (isLit) {
+          ctx.fillStyle = crossed ? 'rgba(253, 224, 71, 0.92)' : 'rgba(34, 211, 238, 0.92)';
+        } else {
+          ctx.fillStyle = 'rgba(11, 8, 28, 0.88)';
+        }
+        ctx.fillRect(ROAD_LEFT + c * cellW, gateY + r * (stripH / 2), cellW, stripH / 2);
+      }
+    }
+
+    // Horizontal neon laser tape borders
+    ctx.strokeStyle = crossed ? '#fde047' : '#22c55e';
+    ctx.lineWidth = 3;
+    ctx.shadowColor = crossed ? '#fde047' : '#22c55e';
+    ctx.shadowBlur = 12;
+    ctx.beginPath();
+    ctx.moveTo(ROAD_LEFT - 4, gateY);
+    ctx.lineTo(ROAD_RIGHT + 4, gateY);
+    ctx.moveTo(ROAD_LEFT - 4, gateY + stripH);
+    ctx.lineTo(ROAD_RIGHT + 4, gateY + stripH);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // Twin guardrail light pylons
+    for (const px of [ROAD_LEFT - 6, ROAD_RIGHT + 6]) {
+      ctx.fillStyle = '#0b081c';
+      ctx.fillRect(px - 6, gateY - 18, 12, stripH + 26);
+      ctx.strokeStyle = crossed ? '#fde047' : '#22d3ee';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(px - 6, gateY - 18, 12, stripH + 26);
+      ctx.fillStyle = crossed ? '#fde047' : '#22c55e';
+      ctx.beginPath();
+      ctx.arc(px, gateY - 12, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Overhead holographic gantry pill reading EXIT INTERCHANGE // CLEAR
+    const barW = Math.min(ROAD_W - 22, 246);
+    const barH = 22;
+    const barX = ROAD_CENTER - barW / 2;
+    const barY = gateY - 30;
+    ctx.fillStyle = 'rgba(8, 12, 30, 0.94)';
+    this.roundRect(ctx, barX, barY, barW, barH, 6);
+    ctx.fill();
+    ctx.strokeStyle = crossed ? '#fde047' : '#22c55e';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.fillStyle = crossed ? '#fde047' : '#86efac';
+    ctx.font = `900 10px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('EXIT INTERCHANGE // CLEAR', ROAD_CENTER, barY + barH / 2 + 0.5);
+    ctx.restore();
   }
 
   private drawCalloutBanner(

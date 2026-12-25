@@ -257,6 +257,7 @@ export interface CampaignRunState {
   lootGuard: LootDroughtState;
   totals: CampaignRunTotals;
   map: SectorMap | null;
+  seenEventIds?: string[];
 }
 
 /** Per-node parameters supplied by the Route Map (P2-2/P2-3) when launching combat. */
@@ -724,4 +725,10 @@ export interface RenderState {
   bannerColor: string;
   bannerTimer: number;
   graceTimer: number;
+  finishGateY: number | null;
+  finishGateCrossed: boolean;
+  outroKind: NodeOutroKind;
+  outroProgress: number;
 }
+
+export type NodeOutroKind = 'none' | 'victory_cruise' | 'boss_explode' | 'defeat_fade';
