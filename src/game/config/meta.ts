@@ -36,6 +36,8 @@ export interface StartingRunnerConfig {
   heroMaxHp: number;
   heroMaxShield: number;
   critChanceBonus: number;
+  baseTrooperBonus?: number;
+  gateFlipBonus?: number;
   starterWingman?: { id: WingmanId; level: 1 | 2 | 3 };
   starterDrone?: { id: DroneId; level: 1 | 2 | 3 };
   color: string;
@@ -84,12 +86,14 @@ export const STARTING_RUNNERS: StartingRunnerConfig[] = [
   {
     id: 'street_runner',
     name: 'Street Runner',
-    subtitle: 'Balanced all-rounder with rapid gate-flipping Pulse Repeater.',
+    subtitle: 'Starts with x3 Troopers & +10% Gate Flip paired with the rapid Pulse Repeater.',
     cost: 0,
     weaponArchetype: 'pulse_repeater',
     heroMaxHp: 100,
     heroMaxShield: 60,
     critChanceBonus: 0,
+    baseTrooperBonus: 1,
+    gateFlipBonus: 0.1,
     color: '#22d3ee',
   },
   {

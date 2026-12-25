@@ -282,6 +282,7 @@ export interface CombatNodeResult {
   augmentIds: string[];
   mods: PlayerMods;
   runScrap: number; // total run scrap after the node
+  baseStartingTroopers: number;
   scrapEarned: number; // scrap gained during this node
   elitesDefeated: number;
   bossDefeated: boolean;
@@ -397,9 +398,14 @@ export type EnemyKind =
   | 'loot_speeder'
   | 'mini_boss';
 
+export type EnemyTier = 'standard' | 'armored' | 'overcharged' | 'apex';
+
 export interface Enemy {
   id: number;
   kind: EnemyKind;
+  level: number;
+  tier: EnemyTier;
+  isEliteVariant?: boolean;
   x: number;
   y: number;
   vx: number;
@@ -648,6 +654,8 @@ export interface HudSnapshot {
   mods: PlayerMods;
   depth: number;
   sector: number;
+  enemyLevel: number;
+  enemyTier: EnemyTier;
   baseStartingTroopers: number;
   nodeKind: CombatNodeKind;
 }

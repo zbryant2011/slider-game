@@ -1825,6 +1825,32 @@ export class SynthwaveRenderer {
     ctx.ellipse(e.x, e.y + e.radius * 0.58, e.radius * 0.85, e.radius * 0.42, 0, 0, Math.PI * 2);
     ctx.fill();
 
+    // Subtle threat-tier silhouette rim (keeps Swarm Runners clean while surfacing deeper threats)
+    if (e.isEliteVariant || e.tier === 'overcharged' || e.tier === 'apex') {
+      const pulse = 0.45 + 0.35 * Math.sin(time * 9 + e.id);
+      ctx.save();
+      ctx.strokeStyle =
+        e.tier === 'apex'
+          ? `rgba(255, 123, 0, ${pulse + 0.15})`
+          : `rgba(232, 121, 249, ${pulse})`;
+      ctx.lineWidth = e.isEliteVariant ? 2.6 : 1.9;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.radius + (e.isEliteVariant ? 4.5 : 3), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    } else if (
+      e.tier === 'armored' &&
+      (e.kind === 'barrier_bruiser' || e.kind === 'lane_sniper' || e.kind === 'mini_boss')
+    ) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.radius + 3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Pulsing melee engagement warning ring when attacking the squad at the Defense Line
     if (e.engaged) {
       const atkPulse = (e.attackFlash ?? 0) > 0 ? 1 : 0.45 + 0.35 * Math.sin(time * 14 + e.id);
@@ -2293,17 +2319,35 @@ export class SynthwaveRenderer {
       ctx.fillRect(e.x - barW / 2 + 1, barY - 4, (barW - 2) * shPct, 2);
     }
 
-    // Special callout header for Loot-Speeder & Mini-Boss
-    if (e.kind === 'loot_speeder' || e.kind === 'mini_boss') {
+    // Special callout header for Loot-Speeder, Mini-Boss, Elite Variants & Lv.4+ Bruisers
+    const showLevelTag =
+      e.kind === 'mini_boss' ||
+      Boolean(e.isEliteVariant) ||
+      (e.kind === 'barrier_bruiser' && e.level >= 4);
+    if (e.kind === 'loot_speeder' || showLevelTag) {
       const labelY = e.maxShieldHp > 0 && e.shieldHp > 0 ? barY - 8 : barY - 3;
       ctx.font = `900 9px ${FONT_MONO}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
       ctx.lineWidth = 3;
       ctx.strokeStyle = INK_DARK;
-      const text = e.kind === 'loot_speeder' ? '⚡ LOOT SPEEDER!' : 'ENFORCER';
+      const text =
+        e.kind === 'loot_speeder'
+          ? '⚡ LOOT SPEEDER!'
+          : e.kind === 'mini_boss'
+            ? `ENFORCER · LV.${e.level}`
+            : e.isEliteVariant
+              ? `★ LV.${e.level}`
+              : `LV.${e.level}`;
       ctx.strokeText(text, e.x, labelY);
-      ctx.fillStyle = e.kind === 'loot_speeder' ? '#fde047' : '#fb7185';
+      ctx.fillStyle =
+        e.kind === 'loot_speeder'
+          ? '#fde047'
+          : e.kind === 'mini_boss'
+            ? '#fb7185'
+            : e.isEliteVariant
+              ? '#e879f9'
+              : '#7dd3fc';
       ctx.fillText(text, e.x, labelY);
     }
   }

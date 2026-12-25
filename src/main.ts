@@ -4,6 +4,7 @@ import { initAutoUpdater } from './updater';
 import { RARITY_TABLE } from './game/config/weapons';
 import { BALANCE, DEFAULT_BALANCE_CONFIG } from './game/config/balance';
 import { BOSS_RELICS, DRONE_CONFIGS, WINGMAN_CONFIGS } from './game/config/classes';
+import { getEnemyLevel } from './game/config/encounters';
 import { MAP_NODE_META } from './game/config/map';
 import {
   generateChopShopInventory,
@@ -829,6 +830,12 @@ function boot(): void {
         if (runner.critChanceBonus > 0) {
           stats.push(`+${Math.round(runner.critChanceBonus * 100)}% CRIT`);
         }
+        if (runner.baseTrooperBonus && runner.baseTrooperBonus > 0) {
+          stats.push(`+${runner.baseTrooperBonus} BASE PACK`);
+        }
+        if (runner.gateFlipBonus && runner.gateFlipBonus > 0) {
+          stats.push(`+${Math.round(runner.gateFlipBonus * 100)}% GATE`);
+        }
 
         const card = document.createElement('div');
         card.className = `garage-item-card${selected ? ' is-selected' : ''}`;
@@ -1050,7 +1057,9 @@ function boot(): void {
       node.type === 'boss_interchange'
         ? `${meta.label.toUpperCase()} · FINALE`
         : `${meta.label.toUpperCase()} · D${node.row}`;
-    mapPreviewSub.textContent = meta.subtitle;
+    mapPreviewSub.textContent = meta.isCombat
+      ? `${meta.subtitle} · Hostiles Lv.${getEnemyLevel(node.row, activeCampaign?.sector ?? 1, node.type as CombatNodeKind)}`
+      : meta.subtitle;
 
     if (isInspectingLocked) {
       mapPreviewTag.textContent = node.cleared ? 'CLEARED' : 'FUTURE STOP';
@@ -1711,6 +1720,7 @@ function boot(): void {
         sector: result.sector,
         source: 'elite',
         lootGuard: campaign.lootGuard,
+        ownedAugmentIds: campaign.augmentIds,
       });
 
       options.forEach((opt) => {

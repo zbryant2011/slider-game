@@ -31,7 +31,7 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     beamColor: 'rgba(34, 197, 94, 0.78)',
     glowColor: '#4ade80',
     affixSlots: 1,
-    damageMult: 1.24,
+    damageMult: 1.18,
     critBonus: 0.05,
     salvageScrap: 30,
   },
@@ -43,7 +43,7 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     beamColor: 'rgba(56, 189, 248, 0.85)',
     glowColor: '#7dd3fc',
     affixSlots: 2,
-    damageMult: 1.54,
+    damageMult: 1.38,
     critBonus: 0.1,
     salvageScrap: 55,
   },
@@ -55,7 +55,7 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     beamColor: 'rgba(192, 132, 252, 0.9)',
     glowColor: '#e879f9',
     affixSlots: 3,
-    damageMult: 1.92,
+    damageMult: 1.62,
     critBonus: 0.16,
     salvageScrap: 90,
   },
@@ -67,7 +67,7 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     beamColor: 'rgba(255, 136, 0, 0.96)',
     glowColor: '#fbbf24',
     affixSlots: 3,
-    damageMult: 2.38,
+    damageMult: 1.88,
     critBonus: 0.24,
     salvageScrap: 150,
   },
@@ -134,7 +134,7 @@ export const WEAPON_ARCHETYPES: Record<WeaponArchetypeId, WeaponArchetypeConfig>
     roleTag: 'Wide Cone · Swarm Shredder',
     prefixes: ['Vlado-Flux', 'Chroma', 'Outrun', 'Spectrum'],
     models: ['Prism Scattergun', 'Neon Flak', 'Refractor Shotgun'],
-    baseDamage: 7.2,
+    baseDamage: 7.4,
     fireRate: 2.35,
     pellets: 6,
     spreadRad: 0.34,
@@ -160,7 +160,7 @@ export const WEAPON_ARCHETYPES: Record<WeaponArchetypeId, WeaponArchetypeConfig>
     roleTag: 'Shield-Piercing · High Crit',
     prefixes: ['Atlas-Volt', 'Apex', 'Ion-Helix', 'Zero-Day'],
     models: ['Volt Rail-Lance', 'Gauss Lance', 'Hyper-Rail'],
-    baseDamage: 34,
+    baseDamage: 32,
     fireRate: 1.95,
     pellets: 1,
     spreadRad: 0.008,
@@ -186,8 +186,8 @@ export const WEAPON_ARCHETYPES: Record<WeaponArchetypeId, WeaponArchetypeConfig>
     roleTag: 'Heavy AoE · Vault Crusher',
     prefixes: ['Torgue-Synth', 'Omega', 'Valkyrie', 'Nitro'],
     models: ['Gyro-Rocket Pod', 'Micro-Salvo Pod', 'Blast Pod'],
-    baseDamage: 28,
-    fireRate: 1.75,
+    baseDamage: 38,
+    fireRate: 1.95,
     pellets: 1,
     spreadRad: 0.025,
     bulletSpeed: 640,
@@ -212,8 +212,8 @@ export const WEAPON_ARCHETYPES: Record<WeaponArchetypeId, WeaponArchetypeConfig>
     roleTag: 'Guardrail Ricochet · Cross-Lane',
     prefixes: ['Tron-Wave', 'Vector', 'Neon-Arc', 'Prism'],
     models: ['Ricochet Disc', 'Gyro Disc', 'Banked Disc'],
-    baseDamage: 19,
-    fireRate: 2.75,
+    baseDamage: 25,
+    fireRate: 2.95,
     pellets: 1,
     spreadRad: 0.08,
     bulletSpeed: 760,
@@ -238,8 +238,8 @@ export const WEAPON_ARCHETYPES: Record<WeaponArchetypeId, WeaponArchetypeConfig>
     roleTag: 'Chain Lightning · Barrel Popper',
     prefixes: ['Tesla-Sync', 'Voltaic', 'Storm-Grid', 'Hyper'],
     models: ['Arc Coil', 'Chain Emitter', 'Volt Arc'],
-    baseDamage: 15,
-    fireRate: 3.1,
+    baseDamage: 22,
+    fireRate: 3.35,
     pellets: 1,
     spreadRad: 0.03,
     bulletSpeed: 980,
@@ -289,32 +289,32 @@ export const AFFIX_POOL: AffixConfig[] = [
   {
     id: 'damage_pct',
     badge: '+DMG',
-    minByRarity: { common: 0, uncommon: 10, rare: 16, epic: 24, legendary: 32 },
-    maxByRarity: { common: 0, uncommon: 16, rare: 24, epic: 34, legendary: 46 },
+    minByRarity: { common: 0, uncommon: 9, rare: 14, epic: 20, legendary: 26 },
+    maxByRarity: { common: 0, uncommon: 15, rare: 22, epic: 30, legendary: 38 },
     formatLabel: (v) => `+${v}% Damage`,
     weight: 14,
   },
   {
     id: 'fire_rate_pct',
     badge: '+ROF',
-    minByRarity: { common: 0, uncommon: 10, rare: 15, epic: 22, legendary: 28 },
-    maxByRarity: { common: 0, uncommon: 16, rare: 22, epic: 30, legendary: 40 },
+    minByRarity: { common: 0, uncommon: 8, rare: 12, epic: 17, legendary: 22 },
+    maxByRarity: { common: 0, uncommon: 14, rare: 19, epic: 25, legendary: 32 },
     formatLabel: (v) => `+${v}% Fire Rate`,
     weight: 13,
   },
   {
     id: 'crit_chance_pct',
     badge: '+CRIT',
-    minByRarity: { common: 0, uncommon: 10, rare: 16, epic: 24, legendary: 34 },
-    maxByRarity: { common: 0, uncommon: 16, rare: 24, epic: 34, legendary: 48 },
+    minByRarity: { common: 0, uncommon: 8, rare: 12, epic: 18, legendary: 24 },
+    maxByRarity: { common: 0, uncommon: 14, rare: 20, epic: 26, legendary: 36 },
     formatLabel: (v) => `+${v}% Crit Chance`,
     weight: 13,
   },
   {
     id: 'crit_damage_pct',
     badge: '+CRIT DMG',
-    minByRarity: { common: 0, uncommon: 20, rare: 30, epic: 45, legendary: 65 },
-    maxByRarity: { common: 0, uncommon: 32, rare: 45, epic: 65, legendary: 95 },
+    minByRarity: { common: 0, uncommon: 16, rare: 24, epic: 36, legendary: 50 },
+    maxByRarity: { common: 0, uncommon: 26, rare: 38, epic: 52, legendary: 75 },
     formatLabel: (v) => `+${v}% Crit Damage`,
     weight: 11,
   },
@@ -507,3 +507,28 @@ export const LOOT_ANTI_DROUGHT = {
  * Drops within 20% lower (or higher) stay equippable for archetype sidegrades and upgrades.
  */
 export const AUTO_SCRAP_DPS_DROP_THRESHOLD = 0.2;
+
+/**
+ * Returns bonus pellets granted for a given number of multishot ranks, keeping spray
+ * satisfying on high-pellet scatterguns (+2 per rank) and single-shot weapons (+1 per rank).
+ */
+export function getBonusPelletsForRank(basePellets: number, multishotRanks: number): number {
+  const ranks = Math.max(0, Math.round(multishotRanks));
+  if (ranks <= 0) return 0;
+  return basePellets >= 4 ? ranks * 2 : ranks;
+}
+
+/**
+ * Normalizes per-pellet damage when multishot increases total pellets so +1 Multishot
+ * delivers roughly +35-45% effective volley DPS across all weapon archetypes while still
+ * spraying extra visible projectiles.
+ */
+export function getMultishotDamageScale(basePellets: number, totalPellets: number): number {
+  const base = Math.max(1, basePellets);
+  const total = Math.max(base, totalPellets);
+  const added = total - base;
+  if (added <= 0) return 1;
+  if (base >= 4) return 0.96;
+  if (base === 2) return (1 + added * 0.36) / (total / base);
+  return (1 + added * 0.42) / total;
+}
