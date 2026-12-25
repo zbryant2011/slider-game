@@ -1,7 +1,7 @@
 # Core Gameplay Loop & Combat Encounters
 
 > **Status:** Living Design Doc
-> **Context:** Governs moment-to-moment highway combat inside each node of the broader branching route map (see `phase-2-planning.md`).
+> **Context:** Governs moment-to-moment highway combat inside each node of the broader branching route map (see `progression.md`).
 
 ---
 

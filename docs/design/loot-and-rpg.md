@@ -49,7 +49,9 @@ Color-coded for instant readability against a dark synthwave highway backdrop:
 | **Rare** | Electric Blue | 2 | Build-defining stat combos |
 | **Epic** | Synth Purple | 3 | High power + mechanical perk |
 | **Legendary** | Solar Orange | 3 + Unique Effect | Rule-breaking gun behavior (e.g., *crits split into 3 bolts*) |
-| **Glitched / Cursed** *(Later Phase)* | Glitch Crimson | High Upside + Quirk | Wild risk/reward mods (e.g., *+200% multishot, shots wave unpredictably*) |
+| **Glitched / Cursed** *(Phase 3+)* | Glitch Crimson | High Upside + Quirk | Wild risk/reward mods (e.g., *+200% multishot, shots wave unpredictably*) |
+
+> **Drop Curve Note (Phase 2):** Epic and Legendary drop rates scale by **Map Depth** rather than staying flat—early nodes emphasize Common/Uncommon/exciting Rares with scarce Epics and rare lightning-strike Legendaries, ramping up across Mid/Late depth and Sector 2+ (see [progression.md](./progression.md)).
 
 ---
 
