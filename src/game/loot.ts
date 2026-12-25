@@ -46,10 +46,20 @@ import {
 export { RARITY_ORDER, RARITY_TABLE } from './config/weapons';
 
 let weaponPoolResolver: () => WeaponArchetypeId[] = () => CORE_WEAPON_ARCHETYPES;
+let bonusAugmentsUnlockedResolver: () => boolean = () => false;
 
 /** Configures the active weapon drop pool (driven by Neon Garage unlocks / DEV override). */
 export function setWeaponPoolResolver(fn: () => WeaponArchetypeId[]): void {
   weaponPoolResolver = fn;
+}
+
+export function setBonusAugmentsUnlockedResolver(fn: () => boolean): void {
+  bonusAugmentsUnlockedResolver = fn;
+}
+
+export function getActiveAugmentPool(): PassiveAugment[] {
+  const unlocked = bonusAugmentsUnlockedResolver();
+  return PASSIVE_AUGMENTS.filter((a) => !a.garageUnlock || unlocked);
 }
 
 export function getActiveWeaponPool(): WeaponArchetypeId[] {
@@ -772,7 +782,7 @@ function pickAugmentOption(
   preferHighTier: boolean,
   legendaryOnly = false
 ): { option: DraftOption; key: string } | null {
-  const available = PASSIVE_AUGMENTS.filter((a) => !usedKeys.has(`augment:${a.id}`));
+  const available = getActiveAugmentPool().filter((a) => !usedKeys.has(`augment:${a.id}`));
   if (available.length === 0) return null;
 
   if (legendaryOnly) {

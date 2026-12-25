@@ -135,6 +135,7 @@ export interface PassiveAugment {
   description: string;
   rarity: Rarity;
   stats: string[];
+  garageUnlock?: boolean;
 }
 
 export interface BossRelic {

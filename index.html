@@ -370,6 +370,9 @@
               <button id="btn-start" class="primary-btn" type="button">
                 NEW HIGHWAY RUN
               </button>
+              <button id="btn-open-garage-start" class="secondary-btn garage-open-btn" type="button">
+                <span id="start-runner-label">STREET RUNNER</span> · NEON GARAGE (<span id="start-cores-val">⚡ 0</span>)
+              </button>
             </div>
 
             <div class="build-meta-row">
@@ -552,7 +555,27 @@
           </div>
         </section>
 
-        <!-- End-of-Run Summary Overlay (Victory & Defeat, P1-7) -->
+        <!-- The Neon Garage Meta-Progression Overlay (P2-7) -->
+        <section class="overlay hidden" id="overlay-garage" aria-label="The Neon Garage">
+          <div class="overlay-card garage-card">
+            <div class="shop-header">
+              <div>
+                <span class="emblem-tag" style="color:#ff7b00">PERSISTENT META // LOCAL SAVE</span>
+                <h2 style="color:#ff7b00">NEON GARAGE</h2>
+              </div>
+              <div class="shop-scrap-badge">⚡ <strong id="garage-cores-val">0</strong></div>
+            </div>
+            <div class="garage-tabs" role="tablist">
+              <button type="button" class="garage-tab-btn is-active" data-garage-tab="armory">ARMORY</button>
+              <button type="button" class="garage-tab-btn" data-garage-tab="runners">RUNNERS</button>
+              <button type="button" class="garage-tab-btn" data-garage-tab="upgrades">UPGRADES</button>
+            </div>
+            <div class="garage-scroll" id="garage-content"></div>
+            <button id="btn-garage-close" class="primary-btn" type="button">BACK</button>
+          </div>
+        </section>
+
+        <!-- End-of-Run Summary Overlay (Victory & Defeat, P1-7 / P2-7) -->
         <section class="overlay hidden" id="overlay-summary">
           <div class="overlay-card summary-card" id="summary-card">
             <div class="summary-header">
@@ -562,11 +585,18 @@
 
             <div class="stats-grid" id="summary-stats"></div>
 
+            <div class="summary-cores-box" id="summary-cores"></div>
+
             <div class="final-weapon-box" id="summary-weapon"></div>
 
             <div class="summary-squad-box" id="summary-squad"></div>
 
-            <button id="btn-retry" class="primary-btn" type="button">NEW HIGHWAY RUN</button>
+            <div class="btn-stack">
+              <button id="btn-retry" class="primary-btn" type="button">NEW HIGHWAY RUN</button>
+              <button id="btn-open-garage-summary" class="secondary-btn garage-open-btn" type="button">
+                OPEN NEON GARAGE
+              </button>
+            </div>
           </div>
         </section>
       </div>

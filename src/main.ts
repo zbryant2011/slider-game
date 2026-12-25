@@ -25,8 +25,27 @@ import {
   generateSynthTerminalDraft,
   pickBossRelicChoices,
   rerollWeaponAffixes,
+  setBonusAugmentsUnlockedResolver,
+  setWeaponPoolResolver,
   tuneUpWeapon,
 } from './game/loot';
+import {
+  GARAGE_ARMORY_ITEMS,
+  GARAGE_UPGRADES,
+  STARTING_RUNNERS,
+} from './game/config/meta';
+import {
+  awardRunSynthCores,
+  buildCampaignOptionsFromGarage,
+  getUnlockedWeaponArchetypes,
+  loadGarageProfile,
+  purchaseArmoryItem,
+  purchaseGarageUpgrade,
+  purchaseRunner,
+  selectRunner,
+  type GarageProfile,
+  type SynthCoreBreakdown,
+} from './game/meta';
 import { generateSectorMap, getMapNode, getSelectableNodeIds, markMapNodeCleared } from './game/map';
 import type {
   BalanceConfig,
@@ -144,6 +163,15 @@ function boot(): void {
   const overlayDraft = getEl<HTMLElement>('overlay-draft');
   const overlayPause = getEl<HTMLElement>('overlay-pause');
   const overlaySummary = getEl<HTMLElement>('overlay-summary');
+  const overlayGarage = getEl<HTMLElement>('overlay-garage');
+  const garageCoresVal = getEl<HTMLElement>('garage-cores-val');
+  const garageContent = getEl<HTMLElement>('garage-content');
+  const btnGarageClose = getEl<HTMLButtonElement>('btn-garage-close');
+  const btnOpenGarageStart = getEl<HTMLButtonElement>('btn-open-garage-start');
+  const btnOpenGarageSummary = getEl<HTMLButtonElement>('btn-open-garage-summary');
+  const startRunnerLabel = getEl<HTMLElement>('start-runner-label');
+  const startCoresVal = getEl<HTMLElement>('start-cores-val');
+  const summaryCores = getEl<HTMLElement>('summary-cores');
 
   const btnResumeRun = getEl<HTMLButtonElement>('btn-resume-run');
   const resumeRunMeta = getEl<HTMLElement>('resume-run-meta');
@@ -271,6 +299,11 @@ function boot(): void {
   let pendingNodeId: string | null = null;
   let currentShopOffers: ShopOffer[] = [];
   let pendingAmbushKind: CombatNodeKind | null = null;
+  let garageProfile: GarageProfile = loadGarageProfile();
+  let activeGarageTab: 'armory' | 'runners' | 'upgrades' = 'armory';
+  let garageReturnTo: 'title' | 'summary' = 'title';
+  let lastAwardedRunId = '';
+  let lastCoreBreakdown: SynthCoreBreakdown | null = null;
 
   function formatCompactDps(dps: number): string {
     const rounded = Math.max(0, Math.round(dps));
@@ -646,10 +679,198 @@ function boot(): void {
       ${relicStripHtml}
     `;
 
+    // Award persistent Synth-Cores once per finished run (P2-7)
+    if (campaign && campaign.runId !== lastAwardedRunId) {
+      lastAwardedRunId = campaign.runId;
+      lastCoreBreakdown = awardRunSynthCores(garageProfile, campaign);
+      refreshTitleGarageStrip();
+    }
+    const b = lastCoreBreakdown;
+    if (b) {
+      const parts = [
+        `${b.nodesCleared} nodes (+${b.nodesCores})`,
+        b.elitesDefeated > 0 ? `${b.elitesDefeated} elites (+${b.elitesCores})` : '',
+        b.bossesDefeated > 0 ? `${b.bossesDefeated} bosses (+${b.bossesCores})` : '',
+        b.scrapBonusCores > 0 ? `scrap (+${b.scrapBonusCores})` : '',
+        b.extractionBonusCores > 0 ? `extract (+${b.extractionBonusCores})` : '',
+        b.midRunSiphonedCores > 0 ? `siphoned (+${b.midRunSiphonedCores})` : '',
+      ].filter(Boolean);
+      summaryCores.innerHTML = `
+        <div class="summary-cores-head">
+          <span>SYNTH-CORES EARNED</span>
+          <span>+⚡ ${b.totalEarned} (BANK: ${garageProfile.synthCores})</span>
+        </div>
+        <div class="summary-cores-detail">${escapeHtml(parts.join(' · ') || 'Minimum salvage payout')}</div>
+      `;
+      summaryCores.classList.remove('hidden');
+    } else {
+      summaryCores.classList.add('hidden');
+    }
+
     hideAllOverlays();
     hudTop.classList.add('hidden');
     hudBottom.classList.add('hidden');
     overlaySummary.classList.remove('hidden');
+  }
+
+  function refreshTitleGarageStrip(): void {
+    const runner =
+      STARTING_RUNNERS.find((r) => r.id === garageProfile.selectedRunnerId) ?? STARTING_RUNNERS[0];
+    startRunnerLabel.textContent = runner.name.toUpperCase();
+    startCoresVal.textContent = `⚡ ${garageProfile.synthCores}`;
+    garageCoresVal.textContent = String(garageProfile.synthCores);
+  }
+
+  function renderGarage(): void {
+    refreshTitleGarageStrip();
+    const tabBtns = Array.from(overlayGarage.querySelectorAll<HTMLButtonElement>('[data-garage-tab]'));
+    tabBtns.forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.garageTab === activeGarageTab);
+    });
+
+    garageContent.innerHTML = '';
+
+    if (activeGarageTab === 'armory') {
+      for (const item of GARAGE_ARMORY_ITEMS) {
+        const unlocked = garageProfile.unlockedArmory.includes(item.id);
+        const card = document.createElement('div');
+        card.className = 'garage-item-card';
+        card.style.borderLeftColor = item.color;
+        card.innerHTML = `
+          <div class="garage-item-head">
+            <span class="garage-item-title" style="color:${escapeHtml(item.color)}">${escapeHtml(item.title)}</span>
+            <span class="draft-opt-badge" style="color:${escapeHtml(item.color)};background:rgba(255,255,255,0.08)">${escapeHtml(item.badge)}</span>
+          </div>
+          <div class="garage-item-sub">${escapeHtml(item.subtitle)}</div>
+        `;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `garage-buy-btn${unlocked ? ' is-unlocked' : ''}`;
+        if (unlocked) {
+          btn.textContent = 'UNLOCKED ✓';
+          btn.disabled = true;
+        } else {
+          btn.textContent = `UNLOCK · ⚡ ${item.cost}`;
+          btn.disabled = garageProfile.synthCores < item.cost;
+          btn.addEventListener('click', () => {
+            if (purchaseArmoryItem(garageProfile, item.id)) {
+              engine.audio.playLootPickup('epic');
+              showToast(`UNLOCKED: ${item.title.toUpperCase()}`, item.color);
+              renderGarage();
+            }
+          });
+        }
+        card.appendChild(btn);
+        garageContent.appendChild(card);
+      }
+      return;
+    }
+
+    if (activeGarageTab === 'runners') {
+      for (const runner of STARTING_RUNNERS) {
+        const unlocked = garageProfile.unlockedRunners.includes(runner.id);
+        const selected = garageProfile.selectedRunnerId === runner.id;
+        const unitNote = runner.starterWingman
+          ? `${WINGMAN_CONFIGS[runner.starterWingman.id].name} Lv.1`
+          : runner.starterDrone
+            ? `${DRONE_CONFIGS[runner.starterDrone.id].name} Lv.1`
+            : 'Balanced';
+        const stats = [
+          `${runner.heroMaxHp} HP / ${runner.heroMaxShield} SHD`,
+          runner.weaponArchetype.replace(/_/g, ' ').toUpperCase(),
+          unitNote.toUpperCase(),
+        ];
+        if (runner.critChanceBonus > 0) {
+          stats.push(`+${Math.round(runner.critChanceBonus * 100)}% CRIT`);
+        }
+
+        const card = document.createElement('div');
+        card.className = `garage-item-card${selected ? ' is-selected' : ''}`;
+        card.style.borderLeftColor = runner.color;
+        card.innerHTML = `
+          <div class="garage-item-head">
+            <span class="garage-item-title" style="color:${escapeHtml(runner.color)}">${escapeHtml(runner.name)}</span>
+            <span class="draft-opt-badge" style="color:${escapeHtml(runner.color)};background:rgba(255,255,255,0.08)">${selected ? 'ACTIVE' : unlocked ? 'READY' : 'LOCKED'}</span>
+          </div>
+          <div class="garage-item-sub">${escapeHtml(runner.subtitle)}</div>
+          <div class="garage-item-stats">${stats.map((s) => `<span class="draft-stat-chip">${escapeHtml(s)}</span>`).join('')}</div>
+        `;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `garage-buy-btn${unlocked ? ' is-unlocked' : ''}`;
+        if (selected) {
+          btn.textContent = 'SELECTED ✓';
+          btn.disabled = true;
+        } else if (unlocked) {
+          btn.textContent = 'SELECT RUNNER';
+          btn.addEventListener('click', () => {
+            selectRunner(garageProfile, runner.id);
+            engine.audio.playGateBump(true);
+            renderGarage();
+          });
+        } else {
+          btn.textContent = `UNLOCK · ⚡ ${runner.cost}`;
+          btn.disabled = garageProfile.synthCores < runner.cost;
+          btn.addEventListener('click', () => {
+            if (purchaseRunner(garageProfile, runner.id)) {
+              engine.audio.playLootPickup('legendary');
+              showToast(`RUNNER UNLOCKED: ${runner.name.toUpperCase()}`, runner.color);
+              renderGarage();
+            }
+          });
+        }
+        card.appendChild(btn);
+        garageContent.appendChild(card);
+      }
+      return;
+    }
+
+    // Upgrades tab
+    for (const u of GARAGE_UPGRADES) {
+      const rank = garageProfile.upgrades[u.id] ?? 0;
+      const maxed = rank >= u.maxRank;
+      const nextCost = u.costs[rank] ?? 0;
+      const pipsHtml = Array.from({ length: u.maxRank })
+        .map((_, idx) => `<span class="garage-pip${idx < rank ? ' is-filled' : ''}"></span>`)
+        .join('');
+      const card = document.createElement('div');
+      card.className = 'garage-item-card';
+      card.style.borderLeftColor = u.color;
+      card.innerHTML = `
+        <div class="garage-item-head">
+          <span class="garage-item-title" style="color:${escapeHtml(u.color)}">${escapeHtml(u.title)}</span>
+          <div class="garage-pips">${pipsHtml}</div>
+        </div>
+        <div class="garage-item-sub">${escapeHtml(u.description)}</div>
+        <div class="garage-item-stats"><span class="draft-stat-chip">${escapeHtml(rank > 0 ? u.formatEffect(rank) : `NEXT: ${u.formatEffect(1)}`)}</span></div>
+      `;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `garage-buy-btn${maxed ? ' is-unlocked' : ''}`;
+      if (maxed) {
+        btn.textContent = 'MAXED ✓';
+        btn.disabled = true;
+      } else {
+        btn.textContent = `UPGRADE · ⚡ ${nextCost}`;
+        btn.disabled = garageProfile.synthCores < nextCost;
+        btn.addEventListener('click', () => {
+          if (purchaseGarageUpgrade(garageProfile, u.id)) {
+            engine.audio.playLootPickup('rare');
+            showToast(`${u.title.toUpperCase()} RANK ${rank + 1}!`, u.color);
+            renderGarage();
+          }
+        });
+      }
+      card.appendChild(btn);
+      garageContent.appendChild(card);
+    }
+  }
+
+  function openGarage(returnTo: 'title' | 'summary'): void {
+    garageReturnTo = returnTo;
+    hideAllOverlays();
+    renderGarage();
+    overlayGarage.classList.remove('hidden');
   }
 
   function refreshResumeButton(): void {
@@ -673,6 +894,7 @@ function boot(): void {
     overlayBossClear.classList.add('hidden');
     overlayDraft.classList.add('hidden');
     overlayPause.classList.add('hidden');
+    overlayGarage.classList.add('hidden');
     overlaySummary.classList.add('hidden');
   }
 
@@ -1092,7 +1314,10 @@ function boot(): void {
 
   function openChopShop(): void {
     if (!activeCampaign) return;
-    currentShopOffers = generateChopShopInventory(activeCampaign, 0);
+    currentShopOffers = generateChopShopInventory(
+      activeCampaign,
+      garageProfile.upgrades.shop_extra_slot ?? 0
+    );
     hideAllOverlays();
     renderChopShop();
     overlayChopShop.classList.remove('hidden');
@@ -1519,8 +1744,9 @@ function boot(): void {
 
   function beginNewCampaign(): void {
     engine.audio.unlock();
-    activeCampaign = createCampaignRun();
+    activeCampaign = createCampaignRun(buildCampaignOptionsFromGarage(garageProfile));
     pendingNodeId = null;
+    lastCoreBreakdown = null;
     saveCampaignRun(activeCampaign);
     refreshResumeButton();
     openRouteMap();
@@ -1594,7 +1820,10 @@ function boot(): void {
     } else {
       return;
     }
-    currentShopOffers = generateChopShopInventory(activeCampaign, 0);
+    currentShopOffers = generateChopShopInventory(
+      activeCampaign,
+      garageProfile.upgrades.shop_extra_slot ?? 0
+    );
     saveCampaignRun(activeCampaign);
     engine.audio.playLootPickup('uncommon');
     showToast('CHOP SHOP RESTOCKED', '#fb923c');
@@ -1603,6 +1832,33 @@ function boot(): void {
 
   btnShopLeave.addEventListener('click', () => {
     completeNonCombatStop();
+  });
+
+  btnOpenGarageStart.addEventListener('click', () => {
+    openGarage('title');
+  });
+
+  btnOpenGarageSummary.addEventListener('click', () => {
+    openGarage('summary');
+  });
+
+  btnGarageClose.addEventListener('click', () => {
+    hideAllOverlays();
+    refreshTitleGarageStrip();
+    if (garageReturnTo === 'summary') {
+      overlaySummary.classList.remove('hidden');
+    } else {
+      overlayStart.classList.remove('hidden');
+    }
+  });
+
+  Array.from(overlayGarage.querySelectorAll<HTMLButtonElement>('[data-garage-tab]')).forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.garageTab as 'armory' | 'runners' | 'upgrades' | undefined;
+      if (!tab) return;
+      activeGarageTab = tab;
+      renderGarage();
+    });
   });
 
   btnGlitchContinue.addEventListener('click', () => {
@@ -1822,6 +2078,9 @@ function boot(): void {
   });
 
   // Boot loop & initial UI sync
+  setWeaponPoolResolver(() => getUnlockedWeaponArchetypes(garageProfile));
+  setBonusAugmentsUnlockedResolver(() => garageProfile.unlockedArmory.includes('relic_bonus_pack'));
+  refreshTitleGarageStrip();
   refreshBestStrip();
   refreshResumeButton();
   syncDebugControls(BALANCE);

@@ -201,6 +201,14 @@ export function applyPassiveAugmentStats(
       mods.lootLuckAdd += 0.35;
       mods.scrapGainMult = Number((mods.scrapGainMult + 0.4).toFixed(2));
       break;
+    case 'voltage_magnet_core':
+      mods.magnetRangeAdd += 140;
+      mods.fireRateMult = Number((mods.fireRateMult + 0.22).toFixed(2));
+      break;
+    case 'prism_crit_amp':
+      mods.critChanceAdd += 0.25;
+      mods.critDamageAdd += 0.65;
+      break;
   }
 
   return { healHp, healShield, bonusTroopers };

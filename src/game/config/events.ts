@@ -1,6 +1,6 @@
-import { DRONE_CONFIGS, DRONE_IDS, PASSIVE_AUGMENTS, WINGMAN_CONFIGS, WINGMAN_IDS } from './classes';
+import { DRONE_CONFIGS, DRONE_IDS, WINGMAN_CONFIGS, WINGMAN_IDS } from './classes';
 import { applyPassiveAugmentStats } from '../campaign';
-import { bumpRarity, generateWeapon, RARITY_TABLE, upgradeWeaponRarity } from '../loot';
+import { bumpRarity, generateWeapon, getActiveAugmentPool, RARITY_TABLE, upgradeWeaponRarity } from '../loot';
 import type { CampaignRunState, CombatNodeKind } from '../types';
 
 export interface GlitchChoice {
@@ -191,9 +191,10 @@ export function resolveGlitchChoice(
     case 'hijacked_drop_pod':
       if (choiceIdx === 0) {
         if (Math.random() < 0.6) {
-          const candidates = PASSIVE_AUGMENTS.filter((a) => !campaign.augmentIds.includes(a.id));
-          const aug = (candidates.length > 0 ? candidates : PASSIVE_AUGMENTS)[
-            Math.floor(Math.random() * (candidates.length > 0 ? candidates.length : PASSIVE_AUGMENTS.length))
+          const augPool = getActiveAugmentPool();
+          const candidates = augPool.filter((a) => !campaign.augmentIds.includes(a.id));
+          const aug = (candidates.length > 0 ? candidates : augPool)[
+            Math.floor(Math.random() * (candidates.length > 0 ? candidates.length : augPool.length))
           ];
           const { healHp } = applyPassiveAugmentStats(campaign.mods, aug.id);
           campaign.heroMaxHp = campaign.mods.heroMaxHp;

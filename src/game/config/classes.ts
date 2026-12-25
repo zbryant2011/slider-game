@@ -401,6 +401,22 @@ export const PASSIVE_AUGMENTS: PassiveAugment[] = [
     rarity: 'rare',
     stats: ['+35% LOOT LUCK', '+40% SCRAP GAIN'],
   },
+  {
+    id: 'voltage_magnet_core',
+    title: 'Voltage Magnet Core',
+    description: 'Garage-unlocked magnetic coil that pulls scrap wide and accelerates fire rate.',
+    rarity: 'epic',
+    stats: ['+140 MAGNET RANGE', '+22% FIRE RATE'],
+    garageUnlock: true,
+  },
+  {
+    id: 'prism_crit_amp',
+    title: 'Prism Crit Amplifier',
+    description: 'Garage-unlocked optical lens pushing crit spikes deeper into Overcrit range.',
+    rarity: 'legendary',
+    stats: ['+25% CRIT CHANCE', '+65% CRIT DMG'],
+    garageUnlock: true,
+  },
 ];
 
 export const BOSS_RELICS = [

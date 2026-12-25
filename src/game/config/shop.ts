@@ -1,6 +1,6 @@
-import { DRONE_CONFIGS, DRONE_IDS, PASSIVE_AUGMENTS, WINGMAN_CONFIGS, WINGMAN_IDS } from './classes';
+import { DRONE_CONFIGS, DRONE_IDS, WINGMAN_CONFIGS, WINGMAN_IDS } from './classes';
 import { BALANCE } from './balance';
-import { generateWeapon, RARITY_TABLE } from '../loot';
+import { generateWeapon, getActiveAugmentPool, RARITY_TABLE } from '../loot';
 import type { CampaignRunState, DroneId, Rarity, Weapon, WingmanId } from '../types';
 
 export const SHOP_CONFIG = {
@@ -170,8 +170,9 @@ function makeClassOffer(campaign: CampaignRunState): ShopOffer | null {
 }
 
 function makeAugmentOffer(usedIds: Set<string>): ShopOffer {
-  const pool = PASSIVE_AUGMENTS.filter((a) => !usedIds.has(a.id));
-  const aug = pickOne(pool.length > 0 ? pool : PASSIVE_AUGMENTS);
+  const augPool = getActiveAugmentPool();
+  const pool = augPool.filter((a) => !usedIds.has(a.id));
+  const aug = pickOne(pool.length > 0 ? pool : augPool);
   usedIds.add(aug.id);
   return {
     id: `shop-${shopOfferUid++}`,
