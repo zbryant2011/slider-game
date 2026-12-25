@@ -60,15 +60,17 @@ In the single-zone Phase 1 slice, early crates and Synth-Terminal drafts handed 
 
 | Depth Band | Common | Uncommon | Rare | Epic | Legendary |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Early (Nodes 1–3)** | 42% | 40% | 14.5% | 3.0% | 0.5% |
-| **Mid (Nodes 4–7)** | 22% | 38% | 26.5% | 11.0% | 2.5% |
-| **Late (Nodes 8–10)** | 8% | 24% | 36.0% | 24.0% | 8.0% |
-| **Overdrive (Sector 2+)** | 4% | 16% | 34.0% | 32.0% | 14.0% |
+| **Early (Nodes 1–3)** | 42% | 40% | 14.75% | 3.0% | 0.25% |
+| **Mid (Nodes 4–7)** | 22% | 38% | 27.25% | 11.5% | 1.25% |
+| **Late (Nodes 8–10)** | 8% | 24% | 38.0% | 26.0% | 4.0% |
+| **Overdrive (Sector 2+)** | 4% | 16% | 37.0% | 36.0% | 7.0% |
 
 ### Source Multipliers & Draft Floors
 - **Vault Crates / Outrun Loot-Speeders:** Apply a `+1 Depth Band` shift (or `~2×` Epic/Legendary weight multiplier) rather than hard-forcing early Legendaries.
-- **Elite Convoys / Boss Interchanges:** Guarantee at least **Rare** in Early/Mid bands and **Epic** in Late bands, with boosted Legendary odds (`~3% Early → ~10% Mid → ~22% Late`).
-- **Synth-Terminal Curated Weapon Card:** Scales its `minRarity` by depth (`uncommon` on Depth 1–2 → `rare` on Depth 3–6 → `epic` on Depth 7+) instead of guaranteeing Epic/Legendary on Node 1.
+- **Elite Convoys / Boss Interchanges:** Guarantee at least **Rare** in Early/Mid bands and **Epic** in Late bands, with halved base Legendary odds (`~1.5% Early → ~5.3% Mid → ~11.6% Late → ~16.3% Overdrive` for Elite).
+- **Synth-Terminal Curated Weapon Card:** Scales its `minRarity` by depth (`uncommon` on Depth 1–2 → `rare` on Depth 3–6 → `epic` on Depth 7+) instead of guaranteeing Epic/Legendary on Node 1. Same-archetype upgrade floors cap at **Epic** so Legendaries remain exciting drops rather than forced upgrades.
+- **Armored Crate Overclock:** Common/Uncommon/Rare crates retain the `68%` Overclock chance, while Epic crates use a tighter `25%` chance so Epic → Legendary promotions stay rare.
+- **Auto-Scrap Protection (>20% DPS Downgrade):** Lane weapon drops whose DPS is strictly more than `20%` below the currently equipped weapon switch into golden Auto-Scrap mode (glowing gold pillar, sparkles, and `$` coin medallion). Touching them or letting them exit the bottom converts them straight into Run Scrap without swapping your equipped weapon. Drops within `20%` lower (or higher) stay equippable for archetype sidegrades and upgrades.
 - **Pity / Anti-Drought Soft Guard (Optional Tuning):** Track consecutive non-Rare+ drops early so players never suffer an all-Common streak on Node 1–2.
 
 ---

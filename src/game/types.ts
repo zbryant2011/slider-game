@@ -724,6 +724,7 @@ export interface RenderState {
   wingmen: WingmanSlot[];
   drones: DroneSlot[];
   weapon: Weapon;
+  scrapMult: number;
   gates: FlipGate[];
   crates: LootCrate[];
   barrels: ExplosiveBarrel[];

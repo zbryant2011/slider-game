@@ -36,6 +36,7 @@ import {
   createStarterWeapon,
   generateSynthTerminalDraft,
   generateWeapon,
+  isAutoScrapWeapon,
   rollRarity,
 } from './loot';
 import { SynthwaveRenderer } from './renderer';
@@ -472,6 +473,34 @@ export class LootLaneEngine {
       sector: this.currentSector,
     });
     this.equipWeapon(w);
+  }
+
+  public debugDropWeapon(rarity: Rarity, archetype?: WeaponArchetypeId): Weapon | null {
+    if (this.state === 'title') this.startNewRun();
+    if (this.state !== 'playing') return null;
+    const w = generateWeapon({
+      powerLevel: this.getPowerLevel(),
+      forcedRarity: rarity,
+      forcedArchetype: archetype,
+      lootLuckBonus: this.getTotalLootLuck(),
+      depth: this.currentDepth,
+      sector: this.currentSector,
+    });
+    this.drops.push({
+      id: this.nextEntityId++,
+      kind: 'weapon',
+      x: Math.max(ROAD_LEFT + 44, Math.min(ROAD_RIGHT - 44, this.playerX)),
+      y: 220,
+      vx: 0,
+      vy: 104,
+      weapon: w,
+      scrapAmount: w.salvageValue,
+      rarity: w.rarity,
+      pulse: 0,
+      collected: false,
+      magnetized: false,
+    });
+    return w;
   }
 
   public debugTriggerDraft(): void {
@@ -3013,6 +3042,38 @@ export class LootLaneEngine {
     }
   }
 
+  private salvageWeaponDrop(d: LootDrop, pickedUp: boolean): void {
+    const salvage = Math.max(1, Math.round(d.scrapAmount * this.getTotalScrapMult()));
+    this.addScrap(salvage);
+    this.audio.playSalvage();
+    const fx = Math.max(ROAD_LEFT + 60, Math.min(ROAD_RIGHT - 60, d.x));
+    const fy = pickedUp ? d.y - 20 : WORLD_H - 42;
+    const sparkY = pickedUp ? d.y : WORLD_H - 22;
+    this.spawnSparks(d.x, sparkY, '#fde047', pickedUp ? 16 : 10);
+    this.spawnSparks(d.x, sparkY, '#f59e0b', pickedUp ? 8 : 5);
+    if (pickedUp) {
+      this.rings.push({
+        x: d.x,
+        y: d.y,
+        radius: 10,
+        maxRadius: 48,
+        color: '#fde047',
+        life: 0.28,
+        maxLife: 0.28,
+        lineWidth: 2.8,
+      });
+      this.spawnFloatingText(fx, fy, `AUTO-SCRAP +${salvage} ⚙`, '#fde047', 1.1, 1);
+      this.callbacks.onLootToast(
+        `AUTO-SCRAP (${d.weapon?.shortName ?? 'GEAR'}): +${salvage} RUN SCRAP`,
+        '#fde047'
+      );
+    } else {
+      this.spawnFloatingText(fx, fy, `SALVAGED +${salvage} SCRAP`, '#facc15', 0.95, 0);
+      this.callbacks.onLootToast(`AUTO-SALVAGED: +${salvage} RUN SCRAP`, '#facc15');
+    }
+    this.emitHud();
+  }
+
   private updateDrops(dt: number): void {
     const magnetRange = this.getTotalMagnetRange();
 
@@ -3021,6 +3082,7 @@ export class LootLaneEngine {
       d.pulse += dt * 6.5;
 
       // Magnet pulls scrap drops smoothly across lanes (weapons stay in lane so player chooses Equip vs Auto-Salvage!)
+      // End-of-node sweep (`magnetized` set by magnetizeAllDrops) also pulls auto-scrap weapons cleanly.
       if (d.kind === 'scrap') {
         const dist = Math.hypot(this.playerX - d.x, PLAYER_Y - d.y);
         if (dist <= magnetRange) {
@@ -3033,6 +3095,16 @@ export class LootLaneEngine {
           d.vx *= 0.94;
           d.y += d.vy * BALANCE.laneSpeedScale * dt;
         }
+      } else if (
+        d.kind === 'weapon' &&
+        d.magnetized &&
+        d.weapon &&
+        isAutoScrapWeapon(d.weapon.dps, this.weapon.dps)
+      ) {
+        const dist = Math.hypot(this.playerX - d.x, PLAYER_Y - d.y);
+        const pullSpeed = 420;
+        d.x += ((this.playerX - d.x) / Math.max(1, dist)) * pullSpeed * dt;
+        d.y += ((PLAYER_Y - d.y) / Math.max(1, dist)) * pullSpeed * dt;
       } else {
         d.y += d.vy * BALANCE.laneSpeedScale * dt;
       }
@@ -3043,7 +3115,11 @@ export class LootLaneEngine {
       if (!d.collected && Math.abs(d.y - PLAYER_Y) < grabY && Math.abs(d.x - this.playerX) < grabX) {
         d.collected = true;
         if (d.kind === 'weapon' && d.weapon) {
-          this.equipWeapon(d.weapon);
+          if (isAutoScrapWeapon(d.weapon.dps, this.weapon.dps)) {
+            this.salvageWeaponDrop(d, true);
+          } else {
+            this.equipWeapon(d.weapon);
+          }
         } else {
           this.addScrap(d.scrapAmount);
           this.audio.playSalvage();
@@ -3054,18 +3130,7 @@ export class LootLaneEngine {
       // Weapon drop passing bottom line -> AUTO-SALVAGE into Run Scrap! (P1-4)
       if (!d.collected && d.y > WORLD_H - 18) {
         if (d.kind === 'weapon') {
-          const salvage = Math.round(d.scrapAmount * this.getTotalScrapMult());
-          this.addScrap(salvage);
-          this.audio.playSalvage();
-          this.spawnFloatingText(
-            Math.max(ROAD_LEFT + 60, Math.min(ROAD_RIGHT - 60, d.x)),
-            WORLD_H - 42,
-            `SALVAGED +${salvage} SCRAP`,
-            '#facc15',
-            0.95,
-            0
-          );
-          this.callbacks.onLootToast(`AUTO-SALVAGED: +${salvage} RUN SCRAP`, '#facc15');
+          this.salvageWeaponDrop(d, false);
         }
         this.drops.splice(i, 1);
         continue;
@@ -4012,8 +4077,10 @@ export class LootLaneEngine {
           })
         : null;
 
+    const crateOverclockChance =
+      rarity === 'epic' ? OVERCLOCK_CONFIG.epicCrateChance : OVERCLOCK_CONFIG.crateChance;
     const overclockEligible =
-      kind === 'armored' && rarity !== 'legendary' && Math.random() < OVERCLOCK_CONFIG.crateChance;
+      kind === 'armored' && rarity !== 'legendary' && Math.random() < crateOverclockChance;
     const overclockNeeded = Math.max(45, Math.round(hp * OVERCLOCK_CONFIG.crateChargeRatio));
 
     this.crates.push({
@@ -4407,6 +4474,7 @@ export class LootLaneEngine {
       wingmen: this.wingmen,
       drones: this.drones,
       weapon: this.weapon,
+      scrapMult: this.getTotalScrapMult(),
       gates: this.gates,
       crates: this.crates,
       barrels: this.barrels,

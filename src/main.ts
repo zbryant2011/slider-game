@@ -23,6 +23,7 @@ import {
 } from './game/campaign';
 import {
   generateSynthTerminalDraft,
+  isAutoScrapWeapon,
   pickBossRelicChoices,
   rerollWeaponAffixes,
   setBonusAugmentsUnlockedResolver,
@@ -285,6 +286,7 @@ function boot(): void {
   const debugPanel = getEl<HTMLElement>('debug-panel');
   const btnDebugClose = getEl<HTMLButtonElement>('btn-debug-close');
   const debugRarityBar = getEl<HTMLElement>('debug-rarity-bar');
+  const btnDbgDropWeapon = getEl<HTMLButtonElement>('btn-dbg-drop-weapon');
   const btnDbgDraft = getEl<HTMLButtonElement>('btn-dbg-draft');
   const btnDbgSpeeder = getEl<HTMLButtonElement>('btn-dbg-speeder');
   const btnDbgBoss = getEl<HTMLButtonElement>('btn-dbg-boss');
@@ -332,6 +334,7 @@ function boot(): void {
   let debugOpen = false;
   let devUnlockAllGear = false;
   let selectedDebugRarity: Rarity = 'rare';
+  let lastEquippedWeaponDps = 0;
   let lastWeaponAffixKey = '';
   let lastSlotsKey = '';
   let lastTrooperCount = BALANCE.startingTroopers;
@@ -488,6 +491,7 @@ function boot(): void {
     }
 
     // Equipped Weapon Badge
+    lastEquippedWeaponDps = hud.weapon.dps;
     weaponBadge.dataset.rarity = hud.weapon.rarity;
     weaponBadge.style.borderColor = meta.color;
     weaponBadge.style.boxShadow = `0 0 12px ${meta.bgTint}`;
@@ -2120,6 +2124,17 @@ function boot(): void {
       if (!archetype) return;
       engine.debugSpawnWeapon(archetype, selectedDebugRarity);
     });
+  });
+
+  btnDbgDropWeapon.addEventListener('click', () => {
+    const dropped = engine.debugDropWeapon(selectedDebugRarity);
+    if (!dropped) return;
+    const isScrap = isAutoScrapWeapon(dropped.dps, lastEquippedWeaponDps);
+    const meta = RARITY_TABLE[dropped.rarity];
+    showToast(
+      `DROPPED [${meta.label}] ${dropped.name} · ${dropped.dps} DPS (${isScrap ? 'AUTO-SCRAP' : 'SWAPPABLE'})`,
+      isScrap ? '#fde047' : meta.color
+    );
   });
 
   // Debug encounter & trooper buttons
