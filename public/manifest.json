@@ -1,12 +1,12 @@
 {
-  "name": "Loot Lane — Slider Looter-Shooter",
+  "name": "Loot Lane — Synthwave Slider Looter-Shooter",
   "short_name": "Loot Lane",
-  "description": "Arcade slider shooter with RPG loot tiers, weapon affixes, and tactical lane upgrades.",
+  "description": "Borderlands Sci-Fi x Synthwave Outrun 1-thumb slider looter-shooter with hybrid squads, 4 class slots, and >100% Overcrits.",
   "start_url": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#161311",
-  "theme_color": "#161311",
+  "background_color": "#080614",
+  "theme_color": "#080614",
   "icons": [
     {
       "src": "./icons/icon-192.png",
