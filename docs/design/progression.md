@@ -1,6 +1,6 @@
 # Progression, Route Map & Loot Economy (Phase 2)
 
-> **Status:** Locked for Phase 2 Implementation
+> **Status:** Implemented (Phase 2 Base — Expanded into 3-Act Campaign & Overdrive Heat in [phase-3-systems.md](./phase-3-systems.md))
 > **Implementation Epic:** [Phase 2 — Route Map, Loot Curve & Roguelite Meta](../epics/phase-2-progression-and-map.md)
 
 ---
