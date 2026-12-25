@@ -1,96 +1,153 @@
 import { SoundFX } from './audio';
-import { createStarterWeapon, generateWeapon, RARITY_ORDER, RARITY_TABLE } from './loot';
-import type { SpriteBank } from './sprites';
+import {
+  BALANCE,
+  LANE_W,
+  PLAYER_Y,
+  resetBalanceConfig,
+  ROAD_CENTER,
+  ROAD_LEFT,
+  ROAD_RIGHT,
+  ROAD_W,
+  WORLD_H,
+} from './config/balance';
+import { DRONE_CONFIGS, PASSIVE_AUGMENTS, WINGMAN_CONFIGS } from './config/classes';
+import {
+  ENEMY_CONFIGS,
+  GATE_TEMPLATES,
+  SECTOR_BOSS_CONFIG,
+  ZONE_1_TIMELINE,
+  type ZoneTimelineEvent,
+} from './config/encounters';
+import { RARITY_TABLE, WEAPON_ARCHETYPES } from './config/weapons';
+import { createStarterWeapon, generateSynthTerminalDraft, generateWeapon } from './loot';
+import { SynthwaveRenderer } from './renderer';
 import type {
+  BalanceConfig,
+  BossPart,
   Bullet,
+  BulletSource,
+  CrateKind,
   DamageNumber,
   DraftOption,
+  DroneId,
+  DroneSlot,
   EffectRing,
   Enemy,
   EnemyKind,
+  ExplosiveBarrel,
+  FlipGate,
+  GameState,
   GateKind,
   HudSnapshot,
-  LightningArc,
+  LaserZap,
   LootCrate,
-  LootPickup,
+  LootDrop,
   Particle,
   PlayerMods,
   Rarity,
+  RenderState,
   RunStats,
-  UpgradeGate,
+  SectorBoss,
+  ShieldBarrier,
+  SniperBeam,
+  SquadDisplayUnit,
   Weapon,
+  WeaponArchetypeId,
+  WingmanId,
+  WingmanSlot,
 } from './types';
-
-export const WORLD_W = 420;
-export const WORLD_H = 760;
-const ROAD_LEFT = 40;
-const ROAD_RIGHT = WORLD_W - 40;
-const ROAD_W = ROAD_RIGHT - ROAD_LEFT;
-const ROAD_CENTER = WORLD_W / 2;
-const LANE_W = ROAD_W / 2;
-const PLAYER_Y = 626;
-const WAVE_DURATION = 26; // seconds before boss arrives
-
-export type GameState = 'title' | 'playing' | 'draft' | 'paused' | 'gameover';
 
 export interface EngineCallbacks {
   onHudUpdate: (hud: HudSnapshot) => void;
   onLootToast: (text: string, color: string) => void;
-  onBossDraft: (waveCleared: number, options: DraftOption[]) => void;
-  onGameOver: (stats: RunStats, weapon: Weapon) => void;
+  onDraftTrigger: (sourceLabel: string, options: DraftOption[]) => void;
+  onRunEnd: (
+    stats: RunStats,
+    weapon: Weapon,
+    wingmen: HudSnapshot['wingmen'],
+    drones: HudSnapshot['drones']
+  ) => void;
 }
 
 export class LootLaneEngine {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
-  private sprites: SpriteBank | null = null;
+  private renderer = new SynthwaveRenderer();
   public audio = new SoundFX();
   private callbacks: EngineCallbacks;
 
   private rafId = 0;
   private lastTs = 0;
+  private clock = 0;
   public state: GameState = 'title';
 
-  // Player & Squad
+  // Hero & Hybrid Squad
   private playerX = ROAD_CENTER;
+  private prevPlayerX = ROAD_CENTER;
   private targetX = ROAD_CENTER;
-  private squadCount = 2;
+  private playerBankAngle = 0;
+  private heroHp = BALANCE.heroBaseHp;
+  private heroShield = BALANCE.heroBaseShield;
+  private shieldRegenCooldown = 0;
+  private heroInvulnTimer = 0;
+  private heroHurtFlash = 0;
+  private graceTimer = 0;
+
+  private trooperCount = BALANCE.startingTroopers;
+  private wingmen: WingmanSlot[] = [];
+  private drones: DroneSlot[] = [];
   private weapon: Weapon = createStarterWeapon();
   private mods: PlayerMods = this.createDefaultMods();
-  private fireCooldown = 0;
+  private runScrap = 0;
+
+  // Firing timers & counters
+  private heroFireCooldown = 0;
+  private trooperFireCooldown = 0;
+  private heroVolleyCount = 0;
   private muzzleFlashTimer = 0;
-  private playerHurtFlash = 0;
-  private shieldChargeProgress = 0;
 
   // Input state
   private dragging = false;
   private keys = { left: false, right: false };
 
-  // World & Wave state
+  // World & Zone Pacing
   private roadScroll = 0;
   private shakeTime = 0;
   private shakeIntensity = 0;
-  private wave = 1;
-  private waveTimer = 0;
-  private bossActive = false;
-  private bossBannerTimer = 0;
-  private spawnTimer = 0.8;
-  private patternIndex = 0;
+  private elapsedSeconds = 0;
+  private timelineIndex = 0;
+  private fillerCooldown = 3.5;
+  private phaseLabel = 'BEAT 1 · NEON ON-RAMP';
   private nextEntityId = 1;
+  private nextForkId = 1;
   private hudSyncTimer = 0;
 
-  // Entities
-  private bullets: Bullet[] = [];
+  // Banner callout
+  private bannerText = '';
+  private bannerSubtext = '';
+  private bannerColor = '#22d3ee';
+  private bannerTimer = 0;
+
+  // Damage number aggregation for Trooper Pack
+  private trooperDmgBuffer = new Map<number, { x: number; y: number; sum: number; lastEmitAt: number }>();
+
+  // Object-pooled Bullets + Entities
+  private bulletPool: Bullet[] = [];
+  private activeBullets: Bullet[] = [];
   private enemies: Enemy[] = [];
-  private gates: UpgradeGate[] = [];
+  private sniperBeams: SniperBeam[] = [];
+  private boss: SectorBoss | null = null;
+  private gates: FlipGate[] = [];
   private crates: LootCrate[] = [];
-  private pickups: LootPickup[] = [];
+  private barrels: ExplosiveBarrel[] = [];
+  private barriers: ShieldBarrier[] = [];
+  private drops: LootDrop[] = [];
   private dmgNumbers: DamageNumber[] = [];
   private particles: Particle[] = [];
   private rings: EffectRing[] = [];
-  private arcs: LightningArc[] = [];
+  private zaps: LaserZap[] = [];
 
-  // Stats
+  // Run telemetry
   private stats: RunStats = this.createEmptyStats();
 
   constructor(canvas: HTMLCanvasElement, callbacks: EngineCallbacks) {
@@ -100,13 +157,55 @@ export class LootLaneEngine {
     this.ctx = ctx;
     this.callbacks = callbacks;
 
+    this.initBulletPool();
     this.handleResize();
     window.addEventListener('resize', this.handleResize);
     this.bindInputs();
   }
 
-  public setSprites(sprites: SpriteBank): void {
-    this.sprites = sprites;
+  private initBulletPool(): void {
+    this.bulletPool = [];
+    for (let i = 0; i < 360; i++) {
+      this.bulletPool.push({
+        active: false,
+        source: 'hero',
+        archetype: 'pulse_repeater',
+        rarity: 'common',
+        x: 0,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        damage: 0,
+        critTier: 0,
+        pierceLeft: 0,
+        piercesShields: false,
+        blastRadius: 0,
+        gateFlipMult: 1,
+        vaultBreakerMult: 1,
+        knockback: 0,
+        color: '#22d3ee',
+        width: 3,
+        length: 14,
+        life: 0,
+        hitIds: new Set<number>(),
+        legendaryHook: null,
+      });
+    }
+  }
+
+  private acquireBullet(): Bullet | null {
+    if (this.activeBullets.length >= BALANCE.maxActiveBullets) return null;
+    for (let i = 0; i < this.bulletPool.length; i++) {
+      const b = this.bulletPool[i];
+      if (!b.active) {
+        b.active = true;
+        b.hitIds.clear();
+        b.homingTargetId = undefined;
+        this.activeBullets.push(b);
+        return b;
+      }
+    }
+    return null;
   }
 
   public startLoop(): void {
@@ -117,7 +216,7 @@ export class LootLaneEngine {
       this.lastTs = now;
       try {
         this.update(dt);
-        this.render();
+        this.renderFrame();
       } catch (err) {
         console.error('LootLane frame error:', err);
       }
@@ -129,31 +228,50 @@ export class LootLaneEngine {
   public startNewRun(): void {
     this.audio.unlock();
     this.playerX = ROAD_CENTER;
+    this.prevPlayerX = ROAD_CENTER;
     this.targetX = ROAD_CENTER;
-    this.squadCount = 2;
-    this.weapon = createStarterWeapon();
+    this.playerBankAngle = 0;
+
     this.mods = this.createDefaultMods();
-    this.fireCooldown = 0.1;
+    this.heroHp = this.mods.heroMaxHp;
+    this.heroShield = this.mods.heroMaxShield;
+    this.shieldRegenCooldown = 0;
+    this.heroInvulnTimer = 0;
+    this.heroHurtFlash = 0;
+    this.graceTimer = 0.4;
+
+    this.trooperCount = BALANCE.startingTroopers;
+    this.wingmen = [];
+    this.drones = [];
+    this.weapon = createStarterWeapon();
+    this.runScrap = 0;
+
+    this.heroFireCooldown = 0.08;
+    this.trooperFireCooldown = 0.16;
+    this.heroVolleyCount = 0;
     this.muzzleFlashTimer = 0;
-    this.playerHurtFlash = 0;
-    this.shieldChargeProgress = 0;
 
-    this.wave = 1;
-    this.waveTimer = 0;
-    this.bossActive = false;
-    this.bossBannerTimer = 0;
-    this.spawnTimer = 0.65;
-    this.patternIndex = 0;
+    this.elapsedSeconds = 0;
+    this.timelineIndex = 0;
+    this.fillerCooldown = 4.2;
+    this.phaseLabel = 'BEAT 1 · NEON ON-RAMP';
+    this.bannerTimer = 0;
+    this.trooperDmgBuffer.clear();
 
-    this.bullets = [];
+    for (const b of this.bulletPool) b.active = false;
+    this.activeBullets = [];
     this.enemies = [];
+    this.sniperBeams = [];
+    this.boss = null;
     this.gates = [];
     this.crates = [];
-    this.pickups = [];
+    this.barrels = [];
+    this.barriers = [];
+    this.drops = [];
     this.dmgNumbers = [];
     this.particles = [];
     this.rings = [];
-    this.arcs = [];
+    this.zaps = [];
 
     this.stats = this.createEmptyStats();
     this.state = 'playing';
@@ -163,73 +281,200 @@ export class LootLaneEngine {
   public setPaused(paused: boolean): void {
     if (this.state === 'playing' && paused) {
       this.state = 'paused';
+      this.emitHud();
     } else if (this.state === 'paused' && !paused) {
       this.state = 'playing';
       this.lastTs = performance.now();
+      this.emitHud();
     }
-  }
-
-  public getStats(): RunStats {
-    return { ...this.stats };
-  }
-
-  public getHudSnapshot(): HudSnapshot {
-    return {
-      wave: this.wave,
-      score: Math.floor(this.stats.score),
-      waveProgress: this.bossActive ? 1 : Math.min(1, this.waveTimer / WAVE_DURATION),
-      phaseLabel: this.bossActive ? 'BOSS ENCOUNTER' : `SECTOR 0${this.wave} HIGHWAY`,
-      squadCount: this.squadCount,
-      armorShield: this.mods.armorShield,
-      weapon: this.weapon,
-      effectiveTeamDps: this.getEffectiveTeamDps(),
-      mods: { ...this.mods },
-    };
   }
 
   public selectDraftOption(option: DraftOption): void {
     if (this.state !== 'draft') return;
     this.audio.unlock();
-    if (option.type === 'weapon' && option.weapon) {
+
+    if (option.kind === 'weapon' && option.weapon) {
       this.equipWeapon(option.weapon);
-    } else if (option.applyPerk) {
-      option.applyPerk();
-      this.audio.playLootPickup(option.rarity);
-      this.callbacks.onLootToast(option.title.toUpperCase(), RARITY_TABLE[option.rarity].color);
+    } else if (option.kind === 'wingman' && option.wingmanId) {
+      this.recruitOrUpgradeWingman(option.wingmanId);
+    } else if (option.kind === 'drone' && option.droneId) {
+      this.recruitOrUpgradeDrone(option.droneId);
+    } else if (option.kind === 'augment' && option.augmentId) {
+      this.applyPassiveAugment(option.augmentId, option.rarity);
     }
 
-    // Advance to next wave cleanly
-    this.wave += 1;
-    this.stats.wave = this.wave;
-    this.waveTimer = 0;
-    this.bossActive = false;
-    this.spawnTimer = 1.0;
+    // Brief 0.5s+ grace period so resuming feels crisp and fair (P1-5)
+    this.graceTimer = BALANCE.postDraftGraceSeconds;
+    this.heroInvulnTimer = Math.max(this.heroInvulnTimer, BALANCE.postDraftGraceSeconds);
     this.state = 'playing';
     this.lastTs = performance.now();
     this.emitHud();
   }
 
+  // ==================== PLAYTEST / DEBUG CONTROLS (P1-7) ====================
+
+  public debugSpawnWeapon(archetype: WeaponArchetypeId, rarity: Rarity): void {
+    if (this.state === 'title') this.startNewRun();
+    const w = generateWeapon({
+      powerLevel: this.getPowerLevel(),
+      forcedArchetype: archetype,
+      forcedRarity: rarity,
+      lootLuckBonus: this.getTotalLootLuck(),
+    });
+    this.equipWeapon(w);
+  }
+
+  public debugTriggerDraft(): void {
+    if (this.state === 'title') this.startNewRun();
+    if (this.state !== 'playing') return;
+    this.openSynthTerminalDraft('DEBUG TERMINAL // PLAYTEST DRAFT');
+  }
+
+  public debugJumpToBoss(): void {
+    if (this.state === 'title') this.startNewRun();
+    if (this.state !== 'playing') return;
+    this.enemies = [];
+    this.sniperBeams = [];
+    this.gates = [];
+    this.crates = [];
+    this.barrels = [];
+    this.barriers = [];
+    this.elapsedSeconds = BALANCE.zoneDurationSeconds;
+    this.timelineIndex = ZONE_1_TIMELINE.length;
+    this.spawnSectorBoss();
+    this.emitHud();
+  }
+
+  public debugSpawnLootSpeeder(): void {
+    if (this.state === 'title') this.startNewRun();
+    if (this.state !== 'playing') return;
+    this.spawnLootSpeeder();
+    this.showBanner('⚡ OUTRUN LOOT-SPEEDER!', 'MELT IT FOR A LOOT FOUNTAIN', '#ff7b00', 2.2);
+  }
+
+  public debugAddTroopers(delta: number): void {
+    if (this.state === 'title') this.startNewRun();
+    this.setTrooperCount(this.trooperCount + delta);
+    this.spawnFloatingText(
+      this.playerX,
+      PLAYER_Y - 40,
+      delta >= 0 ? `+${delta} TROOPERS` : `${delta} TROOPERS`,
+      delta >= 0 ? '#22c55e' : '#ff2e63',
+      1.1,
+      1
+    );
+    this.emitHud();
+  }
+
+  public debugDoubleTroopers(): void {
+    if (this.state === 'title') this.startNewRun();
+    const next = Math.max(2, this.trooperCount * 2);
+    this.setTrooperCount(next);
+    this.spawnFloatingText(this.playerX, PLAYER_Y - 40, 'x2 TROOPERS!', '#22c55e', 1.25, 1);
+    this.emitHud();
+  }
+
+  public debugApplyBalance(patch: Partial<BalanceConfig>): void {
+    Object.assign(BALANCE, patch);
+    if (this.trooperCount > BALANCE.trooperHardCap) {
+      this.trooperCount = BALANCE.trooperHardCap;
+    }
+    this.emitHud();
+  }
+
+  public debugResetBalance(): void {
+    resetBalanceConfig();
+    this.emitHud();
+  }
+
+  // ==================== HUD SNAPSHOT ====================
+
+  public getHudSnapshot(): HudSnapshot {
+    const { veteranCount } = this.getSquadBreakdown();
+    const progress = this.boss
+      ? 1
+      : Math.min(1, this.elapsedSeconds / Math.max(1, BALANCE.zoneDurationSeconds));
+
+    return {
+      state: this.state,
+      heroHp: Math.ceil(this.heroHp),
+      heroMaxHp: Math.ceil(this.mods.heroMaxHp),
+      heroShield: Math.ceil(this.heroShield),
+      heroMaxShield: Math.ceil(this.mods.heroMaxShield),
+      trooperCount: this.trooperCount,
+      veteranCount,
+      runScrap: this.runScrap,
+      zoneProgress: progress,
+      elapsedSeconds: this.elapsedSeconds,
+      phaseLabel: this.phaseLabel,
+      bossActive: Boolean(this.boss && !this.boss.defeated),
+      bossHpPct: this.boss ? Math.max(0, this.boss.hp / this.boss.maxHp) : 0,
+      weapon: this.weapon,
+      effectiveDps: this.getEffectiveTeamDps(),
+      critChanceTotal: this.getTotalCritChance(),
+      wingmen: this.wingmen.map((wm) => {
+        const cfg = WINGMAN_CONFIGS[wm.id];
+        return {
+          id: wm.id,
+          name: cfg.shortName,
+          level: wm.level,
+          side: wm.side,
+          color: wm.level === 3 ? cfg.overdriveColor : cfg.color,
+        };
+      }),
+      drones: this.drones.map((d) => {
+        const cfg = DRONE_CONFIGS[d.id];
+        return {
+          id: d.id,
+          name: cfg.shortName,
+          level: d.level,
+          color: d.level === 3 ? cfg.overdriveColor : cfg.color,
+        };
+      }),
+      mods: { ...this.mods },
+    };
+  }
+
   private createDefaultMods(): PlayerMods {
     return {
-      fireRateMult: 1,
       damageMult: 1,
+      fireRateMult: 1,
       critChanceAdd: 0,
+      critDamageAdd: 0,
       extraPellets: 0,
-      armorShield: 1,
+      extraPierce: 0,
+      blastRadiusAdd: 0,
+      gateFlipMult: 1,
+      vaultBreakerMult: 1,
+      squadFireRateMult: 1,
+      lootLuckAdd: 0,
+      scrapGainMult: 1,
+      magnetRangeAdd: 0,
+      heroMaxHp: BALANCE.heroBaseHp,
+      heroMaxShield: BALANCE.heroBaseShield,
     };
   }
 
   private createEmptyStats(): RunStats {
     return {
-      wave: 1,
-      score: 0,
-      kills: 0,
+      victory: false,
+      elapsedSeconds: 0,
+      zoneProgress: 0,
+      totalDamage: 0,
       highestCrit: 0,
+      overcritCount: 0,
+      maxTroopers: BALANCE.startingTroopers,
+      kills: 0,
       cratesBroken: 0,
+      vaultsCracked: 0,
+      gatesFlipped: 0,
+      scrapCollected: 0,
       weaponsLooted: 0,
-      maxSquad: 2,
+      score: 0,
     };
   }
+
+  // ==================== INPUT & RESIZE ====================
 
   private handleResize = (): void => {
     const rect = this.canvas.getBoundingClientRect();
@@ -244,15 +489,17 @@ export class LootLaneEngine {
     const clientXToWorldX = (clientX: number): number => {
       const rect = this.canvas.getBoundingClientRect();
       const norm = (clientX - rect.left) / Math.max(1, rect.width);
-      // Map the comfortable middle 74% of the screen to 100% of the highway width
-      // so one-handed thumb sweeps easily reach both left and right guardrails
-      const roadPad = 0.13;
+      // Comfortable middle 76% maps to full highway width for effortless one-thumb reach
+      const roadPad = 0.12;
       const roadNorm = (norm - roadPad) / (1 - roadPad * 2);
       return this.clampPlayerX(ROAD_LEFT + roadNorm * ROAD_W);
     };
 
     const isInteractiveUi = (target: EventTarget | null): boolean => {
-      return target instanceof Element && Boolean(target.closest('button, .overlay:not(.hidden)'));
+      return (
+        target instanceof Element &&
+        Boolean(target.closest('button, input, select, label, .debug-panel, .overlay:not(.hidden)'))
+      );
     };
 
     const moveToClientX = (clientX: number, instant = false) => {
@@ -263,7 +510,7 @@ export class LootLaneEngine {
       }
     };
 
-    // ---- Dedicated Touch Controller (non-passive, immune to pointercancel) ----
+    // Dedicated non-passive touch controller
     let activeTouchId: number | null = null;
 
     stageEl.addEventListener(
@@ -301,7 +548,6 @@ export class LootLaneEngine {
         if (!t) return;
         e.preventDefault();
         this.dragging = true;
-        // 1:1 instant thumb lock while actively sliding
         moveToClientX(t.clientX, true);
       },
       { passive: false }
@@ -324,9 +570,8 @@ export class LootLaneEngine {
     window.addEventListener('touchend', endTouch);
     window.addEventListener('touchcancel', endTouch);
 
-    // ---- Dedicated Mouse / Pen Pointer Controller ----
+    // Mouse / Pen pointer controller
     let mouseDown = false;
-
     stageEl.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'touch' || isInteractiveUi(e.target)) return;
       this.audio.unlock();
@@ -372,18 +617,158 @@ export class LootLaneEngine {
   }
 
   private clampPlayerX(x: number): number {
-    const margin = Math.min(50, 22 + Math.sqrt(this.squadCount) * 5.5);
-    return Math.max(ROAD_LEFT + margin, Math.min(ROAD_RIGHT - margin, x));
+    const wingMargin = this.wingmen.length > 0 ? 36 : 24;
+    return Math.max(ROAD_LEFT + wingMargin, Math.min(ROAD_RIGHT - wingMargin, x));
+  }
+
+  // ==================== STAT & SQUAD CALCULATIONS ====================
+
+  private getPowerLevel(): number {
+    return Math.min(3.5, this.elapsedSeconds / 52);
+  }
+
+  private getTotalCritChance(): number {
+    return this.weapon.critChance + this.mods.critChanceAdd;
+  }
+
+  private getTotalCritMult(): number {
+    return this.weapon.critMult + this.mods.critDamageAdd;
+  }
+
+  private getTotalLootLuck(): number {
+    let droneLuck = 0;
+    for (const d of this.drones) {
+      droneLuck += DRONE_CONFIGS[d.id].levelStats[d.level].luckBonus;
+    }
+    return this.weapon.lootLuckBonus + this.mods.lootLuckAdd + droneLuck;
+  }
+
+  private getTotalScrapMult(): number {
+    let droneScrap = 0;
+    for (const d of this.drones) {
+      droneScrap += DRONE_CONFIGS[d.id].levelStats[d.level].scrapBonus;
+    }
+    return Math.max(1, this.mods.scrapGainMult + this.weapon.scrapGainBonus + droneScrap);
+  }
+
+  private getTotalMagnetRange(): number {
+    let range = 66 + this.mods.magnetRangeAdd;
+    for (const d of this.drones) {
+      range = Math.max(range, DRONE_CONFIGS[d.id].levelStats[d.level].magnetRange);
+    }
+    return range;
+  }
+
+  private getSquadFireRateMult(): number {
+    return this.mods.squadFireRateMult + this.weapon.squadFireRateBonus;
+  }
+
+  private rollCritTier(bonusCrit = 0): 0 | 1 | 2 {
+    const chance = this.getTotalCritChance() + bonusCrit;
+    if (chance > 1) {
+      const overChance = Math.min(0.95, chance - 1);
+      return Math.random() < overChance ? 2 : 1;
+    }
+    return Math.random() < chance ? 1 : 0;
+  }
+
+  private computeCritDamage(baseDmg: number, critTier: 0 | 1 | 2): number {
+    if (critTier === 0) return Math.max(1, Math.round(baseDmg));
+    const mult = this.getTotalCritMult();
+    if (critTier === 1) return Math.max(1, Math.round(baseDmg * mult));
+    // OVERCRIT! Massive escalation reward for stacking crit past 100%
+    return Math.max(1, Math.round(baseDmg * mult * 1.75));
+  }
+
+  private getSquadBreakdown(): { veteranCount: number; standardCount: number; effectiveFirepowerTroopers: number } {
+    const ratio = Math.max(2, Math.round(BALANCE.condensationRatio));
+    const veteranCount = Math.floor(this.trooperCount / ratio);
+    const standardCount = this.trooperCount % ratio;
+    const effectiveFirepowerTroopers =
+      standardCount + veteranCount * ratio * BALANCE.veteranDamageBonus;
+    return { veteranCount, standardCount, effectiveFirepowerTroopers };
+  }
+
+  private getTrooperDisplayUnits(): SquadDisplayUnit[] {
+    const { veteranCount, standardCount } = this.getSquadBreakdown();
+    const units: SquadDisplayUnit[] = [];
+    const maxVis = Math.max(4, Math.round(BALANCE.maxVisibleTroopers));
+
+    const visVets = Math.min(veteranCount, Math.min(8, maxVis));
+    const visStd = Math.min(standardCount, Math.max(0, maxVis - visVets));
+
+    const total = visVets + visStd;
+    if (total === 0) return units;
+
+    // Arrange behind Hero in crisp V-formation / chevron rows
+    const rowCapacities = [3, 4, 5, 6];
+    let idx = 0;
+    const spread = 21 * BALANCE.formationSpread;
+
+    for (let r = 0; r < rowCapacities.length && idx < total; r++) {
+      const cap = rowCapacities[r];
+      const countInRow = Math.min(cap, total - idx);
+      const rowWidth = (countInRow - 1) * spread;
+      const startX = this.playerX - rowWidth / 2;
+      const y = PLAYER_Y + 26 + r * (19 * Math.min(1.2, BALANCE.formationSpread));
+
+      for (let c = 0; c < countInRow; c++) {
+        const isVeteran = idx < visVets;
+        const jitterX = (r % 2 === 1 ? 0 : 0) + (c - (countInRow - 1) / 2) * 1.2;
+        units.push({
+          x: Math.max(ROAD_LEFT + 14, Math.min(ROAD_RIGHT - 14, startX + c * spread + jitterX)),
+          y,
+          isVeteran,
+          scale: isVeteran ? 1.18 : 0.88,
+        });
+        idx++;
+      }
+    }
+    return units;
   }
 
   private getEffectiveTeamDps(): number {
     const w = this.weapon;
-    const dmg = w.damage * this.mods.damageMult;
-    const fr = w.fireRate * this.mods.fireRateMult;
-    const pellets = w.pellets + this.mods.extraPellets;
-    const crit = Math.min(0.92, w.critChance + this.mods.critChanceAdd);
-    const critFactor = 1 + crit * (w.critMult - 1);
-    return Math.round(dmg * pellets * fr * critFactor * this.squadCount);
+    const totalCrit = this.getTotalCritChance();
+    const critMult = this.getTotalCritMult();
+    const critFactor =
+      totalCrit <= 1
+        ? 1 + totalCrit * (critMult - 1)
+        : critMult + Math.min(1, totalCrit - 1) * (critMult * 0.75);
+
+    const heroDmg = w.damage * this.mods.damageMult;
+    const heroFr = w.fireRate * this.mods.fireRateMult;
+    const heroPellets = w.pellets + this.mods.extraPellets;
+    const heroDps = heroDmg * heroPellets * heroFr * critFactor;
+
+    const { effectiveFirepowerTroopers } = this.getSquadBreakdown();
+    const trooperDps =
+      effectiveFirepowerTroopers *
+      (heroDmg * BALANCE.trooperDamageMult) *
+      (heroFr * BALANCE.trooperFireRateMult * this.getSquadFireRateMult()) *
+      (1 + Math.min(0.45, totalCrit * 0.45) * (critMult - 1));
+
+    let wingmanDps = 0;
+    for (const wm of this.wingmen) {
+      const s = WINGMAN_CONFIGS[wm.id].levelStats[wm.level];
+      wingmanDps += s.damage * s.pellets * s.fireRate * this.getSquadFireRateMult() * this.mods.damageMult;
+    }
+
+    let droneDps = 0;
+    for (const d of this.drones) {
+      const s = DRONE_CONFIGS[d.id].levelStats[d.level];
+      droneDps += s.damage * s.fireRate;
+    }
+
+    return Math.round(heroDps + trooperDps + wingmanDps + droneDps);
+  }
+
+  private setTrooperCount(next: number): void {
+    const clamped = Math.max(0, Math.min(BALANCE.trooperHardCap, Math.round(next)));
+    this.trooperCount = clamped;
+    if (this.trooperCount > this.stats.maxTroopers) {
+      this.stats.maxTroopers = this.trooperCount;
+    }
   }
 
   private equipWeapon(next: Weapon): void {
@@ -392,237 +777,674 @@ export class LootLaneEngine {
     const meta = RARITY_TABLE[next.rarity];
     this.audio.playLootPickup(next.rarity);
     this.callbacks.onLootToast(`${meta.label}: ${next.name}`, meta.color);
-    this.spawnFloatingText(this.playerX, PLAYER_Y - 46, `${meta.label} EQUIPPED!`, meta.color, 1.15, true);
+    this.spawnFloatingText(
+      this.playerX,
+      PLAYER_Y - 52,
+      `${meta.label} ${next.shortName}!`,
+      meta.color,
+      1.15,
+      next.rarity === 'legendary' ? 2 : 1
+    );
     this.emitHud();
   }
 
-  // ==================== UPDATE SIMULATION ====================
+  private recruitOrUpgradeWingman(id: WingmanId): void {
+    const cfg = WINGMAN_CONFIGS[id];
+    const existing = this.wingmen.find((w) => w.id === id);
+    if (existing) {
+      if (existing.level < 3) {
+        existing.level = (existing.level + 1) as 1 | 2 | 3;
+      }
+      const tag = existing.level === 3 ? 'LV.3 OVERDRIVE!' : `LV.${existing.level} UPGRADE!`;
+      this.audio.playLootPickup(existing.level === 3 ? 'legendary' : 'epic');
+      this.callbacks.onLootToast(`${cfg.name.toUpperCase()} · ${tag}`, cfg.overdriveColor);
+      this.spawnFloatingText(this.playerX, PLAYER_Y - 52, `${cfg.shortName} ${tag}`, cfg.overdriveColor, 1.2, 1);
+      return;
+    }
+    if (this.wingmen.length >= 2) return;
+    const side: 'left' | 'right' = this.wingmen.some((w) => w.side === 'left') ? 'right' : 'left';
+    this.wingmen.push({ id, level: 1, side, cooldown: 0.25, muzzleFlash: 0 });
+    this.audio.playLootPickup('rare');
+    this.callbacks.onLootToast(`WINGMAN JOINED: ${cfg.name.toUpperCase()}`, cfg.color);
+    this.spawnFloatingText(this.playerX, PLAYER_Y - 52, `+WINGMAN: ${cfg.shortName}`, cfg.color, 1.15, 1);
+  }
+
+  private recruitOrUpgradeDrone(id: DroneId): void {
+    const cfg = DRONE_CONFIGS[id];
+    const existing = this.drones.find((d) => d.id === id);
+    if (existing) {
+      if (existing.level < 3) {
+        existing.level = (existing.level + 1) as 1 | 2 | 3;
+      }
+      const tag = existing.level === 3 ? 'LV.3 OVERDRIVE!' : `LV.${existing.level} UPGRADE!`;
+      this.audio.playLootPickup(existing.level === 3 ? 'legendary' : 'epic');
+      this.callbacks.onLootToast(`${cfg.name.toUpperCase()} · ${tag}`, cfg.overdriveColor);
+      this.spawnFloatingText(this.playerX, PLAYER_Y - 52, `${cfg.shortName} ${tag}`, cfg.overdriveColor, 1.2, 1);
+      return;
+    }
+    if (this.drones.length >= 2) return;
+    const slotIndex: 0 | 1 = this.drones.some((d) => d.slotIndex === 0) ? 1 : 0;
+    this.drones.push({
+      id,
+      level: 1,
+      slotIndex,
+      x: this.playerX + (slotIndex === 0 ? -34 : 34),
+      y: PLAYER_Y - 38,
+      cooldown: 0.3,
+      beamTimer: 0,
+      beamTargetX: this.playerX,
+      beamTargetY: PLAYER_Y - 120,
+      beamColor: cfg.color,
+    });
+    this.audio.playLootPickup('rare');
+    this.callbacks.onLootToast(`DRONE ONLINE: ${cfg.name.toUpperCase()}`, cfg.color);
+    this.spawnFloatingText(this.playerX, PLAYER_Y - 52, `+DRONE: ${cfg.shortName}`, cfg.color, 1.15, 1);
+  }
+
+  private applyPassiveAugment(augmentId: string, rarity: Rarity): void {
+    const aug = PASSIVE_AUGMENTS.find((a) => a.id === augmentId);
+    switch (augmentId) {
+      case 'overcrit_optics':
+        this.mods.critChanceAdd += 0.35;
+        this.mods.critDamageAdd += 0.45;
+        break;
+      case 'twin_capacitor':
+        this.mods.extraPellets += 1;
+        this.mods.fireRateMult = Number((this.mods.fireRateMult + 0.15).toFixed(2));
+        break;
+      case 'synth_drop_pod':
+        this.setTrooperCount(this.trooperCount + 8);
+        this.heroShield = this.mods.heroMaxShield;
+        break;
+      case 'squad_overclock':
+        this.mods.squadFireRateMult = Number((this.mods.squadFireRateMult + 0.35).toFixed(2));
+        this.mods.damageMult = Number((this.mods.damageMult + 0.2).toFixed(2));
+        break;
+      case 'vault_buster_core':
+        this.mods.vaultBreakerMult = Number((this.mods.vaultBreakerMult + 0.55).toFixed(2));
+        this.mods.gateFlipMult = Number((this.mods.gateFlipMult + 0.35).toFixed(2));
+        break;
+      case 'aegis_hull':
+        this.mods.heroMaxShield += 45;
+        this.heroShield = Math.min(this.mods.heroMaxShield, this.heroShield + 45);
+        this.mods.heroMaxHp += 35;
+        this.heroHp = Math.min(this.mods.heroMaxHp, this.heroHp + 35);
+        break;
+      case 'pierce_rail_mod':
+        this.mods.extraPierce += 2;
+        this.mods.damageMult = Number((this.mods.damageMult + 0.25).toFixed(2));
+        break;
+      case 'lucky_salvager':
+        this.mods.lootLuckAdd += 0.35;
+        this.mods.scrapGainMult = Number((this.mods.scrapGainMult + 0.4).toFixed(2));
+        break;
+    }
+    const color = RARITY_TABLE[rarity].color;
+    this.audio.playLootPickup(rarity);
+    this.callbacks.onLootToast(aug ? aug.title.toUpperCase() : 'AUGMENT INSTALLED', color);
+    this.spawnFloatingText(this.playerX, PLAYER_Y - 52, aug ? aug.title.toUpperCase() : 'AUGMENT!', color, 1.15, 1);
+  }
+
+  // ==================== MAIN UPDATE LOOP ====================
 
   private update(dt: number): void {
-    // Keep road scrolling smoothly on title screen for ambient life
+    this.clock += dt;
+
     if (this.state === 'title') {
-      this.roadScroll = (this.roadScroll + 150 * dt) % 80;
+      this.roadScroll = (this.roadScroll + 165 * dt) % 80;
       return;
     }
 
     if (this.state !== 'playing') return;
 
-    const scrollSpeed = this.bossActive ? 155 : 225 + Math.min(this.wave * 10, 90);
+    this.elapsedSeconds += dt;
+    this.stats.elapsedSeconds = this.elapsedSeconds;
+
+    const scrollSpeed = this.boss ? BALANCE.baseScrollSpeed * 0.72 : BALANCE.baseScrollSpeed + this.elapsedSeconds * 0.22;
     this.roadScroll = (this.roadScroll + scrollSpeed * dt) % 80;
 
-    // Keyboard movement fallback
-    const keySpeed = 460;
+    // Keyboard fallback
+    const keySpeed = 470;
     if (this.keys.left) this.targetX = this.clampPlayerX(this.targetX - keySpeed * dt);
     if (this.keys.right) this.targetX = this.clampPlayerX(this.targetX + keySpeed * dt);
 
-    // Smooth rapid glide for tap-to-lane & keyboard (active thumb/mouse slides lock 1:1 immediately)
+    this.prevPlayerX = this.playerX;
     this.playerX += (this.targetX - this.playerX) * Math.min(1, dt * 36);
     this.playerX = this.clampPlayerX(this.playerX);
 
+    // Smooth banking/tilt angle from horizontal slide speed
+    const vx = (this.playerX - this.prevPlayerX) / Math.max(0.001, dt);
+    const desiredBank = Math.max(-0.26, Math.min(0.26, vx * 0.00055));
+    this.playerBankAngle += (desiredBank - this.playerBankAngle) * Math.min(1, dt * 16);
+
+    // Timers
     if (this.muzzleFlashTimer > 0) this.muzzleFlashTimer -= dt;
-    if (this.playerHurtFlash > 0) this.playerHurtFlash -= dt;
-    if (this.bossBannerTimer > 0) this.bossBannerTimer -= dt;
+    if (this.heroHurtFlash > 0) this.heroHurtFlash -= dt;
+    if (this.heroInvulnTimer > 0) this.heroInvulnTimer -= dt;
+    if (this.graceTimer > 0) this.graceTimer -= dt;
+    if (this.bannerTimer > 0) this.bannerTimer -= dt;
     if (this.shakeTime > 0) this.shakeTime -= dt;
 
-    // Wave progression & spawning
-    if (!this.bossActive) {
-      this.waveTimer += dt;
-      this.spawnTimer -= dt;
-      if (this.waveTimer >= WAVE_DURATION) {
-        this.spawnBoss();
-      } else if (this.spawnTimer <= 0) {
-        this.spawnEncounterPattern();
-      }
-    } else {
-      // Boss periodically spawns light flank drones to keep lane steering lively
-      this.spawnTimer -= dt;
-      if (this.spawnTimer <= 0) {
-        this.spawnTimer = 3.2;
-        const boss = this.enemies.find((e) => e.kind === 'boss');
-        if (boss) {
-          this.spawnEnemy('drone', ROAD_LEFT + 44 + Math.random() * 45, boss.y + 30);
-          this.spawnEnemy('drone', ROAD_RIGHT - 44 - Math.random() * 45, boss.y + 30);
-        }
-      }
+    // Hero Shield regeneration out of direct combat hits
+    if (this.shieldRegenCooldown > 0) {
+      this.shieldRegenCooldown -= dt;
+    } else if (this.heroShield < this.mods.heroMaxShield) {
+      this.heroShield = Math.min(this.mods.heroMaxShield, this.heroShield + BALANCE.shieldRegenRate * dt);
     }
 
-    // Auto-fire squad weapons
-    this.updateShooting(dt);
+    // Zone Timeline & Spawning
+    this.updateZoneDirector(dt);
 
-    // Update entities
+    // Auto-fire: Hero, Trooper Pack, Wingmen, Orbital Drones
+    this.updateHeroShooting(dt);
+    this.updateTrooperShooting(dt);
+    this.updateWingmen(dt);
+    this.updateDrones(dt);
+
+    // Entities & collisions
     this.updateBullets(dt);
     this.updateGates(dt);
+    this.updateBarriers(dt);
+    this.updateBarrels(dt);
     this.updateCrates(dt);
-    this.updatePickups(dt);
+    this.updateDrops(dt);
     this.updateEnemies(dt);
+    this.updateSniperBeams(dt);
+    this.updateBoss(dt);
     this.updateVfx(dt);
 
     // Throttled HUD sync
     this.hudSyncTimer -= dt;
     if (this.hudSyncTimer <= 0) {
-      this.hudSyncTimer = 0.1;
+      this.hudSyncTimer = 0.09;
       this.emitHud();
     }
   }
 
-  private getTrooperPositions(): Array<{ x: number; y: number }> {
-    const visible = Math.min(this.squadCount, 15);
-    const out: Array<{ x: number; y: number }> = [];
-    // Tactical chevron / tight cluster formation
-    const rows = [1, 3, 4, 4, 3];
-    let remaining = visible;
-    let rowIdx = 0;
+  // ==================== SHOOTING: HERO, TROOPERS, WINGMEN, DRONES ====================
 
-    while (remaining > 0 && rowIdx < rows.length) {
-      const countInRow = Math.min(remaining, rows[rowIdx]);
-      const spacing = 22;
-      const startX = this.playerX - ((countInRow - 1) * spacing) / 2;
-      const y = PLAYER_Y + rowIdx * 20;
-      for (let i = 0; i < countInRow; i++) {
-        out.push({ x: startX + i * spacing, y });
-      }
-      remaining -= countInRow;
-      rowIdx += 1;
-    }
-    return out;
-  }
+  private updateHeroShooting(dt: number): void {
+    this.heroFireCooldown -= dt;
+    if (this.heroFireCooldown > 0) return;
 
-  private updateShooting(dt: number): void {
-    this.fireCooldown -= dt;
-    if (this.fireCooldown > 0) return;
+    const effectiveFr = this.weapon.fireRate * this.mods.fireRateMult;
+    this.heroFireCooldown = 1 / Math.max(0.4, effectiveFr);
+    this.muzzleFlashTimer = 0.06;
+    this.heroVolleyCount += 1;
 
-    const effectiveFireRate = this.weapon.fireRate * this.mods.fireRateMult;
-    this.fireCooldown = 1 / Math.max(0.5, effectiveFireRate);
-    this.muzzleFlashTimer = 0.055;
-
-    const troopers = this.getTrooperPositions();
-    // Cap simultaneous bullet streams for clean visuals while preserving 100% of squad DPS!
-    const maxStreams = Math.min(troopers.length, 7);
-    const damageScalePerStream = this.squadCount / maxStreams;
+    const arch = WEAPON_ARCHETYPES[this.weapon.archetype];
     const pellets = this.weapon.pellets + this.mods.extraPellets;
-    const critChance = Math.min(0.92, this.weapon.critChance + this.mods.critChanceAdd);
+    const isNovaBurst =
+      this.weapon.legendaryHook === 'prism_nova_burst' && this.heroVolleyCount % 3 === 0;
+    const finalPellets = isNovaBurst ? pellets + 5 : pellets;
+    const spreadRad = isNovaBurst ? this.weapon.spreadRad * 1.45 : this.weapon.spreadRad;
+    const totalPierce = this.weapon.pierce + this.mods.extraPierce;
+    const piercesShields = this.weapon.piercesShields || totalPierce >= 2;
+    const blastRadius =
+      this.weapon.blastRadius > 0
+        ? this.weapon.blastRadius + this.mods.blastRadiusAdd
+        : this.mods.blastRadiusAdd;
 
-    for (let s = 0; s < maxStreams; s++) {
-      // Pick evenly spaced troopers from formation
-      const idx = Math.floor((s * troopers.length) / maxStreams);
-      const origin = troopers[idx];
+    for (let p = 0; p < finalPellets; p++) {
+      const b = this.acquireBullet();
+      if (!b) break;
 
-      for (let p = 0; p < pellets; p++) {
-        if (this.bullets.length >= 240) break;
-        const isCrit = Math.random() < critChance;
-        const spreadOffset =
-          pellets === 1
-            ? (Math.random() - 0.5) * this.weapon.spreadRad
-            : ((p / (pellets - 1)) - 0.5) * this.weapon.spreadRad + (Math.random() - 0.5) * 0.03;
+      const critTier = this.rollCritTier();
+      const rawBase = this.weapon.damage * this.mods.damageMult * (isNovaBurst ? 1.15 : 1);
+      const dmg = this.computeCritDamage(rawBase, critTier);
 
-        const baseDmg = this.weapon.damage * this.mods.damageMult * damageScalePerStream;
-        const dmg = Math.max(1, Math.round(baseDmg * (isCrit ? this.weapon.critMult : 1)));
+      let originX = this.playerX;
+      let angle = 0;
 
-        this.bullets.push({
-          x: origin.x + (Math.random() - 0.5) * 4,
-          y: origin.y - 20,
-          vx: Math.sin(spreadOffset) * this.weapon.bulletSpeed,
-          vy: -Math.cos(spreadOffset) * this.weapon.bulletSpeed,
-          damage: dmg,
-          isCrit,
-          archetype: this.weapon.archetype,
-          rarity: this.weapon.rarity,
-          pierceLeft: this.weapon.pierce,
-          splashRadius: this.weapon.splashRadius,
-          chainCount: this.weapon.chainCount,
-          bossBonus: this.weapon.bossBonus,
-          hitIds: new Set<number>(),
-          life: 1.5,
-        });
+      if (this.weapon.archetype === 'pulse_repeater' && finalPellets >= 2) {
+        // Crisp twin-stream plasma rails!
+        const laneOffset = ((p / (finalPellets - 1)) - 0.5) * 14;
+        originX = this.playerX + laneOffset;
+        angle = (Math.random() - 0.5) * spreadRad;
+      } else if (finalPellets === 1) {
+        angle = (Math.random() - 0.5) * spreadRad;
+      } else {
+        angle = ((p / (finalPellets - 1)) - 0.5) * spreadRad + (Math.random() - 0.5) * 0.02;
       }
+
+      b.source = 'hero';
+      b.archetype = this.weapon.archetype;
+      b.rarity = this.weapon.rarity;
+      b.x = originX;
+      b.y = PLAYER_Y - 24;
+      b.vx = Math.sin(angle) * this.weapon.bulletSpeed;
+      b.vy = -Math.cos(angle) * this.weapon.bulletSpeed;
+      b.damage = dmg;
+      b.critTier = critTier;
+      b.pierceLeft = totalPierce;
+      b.piercesShields = piercesShields;
+      b.blastRadius = blastRadius;
+      b.gateFlipMult = this.weapon.gateFlipMult * this.mods.gateFlipMult;
+      b.vaultBreakerMult = this.weapon.vaultBreakerMult * this.mods.vaultBreakerMult;
+      b.knockback = 0;
+      b.color =
+        critTier === 2
+          ? '#ff7b00'
+          : critTier === 1
+            ? '#fde047'
+            : arch.projectileColor;
+      b.width = arch.projectileWidth + (critTier === 2 ? 1.8 : critTier === 1 ? 0.8 : 0);
+      b.length = arch.projectileLength + (critTier === 2 ? 6 : 0);
+      b.life = 1.45;
+      b.legendaryHook = this.weapon.legendaryHook;
     }
 
     this.audio.playShot(this.weapon.archetype);
   }
 
-  private updateBullets(dt: number): void {
-    let killedBoss = false;
+  private updateTrooperShooting(dt: number): void {
+    if (this.trooperCount <= 0) return;
+    this.trooperFireCooldown -= dt;
+    if (this.trooperFireCooldown > 0) return;
 
-    for (let i = this.bullets.length - 1; i >= 0; i--) {
-      const b = this.bullets[i];
+    const trooperFr =
+      this.weapon.fireRate *
+      this.mods.fireRateMult *
+      BALANCE.trooperFireRateMult *
+      this.getSquadFireRateMult();
+    this.trooperFireCooldown = 1 / Math.max(0.5, Math.min(11, trooperFr));
+
+    const units = this.getTrooperDisplayUnits();
+    if (units.length === 0) return;
+
+    const { effectiveFirepowerTroopers } = this.getSquadBreakdown();
+    const maxStreams = Math.min(units.length, 6);
+    const firepowerPerStream = effectiveFirepowerTroopers / maxStreams;
+    const perTrooperBaseDmg = this.weapon.damage * this.mods.damageMult * BALANCE.trooperDamageMult;
+
+    for (let s = 0; s < maxStreams; s++) {
+      const b = this.acquireBullet();
+      if (!b) break;
+
+      const uIdx = Math.floor((s * units.length) / maxStreams);
+      const u = units[uIdx];
+      const critTier = this.rollCritTier(-0.22); // Troopers crit slightly less than Hero so Hero crits shine
+      const streamDmg = this.computeCritDamage(perTrooperBaseDmg * firepowerPerStream, critTier);
+      const spread = (Math.random() - 0.5) * 0.07;
+
+      b.source = u.isVeteran ? 'veteran' : 'trooper';
+      b.archetype = 'pulse_repeater';
+      b.rarity = this.weapon.rarity;
+      b.x = u.x;
+      b.y = u.y - 14;
+      b.vx = Math.sin(spread) * 780;
+      b.vy = -Math.cos(spread) * 780;
+      b.damage = streamDmg;
+      b.critTier = critTier;
+      b.pierceLeft = u.isVeteran ? 1 : 0;
+      b.piercesShields = false;
+      b.blastRadius = 0;
+      b.gateFlipMult = this.mods.gateFlipMult * (u.isVeteran ? 1.15 : 1);
+      b.vaultBreakerMult = this.mods.vaultBreakerMult;
+      b.knockback = 0;
+      b.color = u.isVeteran ? '#facc15' : '#67e8f9';
+      b.width = u.isVeteran ? 3.2 : 2.1;
+      b.length = u.isVeteran ? 14 : 10;
+      b.life = 1.25;
+      b.legendaryHook = null;
+    }
+  }
+
+  private updateWingmen(dt: number): void {
+    const squadRof = this.getSquadFireRateMult();
+
+    for (const wm of this.wingmen) {
+      if (wm.muzzleFlash > 0) wm.muzzleFlash -= dt;
+      wm.cooldown -= dt;
+      if (wm.cooldown > 0) continue;
+
+      const cfg = WINGMAN_CONFIGS[wm.id];
+      const st = cfg.levelStats[wm.level];
+      wm.cooldown = 1 / Math.max(0.4, st.fireRate * squadRof);
+      wm.muzzleFlash = 0.08;
+
+      const wx = this.playerX + (wm.side === 'left' ? -38 : 38);
+      const wy = PLAYER_Y + 6;
+      const color = wm.level === 3 ? cfg.overdriveColor : cfg.color;
+
+      // Breacher Mech targets nearest Vault Crate / Heavy / Boss for micro-missiles
+      let targetX: number | null = null;
+      let targetY: number | null = null;
+      if (wm.id === 'breacher_mech') {
+        const prio = this.findPriorityTarget(wx, wy, 560, true);
+        if (prio) {
+          targetX = prio.x;
+          targetY = prio.y;
+        }
+      }
+
+      for (let p = 0; p < st.pellets; p++) {
+        const b = this.acquireBullet();
+        if (!b) break;
+
+        let angle =
+          st.pellets === 1
+            ? (Math.random() - 0.5) * st.spreadRad
+            : ((p / (st.pellets - 1)) - 0.5) * st.spreadRad;
+
+        if (targetX !== null && targetY !== null) {
+          const dx = targetX - wx;
+          const dy = targetY - wy;
+          const aimAngle = Math.atan2(dx, -dy);
+          angle = Math.max(-0.55, Math.min(0.55, aimAngle)) + (p - (st.pellets - 1) / 2) * 0.07;
+        }
+
+        const speed = wm.id === 'breacher_mech' ? 620 : wm.id === 'heavy_gunner' ? 860 : 700;
+        const critTier = this.rollCritTier(-0.15);
+        const dmg = this.computeCritDamage(st.damage * this.mods.damageMult, critTier);
+
+        b.source = 'wingman';
+        b.archetype = wm.id === 'breacher_mech' ? 'gyro_rocket_pod' : wm.id === 'vanguard_bruiser' ? 'prism_scattergun' : 'pulse_repeater';
+        b.rarity = wm.level === 3 ? 'legendary' : wm.level === 2 ? 'epic' : 'rare';
+        b.x = wx;
+        b.y = wy - 16;
+        b.vx = Math.sin(angle) * speed;
+        b.vy = -Math.cos(angle) * speed;
+        b.damage = dmg;
+        b.critTier = critTier;
+        b.pierceLeft = wm.level === 3 && wm.id === 'heavy_gunner' ? 1 : 0;
+        b.piercesShields = wm.id === 'breacher_mech' && wm.level === 3;
+        b.blastRadius = st.blastRadius;
+        b.gateFlipMult = st.gateMult * this.mods.gateFlipMult;
+        b.vaultBreakerMult = st.vaultMult * this.mods.vaultBreakerMult;
+        b.knockback = st.knockback;
+        b.color = color;
+        b.width = wm.id === 'breacher_mech' ? 5 : 3;
+        b.length = wm.id === 'heavy_gunner' ? 16 : 12;
+        b.life = 1.35;
+        b.legendaryHook = null;
+      }
+    }
+  }
+
+  private updateDrones(dt: number): void {
+    for (const d of this.drones) {
+      const cfg = DRONE_CONFIGS[d.id];
+      const st = cfg.levelStats[d.level];
+      const targetX = this.playerX + (d.slotIndex === 0 ? -36 : 36);
+      const targetY = PLAYER_Y - 40 + Math.sin(this.clock * 4.5 + d.slotIndex * 2.2) * 5;
+      d.x += (targetX - d.x) * Math.min(1, dt * 14);
+      d.y += (targetY - d.y) * Math.min(1, dt * 14);
+
+      if (d.beamTimer > 0) d.beamTimer -= dt;
+      d.cooldown -= dt;
+      if (d.cooldown > 0) continue;
+
+      const beamColor = d.level === 3 ? cfg.overdriveColor : cfg.color;
+      let fired = false;
+
+      if (d.id === 'gate_hacker') {
+        // Auto-zap nearest non-maxed Flip-Gate!
+        let bestGate: FlipGate | null = null;
+        let bestScore = Infinity;
+        for (const g of this.gates) {
+          if (g.consumed || g.lockedOut || g.value >= g.maxValue || g.y < -20 || g.y > PLAYER_Y) continue;
+          const dist = Math.hypot(g.x + g.w / 2 - d.x, g.y + g.h / 2 - d.y);
+          if (dist <= st.range) {
+            // Prioritize negative red gates first
+            const prioScore = dist - (g.value < 0 ? 180 : 0);
+            if (prioScore < bestScore) {
+              bestScore = prioScore;
+              bestGate = g;
+            }
+          }
+        }
+        if (bestGate) {
+          const gx = bestGate.x + bestGate.w / 2;
+          const gy = bestGate.y + bestGate.h / 2;
+          this.damageGate(bestGate, st.damage * this.mods.gateFlipMult);
+          this.fireDroneBeam(d, gx, gy, beamColor, 0.14);
+          this.spawnSparks(gx, gy, beamColor, 4);
+          fired = true;
+        }
+      } else if (d.id === 'lockon_sniper') {
+        // Priority lock: Boss Crit Core / Boss Part > Vault Crate > Mini-Boss > Barrier Bruiser > Armored Crate > Highest HP Enemy
+        const prio = this.findPriorityTarget(d.x, d.y, st.range, true);
+        if (prio) {
+          const critTier: 0 | 1 | 2 = d.level === 3 ? 2 : 1;
+          const dmg = this.computeCritDamage(st.damage * this.mods.damageMult, critTier);
+          this.fireDroneBeam(d, prio.x, prio.y, beamColor, 0.18);
+          prio.applyDamage(dmg, critTier);
+          this.audio.playHit(critTier);
+          fired = true;
+        }
+      } else if (d.id === 'tesla_sentinel') {
+        // Close-range defensive zap against threats entering danger zone
+        const closeEnemies = this.enemies
+          .filter((e) => !e.dead && e.hp > 0 && Math.hypot(e.x - d.x, e.y - d.y) <= st.range)
+          .sort((a, b) => b.y - a.y); // closest to squad first!
+        const targets = closeEnemies.slice(0, d.level); // 1 target Lv1, 2 Lv2, 3 Lv3!
+        if (targets.length > 0) {
+          let fromX = d.x;
+          let fromY = d.y;
+          for (const target of targets) {
+            const dmg = Math.round(st.damage * this.mods.damageMult);
+            this.zaps.push({
+              x1: fromX,
+              y1: fromY,
+              x2: target.x,
+              y2: target.y,
+              color: beamColor,
+              width: 2.8,
+              life: 0.14,
+              maxLife: 0.14,
+            });
+            this.hitEnemy(target, dmg, 0, target.x, target.y, 'drone', 22);
+            fromX = target.x;
+            fromY = target.y;
+          }
+          this.fireDroneBeam(d, targets[0].x, targets[0].y, beamColor, 0.12);
+          fired = true;
+        }
+      } else if (d.id === 'magnet_scrap_bot') {
+        // Opportunistic light zap on nearby enemy or crate while passively pulling drops
+        const prio = this.findPriorityTarget(d.x, d.y, st.range, false);
+        if (prio) {
+          const dmg = Math.round(st.damage * this.mods.damageMult);
+          this.fireDroneBeam(d, prio.x, prio.y, beamColor, 0.12);
+          prio.applyDamage(dmg, 0);
+          fired = true;
+        }
+      }
+
+      d.cooldown = fired ? 1 / Math.max(0.4, st.fireRate) : 0.14;
+    }
+  }
+
+  private fireDroneBeam(d: DroneSlot, tx: number, ty: number, color: string, dur: number): void {
+    d.beamTargetX = tx;
+    d.beamTargetY = ty;
+    d.beamColor = color;
+    d.beamTimer = dur;
+  }
+
+  private findPriorityTarget(
+    ox: number,
+    oy: number,
+    range: number,
+    prioritizeVaultsAndBoss: boolean
+  ): { x: number; y: number; applyDamage: (dmg: number, critTier: 0 | 1 | 2) => void } | null {
+    // 1. Sector Boss exposed Crit Core or active parts
+    if (prioritizeVaultsAndBoss && this.boss && !this.boss.defeated) {
+      const targetPart =
+        this.boss.parts.find((p) => p.kind === 'crit_core' && p.exposed && !p.destroyed) ??
+        this.boss.parts.find((p) => !p.destroyed && p.kind !== 'crit_core');
+      if (targetPart) {
+        const px = this.boss.x + targetPart.offsetX;
+        const py = this.boss.y + targetPart.offsetY;
+        if (Math.hypot(px - ox, py - oy) <= range + 140) {
+          return {
+            x: px,
+            y: py,
+            applyDamage: (dmg, critTier) => this.hitBossPart(targetPart, dmg, critTier, px, py),
+          };
+        }
+      }
+    }
+
+    // 2. Vault Crates
+    if (prioritizeVaultsAndBoss) {
+      for (const c of this.crates) {
+        if (c.kind === 'vault' && c.y > 0 && Math.hypot(c.x - ox, c.y - oy) <= range) {
+          return {
+            x: c.x,
+            y: c.y,
+            applyDamage: (dmg, critTier) => this.hitCrate(c, dmg, critTier, c.x, c.y),
+          };
+        }
+      }
+    }
+
+    // 3. Highest-HP visible enemy (Loot-Speeder / Mini-Boss / Barrier Bruiser / etc.)
+    let bestEnemy: Enemy | null = null;
+    let bestWeight = -1;
+    for (const e of this.enemies) {
+      if (e.dead || e.hp <= 0 || e.y < -10) continue;
+      if (Math.hypot(e.x - ox, e.y - oy) > range) continue;
+      const bonus =
+        e.kind === 'loot_speeder'
+          ? 2000
+          : e.kind === 'mini_boss'
+            ? 1400
+            : e.kind === 'barrier_bruiser'
+              ? 600
+              : 0;
+      const w = e.hp + bonus;
+      if (w > bestWeight) {
+        bestWeight = w;
+        bestEnemy = e;
+      }
+    }
+    if (bestEnemy) {
+      const target = bestEnemy;
+      return {
+        x: target.x,
+        y: target.y,
+        applyDamage: (dmg, critTier) => this.hitEnemy(target, dmg, critTier, target.x, target.y, 'drone', 0, true),
+      };
+    }
+
+    // 4. Armored Crates
+    for (const c of this.crates) {
+      if (c.y > 0 && Math.hypot(c.x - ox, c.y - oy) <= range) {
+        return {
+          x: c.x,
+          y: c.y,
+          applyDamage: (dmg, critTier) => this.hitCrate(c, dmg, critTier, c.x, c.y),
+        };
+      }
+    }
+    return null;
+  }
+
+  // ==================== BULLET COLLISIONS ====================
+
+  private updateBullets(dt: number): void {
+    let triggerMiniBossDraft = false;
+
+    for (let i = this.activeBullets.length - 1; i >= 0; i--) {
+      const b = this.activeBullets[i];
+      if (!b.active) {
+        this.activeBullets.splice(i, 1);
+        continue;
+      }
+
+      // Optional homing steering (Legendary Hydra Gyro mini-rockets)
+      if (b.homingTargetId !== undefined) {
+        const target = this.enemies.find((e) => e.id === b.homingTargetId && !e.dead && e.hp > 0);
+        if (target) {
+          const desiredAngle = Math.atan2(target.x - b.x, -(target.y - b.y));
+          const speed = Math.hypot(b.vx, b.vy);
+          b.vx = Math.sin(desiredAngle) * speed;
+          b.vy = -Math.cos(desiredAngle) * speed;
+        }
+      }
+
       b.x += b.vx * dt;
       b.y += b.vy * dt;
       b.life -= dt;
 
-      if (b.life <= 0 || b.y < -30 || b.x < ROAD_LEFT - 20 || b.x > ROAD_RIGHT + 20) {
-        this.bullets.splice(i, 1);
+      if (b.life <= 0 || b.y < -40 || b.x < ROAD_LEFT - 24 || b.x > ROAD_RIGHT + 24) {
+        b.active = false;
+        this.activeBullets.splice(i, 1);
         continue;
       }
 
       let consumed = false;
 
-      // 1. Check Upgrade Gates (shootable!)
+      // 1. Shield Barriers (block non-piercing shots; piercing shots like Volt Rail-Lance punch straight through!)
+      for (const bar of this.barriers) {
+        if (bar.broken || b.hitIds.has(bar.id)) continue;
+        if (
+          b.x >= bar.x - bar.w / 2 &&
+          b.x <= bar.x + bar.w / 2 &&
+          b.y >= bar.y - bar.h / 2 &&
+          b.y <= bar.y + bar.h / 2
+        ) {
+          b.hitIds.add(bar.id);
+          bar.hitFlash = 0.08;
+          bar.hp -= b.damage;
+          this.spawnSparks(b.x, b.y, '#38bdf8', b.piercesShields ? 4 : 3);
+          if (bar.hp <= 0) {
+            bar.broken = true;
+            this.audio.playExplosion(false);
+            this.spawnSparks(bar.x, bar.y, '#38bdf8', 16);
+            this.rings.push({
+              x: bar.x,
+              y: bar.y,
+              radius: 10,
+              maxRadius: 48,
+              color: '#38bdf8',
+              life: 0.22,
+              maxLife: 0.22,
+            });
+          }
+          if (!b.piercesShields) {
+            consumed = true;
+            break;
+          }
+        }
+      }
+      if (consumed) {
+        b.active = false;
+        this.activeBullets.splice(i, 1);
+        continue;
+      }
+
+      // 2. Flip-Gates
       for (const g of this.gates) {
-        if (g.consumed || b.hitIds.has(g.id)) continue;
+        if (g.consumed || g.lockedOut || b.hitIds.has(g.id)) continue;
         if (b.x >= g.x && b.x <= g.x + g.w && b.y >= g.y && b.y <= g.y + g.h) {
           b.hitIds.add(g.id);
-          this.damageGate(g, b.damage);
-          this.spawnSparks(b.x, b.y, g.value >= 0 ? '#4ade80' : '#f87171', 2);
+          this.damageGate(g, b.damage * b.gateFlipMult);
+          this.spawnSparks(b.x, b.y, g.value >= 0 ? '#22c55e' : '#ff2e63', 2);
           consumed = true;
           break;
         }
       }
       if (consumed) {
-        this.bullets.splice(i, 1);
+        b.active = false;
+        this.activeBullets.splice(i, 1);
         continue;
       }
 
-      // 2. Check Loot Crates
-      for (let ci = this.crates.length - 1; ci >= 0; ci--) {
-        const c = this.crates[ci];
-        if (b.hitIds.has(c.id)) continue;
-        if (b.x >= c.x - c.w / 2 && b.x <= c.x + c.w / 2 && b.y >= c.y - c.h / 2 && b.y <= c.y + c.h / 2) {
-          b.hitIds.add(c.id);
-          const dmg = Math.round(b.damage * (1 + b.bossBonus));
-          c.hp -= dmg;
-          c.hitFlash = 0.08;
-          this.spawnDamageNumber(b.x, b.y - 6, dmg, b.isCrit);
-          this.spawnSparks(b.x, b.y, RARITY_TABLE[c.rarity].color, 3);
-          this.audio.playHit(b.isCrit);
-
-          if (c.hp <= 0) {
-            this.breakLootCrate(c);
-            this.crates.splice(ci, 1);
+      // 3. Explosive Barrels
+      for (const barrel of this.barrels) {
+        if (barrel.detonated || b.hitIds.has(barrel.id)) continue;
+        const dist = Math.hypot(b.x - barrel.x, b.y - barrel.y);
+        if (dist <= barrel.radius + 6) {
+          b.hitIds.add(barrel.id);
+          barrel.hp -= b.damage;
+          barrel.hitFlash = 0.08;
+          this.spawnSparks(b.x, b.y, '#fb923c', 3);
+          if (barrel.hp <= 0) {
+            if (this.detonateBarrel(barrel)) triggerMiniBossDraft = true;
           }
-
-          if (b.pierceLeft > 0) {
-            b.pierceLeft -= 1;
-          } else {
-            consumed = true;
-          }
-          break;
-        }
-      }
-      if (consumed) {
-        this.bullets.splice(i, 1);
-        continue;
-      }
-
-      // 3. Check Enemies (deferred dead sweep prevents mid-loop array mutation crashes!)
-      for (let ei = 0; ei < this.enemies.length; ei++) {
-        const e = this.enemies[ei];
-        if (!e || e.dead || e.hp <= 0 || b.hitIds.has(e.id)) continue;
-        const dx = b.x - e.x;
-        const dy = b.y - e.y;
-        const hitR = e.radius + 7;
-        if (dx * dx + dy * dy <= hitR * hitR) {
-          b.hitIds.add(e.id);
-          const mult = e.kind === 'boss' || e.kind === 'raider' ? 1 + b.bossBonus : 1;
-          const finalDmg = Math.round(b.damage * mult);
-          if (this.hitEnemy(e, finalDmg, b.isCrit, b.x, b.y)) killedBoss = true;
-
-          if (b.splashRadius > 0) {
-            if (this.triggerSplash(b.x, b.y, b.splashRadius, Math.round(finalDmg * 0.6), e.id)) killedBoss = true;
-          }
-          if (b.chainCount > 0) {
-            if (this.triggerChainLightning(e, b.chainCount, Math.round(finalDmg * 0.55))) killedBoss = true;
-          }
-
           if (b.pierceLeft > 0) {
             b.pierceLeft -= 1;
           } else {
@@ -631,30 +1453,289 @@ export class LootLaneEngine {
           }
         }
       }
+      if (consumed) {
+        b.active = false;
+        this.activeBullets.splice(i, 1);
+        continue;
+      }
+
+      // 4. Armored & Vault Crates
+      for (let ci = this.crates.length - 1; ci >= 0; ci--) {
+        const c = this.crates[ci];
+        if (c.hp <= 0 || b.hitIds.has(c.id)) continue;
+        if (
+          b.x >= c.x - c.w / 2 &&
+          b.x <= c.x + c.w / 2 &&
+          b.y >= c.y - c.h / 2 &&
+          b.y <= c.y + c.h / 2
+        ) {
+          b.hitIds.add(c.id);
+          const dmg = Math.round(b.damage * b.vaultBreakerMult);
+          this.hitCrate(c, dmg, b.critTier, b.x, b.y);
+          if (b.blastRadius > 0) {
+            if (this.triggerBlastAoE(b.x, b.y, b.blastRadius, Math.round(dmg * 0.6), -1)) {
+              triggerMiniBossDraft = true;
+            }
+          }
+          if (b.pierceLeft > 0) {
+            b.pierceLeft -= 1;
+          } else {
+            consumed = true;
+            break;
+          }
+        }
+      }
+      if (consumed) {
+        b.active = false;
+        this.activeBullets.splice(i, 1);
+        continue;
+      }
+
+      // 5. Sector Boss Multi-Parts
+      if (this.boss && !this.boss.defeated) {
+        let hitBoss = false;
+        for (const part of this.boss.parts) {
+          if (part.destroyed || b.hitIds.has(part.id)) continue;
+          if (part.kind === 'crit_core' && !part.exposed) continue;
+          const px = this.boss.x + part.offsetX;
+          const py = this.boss.y + part.offsetY;
+          if (
+            b.x >= px - part.w / 2 &&
+            b.x <= px + part.w / 2 &&
+            b.y >= py - part.h / 2 &&
+            b.y <= py + part.h / 2
+          ) {
+            b.hitIds.add(part.id);
+            const dmg = Math.round(b.damage * b.vaultBreakerMult);
+            this.hitBossPart(part, dmg, b.critTier, b.x, b.y);
+            if (b.blastRadius > 0) {
+              this.triggerBlastAoE(b.x, b.y, b.blastRadius, Math.round(dmg * 0.45), -1);
+            }
+            if (b.legendaryHook === 'crit_split_3' && b.critTier >= 1) {
+              this.spawnCritSplitBolts(b.x, b.y, b.damage * 0.55, part.id);
+            }
+            hitBoss = true;
+            if (b.pierceLeft > 0) {
+              b.pierceLeft -= 1;
+              if (b.legendaryHook === 'rail_hyper_overcharge') {
+                b.damage = Math.round(b.damage * 1.25);
+                b.critTier = b.critTier === 0 ? 1 : 2;
+              }
+            } else {
+              consumed = true;
+              break;
+            }
+          }
+        }
+        // Fallback hull hit if inside main War-Rig chassis
+        if (
+          !hitBoss &&
+          !consumed &&
+          !b.hitIds.has(this.boss.id) &&
+          b.x >= this.boss.x - this.boss.w / 2 &&
+          b.x <= this.boss.x + this.boss.w / 2 &&
+          b.y >= this.boss.y - this.boss.h / 2 &&
+          b.y <= this.boss.y + this.boss.h / 2
+        ) {
+          b.hitIds.add(this.boss.id);
+          const dmg = Math.round(b.damage * b.vaultBreakerMult * 0.65);
+          this.damageBossHull(dmg, b.critTier, b.x, b.y);
+          if (b.blastRadius > 0) {
+            this.triggerBlastAoE(b.x, b.y, b.blastRadius, Math.round(dmg * 0.5), -1);
+          }
+          consumed = true;
+        }
+      }
+      if (consumed) {
+        b.active = false;
+        this.activeBullets.splice(i, 1);
+        continue;
+      }
+
+      // 6. Enemies (deferred sweep for array safety)
+      for (let ei = 0; ei < this.enemies.length; ei++) {
+        const e = this.enemies[ei];
+        if (!e || e.dead || e.hp <= 0 || b.hitIds.has(e.id)) continue;
+        const dx = b.x - e.x;
+        const dy = b.y - e.y;
+        const hitR = e.radius + 7;
+        if (dx * dx + dy * dy <= hitR * hitR) {
+          b.hitIds.add(e.id);
+          const isHeavy = e.kind === 'mini_boss' || e.kind === 'barrier_bruiser';
+          const finalDmg = Math.round(b.damage * (isHeavy ? b.vaultBreakerMult : 1));
+          const killedMini = this.hitEnemy(
+            e,
+            finalDmg,
+            b.critTier,
+            b.x,
+            b.y,
+            b.source,
+            b.knockback,
+            b.piercesShields
+          );
+          if (killedMini) triggerMiniBossDraft = true;
+
+          if (b.blastRadius > 0) {
+            if (this.triggerBlastAoE(b.x, b.y, b.blastRadius, Math.round(finalDmg * 0.62), e.id)) {
+              triggerMiniBossDraft = true;
+            }
+          }
+          if (b.legendaryHook === 'crit_split_3' && b.critTier >= 1) {
+            this.spawnCritSplitBolts(b.x, b.y, finalDmg * 0.55, e.id);
+          } else if (b.legendaryHook === 'gyro_cluster_mini') {
+            this.spawnGyroClusterRockets(b.x, b.y, finalDmg * 0.45, e.id);
+          }
+
+          if (b.pierceLeft > 0) {
+            b.pierceLeft -= 1;
+            if (b.legendaryHook === 'rail_hyper_overcharge') {
+              b.damage = Math.round(b.damage * 1.25);
+              b.critTier = b.critTier === 0 ? 1 : 2;
+            }
+          } else {
+            consumed = true;
+            break;
+          }
+        }
+      }
 
       if (consumed) {
-        this.bullets.splice(i, 1);
+        b.active = false;
+        this.activeBullets.splice(i, 1);
       }
     }
 
-    // Single safe sweep of all enemies killed this frame
+    // Safe single-pass sweeps
     this.enemies = this.enemies.filter((e) => !e.dead);
+    this.crates = this.crates.filter((c) => c.hp > 0);
+    this.barrels = this.barrels.filter((bar) => !bar.detonated);
+    this.barriers = this.barriers.filter((bar) => !bar.broken);
 
-    if (killedBoss && this.state === 'playing') {
-      this.triggerBossDraft();
+    if (triggerMiniBossDraft && this.state === 'playing') {
+      this.openSynthTerminalDraft('MINI-BOSS DEFEATED // SYNTH-TERMINAL');
     }
   }
 
-  private hitEnemy(e: Enemy, dmg: number, isCrit: boolean, hitX: number, hitY: number): boolean {
-    if (e.dead) return false;
-    e.hp -= dmg;
-    e.hitFlash = 0.085;
-    if (isCrit && dmg > this.stats.highestCrit) {
+  private spawnCritSplitBolts(x: number, y: number, dmg: number, ignoreId: number): void {
+    const angles = [-0.45, 0, 0.45];
+    for (const a of angles) {
+      const b = this.acquireBullet();
+      if (!b) break;
+      b.source = 'hero';
+      b.archetype = 'pulse_repeater';
+      b.rarity = 'legendary';
+      b.x = x;
+      b.y = y;
+      b.vx = Math.sin(a) * 760;
+      b.vy = -Math.cos(a) * 760;
+      b.damage = Math.max(4, Math.round(dmg));
+      b.critTier = 1;
+      b.pierceLeft = 0;
+      b.piercesShields = false;
+      b.blastRadius = 0;
+      b.gateFlipMult = 1;
+      b.vaultBreakerMult = 1;
+      b.knockback = 0;
+      b.color = '#ff7b00';
+      b.width = 3.2;
+      b.length = 14;
+      b.life = 0.55;
+      b.hitIds.add(ignoreId);
+      b.legendaryHook = null;
+    }
+  }
+
+  private spawnGyroClusterRockets(x: number, y: number, dmg: number, ignoreId: number): void {
+    const candidates = this.enemies
+      .filter((e) => !e.dead && e.hp > 0 && e.id !== ignoreId)
+      .slice(0, 3);
+    const angles = [-0.65, 0, 0.65];
+    for (let i = 0; i < 3; i++) {
+      const b = this.acquireBullet();
+      if (!b) break;
+      b.source = 'hero';
+      b.archetype = 'gyro_rocket_pod';
+      b.rarity = 'legendary';
+      b.x = x;
+      b.y = y;
+      b.vx = Math.sin(angles[i]) * 520;
+      b.vy = -Math.cos(angles[i]) * 520;
+      b.damage = Math.max(5, Math.round(dmg));
+      b.critTier = 1;
+      b.pierceLeft = 0;
+      b.piercesShields = false;
+      b.blastRadius = 32;
+      b.gateFlipMult = 1;
+      b.vaultBreakerMult = 1.2;
+      b.knockback = 0;
+      b.color = '#fb923c';
+      b.width = 4.2;
+      b.length = 12;
+      b.life = 0.7;
+      b.hitIds.add(ignoreId);
+      b.legendaryHook = null;
+      if (candidates[i]) b.homingTargetId = candidates[i].id;
+    }
+  }
+
+  // ==================== DAMAGE APPLICATION ====================
+
+  private recordDamage(dmg: number, critTier: 0 | 1 | 2): void {
+    this.stats.totalDamage += dmg;
+    if (critTier >= 1 && dmg > this.stats.highestCrit) {
       this.stats.highestCrit = dmg;
     }
-    this.spawnDamageNumber(hitX, hitY - 8, dmg, isCrit);
-    this.spawnSparks(hitX, hitY, isCrit ? '#fbbf24' : '#fb923c', isCrit ? 5 : 2);
-    this.audio.playHit(isCrit);
+    if (critTier === 2) {
+      this.stats.overcritCount += 1;
+    }
+  }
+
+  private hitEnemy(
+    e: Enemy,
+    dmg: number,
+    critTier: 0 | 1 | 2,
+    hitX: number,
+    hitY: number,
+    source: BulletSource,
+    knockback = 0,
+    piercesShields = false
+  ): boolean {
+    if (e.dead) return false;
+    e.hitFlash = 0.085;
+
+    // Barrier Bruiser frontal energy shield absorbs non-piercing shots first!
+    if (e.shieldHp > 0 && !piercesShields) {
+      const absorbed = Math.min(e.shieldHp, dmg);
+      e.shieldHp -= absorbed;
+      const overflow = dmg - absorbed;
+      this.recordDamage(dmg, critTier);
+      this.spawnSparks(hitX, hitY, '#38bdf8', 3);
+      if (overflow > 0) {
+        e.hp -= overflow;
+      }
+      this.emitDamageNumber(e.id, hitX, hitY - 8, dmg, critTier, source, '#38bdf8');
+      this.audio.playHit(critTier);
+    } else {
+      e.hp -= dmg;
+      this.recordDamage(dmg, critTier);
+      this.emitDamageNumber(e.id, hitX, hitY - 8, dmg, critTier, source);
+      this.spawnSparks(
+        hitX,
+        hitY,
+        critTier === 2 ? '#ff7b00' : critTier === 1 ? '#fde047' : '#ff2e63',
+        critTier === 2 ? 7 : critTier === 1 ? 4 : 2
+      );
+      this.audio.playHit(critTier);
+      if (critTier === 2) {
+        this.addShake(5.5, 0.14);
+      }
+    }
+
+    // Knockback pulse (e.g. Vanguard Bruiser Wingman)
+    if (knockback > 0 && e.kind !== 'mini_boss' && e.kind !== 'loot_speeder') {
+      e.y = Math.max(40, e.y - knockback * 0.45);
+      e.knockbackTimer = 0.16;
+    }
 
     if (e.hp <= 0) {
       return this.killEnemy(e);
@@ -662,126 +1743,218 @@ export class LootLaneEngine {
     return false;
   }
 
-  private triggerSplash(x: number, y: number, radius: number, splashDmg: number, ignoreId: number): boolean {
-    let killedBoss = false;
-    this.rings.push({
-      x,
-      y,
-      radius: 8,
-      maxRadius: radius,
-      color: '#fb923c',
-      life: 0.22,
-      maxLife: 0.22,
-    });
-    for (let i = 0; i < this.enemies.length; i++) {
-      const target = this.enemies[i];
-      if (!target || target.dead || target.id === ignoreId || target.hp <= 0) continue;
-      const dist = Math.hypot(target.x - x, target.y - y);
-      if (dist <= radius + target.radius) {
-        target.hp -= splashDmg;
-        target.hitFlash = 0.08;
-        this.spawnDamageNumber(target.x, target.y - 10, splashDmg, false, '#fb923c');
-        if (target.hp <= 0) {
-          if (this.killEnemy(target)) killedBoss = true;
-        }
-      }
-    }
-    return killedBoss;
-  }
-
-  private triggerChainLightning(origin: Enemy, jumps: number, chainDmg: number): boolean {
-    let killedBoss = false;
-    const visited = new Set<number>([origin.id]);
-    let currX = origin.x;
-    let currY = origin.y;
-
-    for (let j = 0; j < jumps; j++) {
-      let best: Enemy | null = null;
-      let bestDist = 135;
-      for (const cand of this.enemies) {
-        if (!cand || cand.dead || cand.hp <= 0 || visited.has(cand.id)) continue;
-        const d = Math.hypot(cand.x - currX, cand.y - currY);
-        if (d < bestDist) {
-          bestDist = d;
-          best = cand;
-        }
-      }
-      if (!best) break;
-      visited.add(best.id);
-      this.arcs.push({
-        x1: currX,
-        y1: currY,
-        x2: best.x,
-        y2: best.y,
-        color: '#38bdf8',
-        life: 0.14,
-        maxLife: 0.14,
-      });
-      best.hp -= chainDmg;
-      best.hitFlash = 0.08;
-      this.spawnDamageNumber(best.x, best.y - 12, chainDmg, false, '#38bdf8');
-      currX = best.x;
-      currY = best.y;
-      if (best.hp <= 0) {
-        if (this.killEnemy(best)) killedBoss = true;
-      }
-    }
-    return killedBoss;
-  }
-
   private killEnemy(e: Enemy): boolean {
     if (e.dead) return false;
     e.dead = true;
-
     this.stats.kills += 1;
     this.stats.score += e.score;
 
-    // Vampiric / Aegis weapon affix recharges shield on kills
-    if (this.weapon.shieldOnKill > 0 && this.mods.armorShield < 4) {
-      this.shieldChargeProgress += this.weapon.shieldOnKill;
-      if (this.shieldChargeProgress >= 1) {
-        this.shieldChargeProgress -= 1;
-        this.mods.armorShield += 1;
-        this.spawnFloatingText(this.playerX, PLAYER_Y - 36, '+1 SHIELD', '#38bdf8', 0.95, true);
-      }
-    }
-
-    const isBoss = e.kind === 'boss';
-    this.audio.playExplosion(isBoss);
-    this.addShake(isBoss ? 12 : e.kind === 'raider' ? 4 : 2, isBoss ? 0.35 : 0.12);
-    this.spawnSparks(e.x, e.y, isBoss ? '#fbbf24' : '#f97316', isBoss ? 34 : 11);
+    const isHeavy = e.kind === 'mini_boss' || e.kind === 'loot_speeder' || e.kind === 'barrier_bruiser';
+    this.audio.playExplosion(e.kind === 'mini_boss' || e.kind === 'bomb_bot');
+    this.addShake(e.kind === 'mini_boss' ? 11 : e.kind === 'bomb_bot' ? 6 : 2.5, e.kind === 'mini_boss' ? 0.3 : 0.12);
+    this.spawnSparks(e.x, e.y, ENEMY_CONFIGS[e.kind].primaryColor, isHeavy ? 22 : 10);
     this.rings.push({
       x: e.x,
       y: e.y,
       radius: 8,
-      maxRadius: isBoss ? 92 : e.radius * 1.9,
-      color: isBoss ? '#fbbf24' : '#f97316',
-      life: isBoss ? 0.38 : 0.2,
-      maxLife: isBoss ? 0.38 : 0.2,
+      maxRadius: e.radius * 2.1,
+      color: ENEMY_CONFIGS[e.kind].accentColor,
+      life: 0.24,
+      maxLife: 0.24,
     });
 
-    // Occasional direct weapon drop from Raiders!
-    if (e.dropsLoot && !isBoss) {
-      const weapon = generateWeapon(this.wave, undefined, 1);
-      this.pickups.push({
+    // Drop Run Scrap shard
+    const scrapAmt = Math.round(e.scrapReward * this.getTotalScrapMult());
+    if (e.kind === 'loot_speeder') {
+      // OUTRUN LOOT FOUNTAIN!
+      this.spawnFloatingText(e.x, e.y - 16, 'LOOT FOUNTAIN!', '#ff7b00', 1.4, 2);
+      const fountainWeapon = generateWeapon({
+        powerLevel: this.getPowerLevel() + 0.5,
+        minRarity: 'epic',
+        lootLuckBonus: this.getTotalLootLuck() + 0.35,
+      });
+      this.drops.push({
         id: this.nextEntityId++,
-        x: e.x,
+        kind: 'weapon',
+        x: Math.max(ROAD_LEFT + 44, Math.min(ROAD_RIGHT - 44, e.x)),
         y: e.y,
-        vy: 105,
-        weapon,
+        vx: 0,
+        vy: 96,
+        weapon: fountainWeapon,
+        scrapAmount: fountainWeapon.salvageValue,
+        rarity: fountainWeapon.rarity,
         pulse: 0,
         collected: false,
+        magnetized: false,
+      });
+      for (let k = 0; k < 6; k++) {
+        this.drops.push({
+          id: this.nextEntityId++,
+          kind: 'scrap',
+          x: e.x + (Math.random() - 0.5) * 60,
+          y: e.y + (Math.random() - 0.5) * 30,
+          vx: (Math.random() - 0.5) * 90,
+          vy: 115 + Math.random() * 45,
+          scrapAmount: Math.round(18 * this.getTotalScrapMult()),
+          rarity: 'legendary',
+          pulse: Math.random() * 6,
+          collected: false,
+          magnetized: false,
+        });
+      }
+      this.audio.playLootPickup('legendary');
+    } else if (scrapAmt > 0) {
+      this.drops.push({
+        id: this.nextEntityId++,
+        kind: 'scrap',
+        x: e.x,
+        y: e.y,
+        vx: (Math.random() - 0.5) * 30,
+        vy: 128,
+        scrapAmount: scrapAmt,
+        rarity: isHeavy ? 'rare' : 'uncommon',
+        pulse: 0,
+        collected: false,
+        magnetized: false,
       });
     }
 
-    if (isBoss) {
-      this.spawnFloatingText(e.x, e.y, 'BOSS SLAIN!', '#fbbf24', 1.4, true);
+    // Bomb-Bot explodes in AoE on death!
+    if (e.kind === 'bomb_bot') {
+      this.triggerBlastAoE(e.x, e.y, 92, Math.round(75 * (1 + this.getPowerLevel() * 0.4)), e.id);
+    }
+
+    // Remove any sniper beam tied to this sniper
+    if (e.kind === 'lane_sniper') {
+      this.sniperBeams = this.sniperBeams.filter((beam) => beam.enemyId !== e.id);
+    }
+
+    if (e.kind === 'mini_boss') {
+      this.spawnFloatingText(e.x, e.y, 'ENFORCER DESTROYED!', '#fbbf24', 1.35, 2);
       return true;
     }
     return false;
   }
 
-  private damageGate(g: UpgradeGate, dmg: number): void {
+  private detonateBarrel(barrel: ExplosiveBarrel): boolean {
+    if (barrel.detonated) return false;
+    barrel.detonated = true;
+    this.audio.playExplosion(true);
+    this.addShake(8, 0.2);
+    this.spawnSparks(barrel.x, barrel.y, '#ff7b00', 22);
+    this.rings.push({
+      x: barrel.x,
+      y: barrel.y,
+      radius: 12,
+      maxRadius: barrel.blastRadius,
+      color: '#ff7b00',
+      life: 0.28,
+      maxLife: 0.28,
+      lineWidth: 4,
+    });
+    this.spawnFloatingText(barrel.x, barrel.y - 12, 'BOOM!', '#fbbf24', 1.15, 1);
+
+    // Chain-detonate adjacent barrels!
+    let killedMini = this.triggerBlastAoE(barrel.x, barrel.y, barrel.blastRadius, barrel.blastDamage, -1);
+    for (const other of this.barrels) {
+      if (other.detonated || other.id === barrel.id) continue;
+      if (Math.hypot(other.x - barrel.x, other.y - barrel.y) <= barrel.blastRadius + other.radius) {
+        if (this.detonateBarrel(other)) killedMini = true;
+      }
+    }
+    return killedMini;
+  }
+
+  private triggerBlastAoE(
+    x: number,
+    y: number,
+    radius: number,
+    blastDmg: number,
+    ignoreEnemyId: number
+  ): boolean {
+    let killedMini = false;
+    this.rings.push({
+      x,
+      y,
+      radius: 10,
+      maxRadius: radius,
+      color: '#fb923c',
+      life: 0.22,
+      maxLife: 0.22,
+    });
+
+    for (let i = 0; i < this.enemies.length; i++) {
+      const target = this.enemies[i];
+      if (!target || target.dead || target.id === ignoreEnemyId || target.hp <= 0) continue;
+      if (Math.hypot(target.x - x, target.y - y) <= radius + target.radius) {
+        target.hp -= blastDmg;
+        target.hitFlash = 0.08;
+        this.recordDamage(blastDmg, 0);
+        this.spawnDamageNumber(target.x, target.y - 10, blastDmg, 0, '#fb923c');
+        if (target.hp <= 0) {
+          if (this.killEnemy(target)) killedMini = true;
+        }
+      }
+    }
+    return killedMini;
+  }
+
+  private hitCrate(c: LootCrate, dmg: number, critTier: 0 | 1 | 2, hitX: number, hitY: number): void {
+    if (c.hp <= 0) return;
+    c.hp -= dmg;
+    c.hitFlash = 0.08;
+    this.recordDamage(dmg, critTier);
+    this.spawnDamageNumber(hitX, hitY - 8, dmg, critTier);
+    this.spawnSparks(hitX, hitY, RARITY_TABLE[c.rarity].color, 3);
+    this.audio.playHit(critTier);
+
+    if (c.hp <= 0) {
+      this.breakCrate(c);
+    }
+  }
+
+  private breakCrate(c: LootCrate): void {
+    const meta = RARITY_TABLE[c.rarity];
+    this.stats.cratesBroken += 1;
+    this.stats.score += c.kind === 'vault' ? 350 : 140;
+    this.audio.playExplosion(c.kind === 'vault');
+    this.addShake(c.kind === 'vault' ? 9 : 4.5, 0.18);
+    this.spawnSparks(c.x, c.y, meta.color, c.kind === 'vault' ? 28 : 16);
+    this.rings.push({
+      x: c.x,
+      y: c.y,
+      radius: 10,
+      maxRadius: c.kind === 'vault' ? 76 : 54,
+      color: meta.color,
+      life: 0.28,
+      maxLife: 0.28,
+    });
+
+    if (c.kind === 'vault') {
+      this.stats.vaultsCracked += 1;
+      this.spawnFloatingText(c.x, c.y - 14, 'VAULT CRACKED!', '#fbbf24', 1.3, 2);
+      if (this.state === 'playing') {
+        this.openSynthTerminalDraft('VAULT CRATE CRACKED // SYNTH-TERMINAL');
+      }
+    } else if (c.weapon) {
+      this.drops.push({
+        id: this.nextEntityId++,
+        kind: 'weapon',
+        x: c.x,
+        y: c.y,
+        vx: 0,
+        vy: 104,
+        weapon: c.weapon,
+        scrapAmount: c.weapon.salvageValue,
+        rarity: c.weapon.rarity,
+        pulse: 0,
+        collected: false,
+        magnetized: false,
+      });
+    }
+  }
+
+  private damageGate(g: FlipGate, dmg: number): void {
     g.hitFlash = 0.08;
     if (g.value >= g.maxValue) return;
 
@@ -793,82 +1966,212 @@ export class LootLaneEngine {
       this.audio.playGateBump(g.value >= 0);
 
       if (wasNeg && g.value >= 0) {
-        this.spawnFloatingText(g.x + g.w / 2, g.y - 8, 'GATE FLIPPED!', '#4ade80', 1.05, true);
-        this.spawnSparks(g.x + g.w / 2, g.y + g.h / 2, '#4ade80', 10);
+        g.flipFlash = 0.35;
+        this.stats.gatesFlipped += 1;
+        this.spawnFloatingText(g.x + g.w / 2, g.y - 10, 'GATE FLIPPED!', '#22c55e', 1.1, 1);
+        this.spawnSparks(g.x + g.w / 2, g.y + g.h / 2, '#22c55e', 12);
       }
-      // Make subsequent upgrades progressively cost slightly more DPS
-      g.chargeNeeded = Math.round(g.chargeNeeded * 1.18);
+      g.chargeNeeded = Math.round(g.chargeNeeded * 1.15);
     }
   }
 
+  // ==================== TWO-LAYER SQUAD ATTRITION (P1-3) ====================
+
+  private applySquadDamage(trooperLoss: number, heroDirectDamage: number, bypassTroopers = false): void {
+    if (this.heroInvulnTimer > 0 || this.graceTimer > 0 || this.state !== 'playing') return;
+
+    if (!bypassTroopers && this.trooperCount > 0 && trooperLoss > 0) {
+      // Layer 1: Shave Troopers first!
+      const lost = Math.min(this.trooperCount, trooperLoss);
+      const overflow = trooperLoss - lost;
+      this.setTrooperCount(this.trooperCount - lost);
+      this.audio.playSquadHit(false);
+      this.addShake(6.5, 0.18);
+      this.spawnFloatingText(this.playerX, PLAYER_Y - 26, `-${lost} TROOPERS`, '#ff2e63', 1.15, 1);
+      this.spawnSparks(this.playerX, PLAYER_Y + 20, '#ff2e63', 12);
+
+      if (overflow > 0) {
+        // Excess collision damage spills into Hero Shield -> Hero HP
+        this.applyHeroDamage(Math.round(heroDirectDamage * (overflow / trooperLoss)));
+      } else {
+        this.heroInvulnTimer = 0.22;
+      }
+      this.emitHud();
+      return;
+    }
+
+    // Layer 2: Hero Shield -> Hero HP
+    this.applyHeroDamage(heroDirectDamage);
+  }
+
+  private applyHeroDamage(amount: number): void {
+    if (amount <= 0) return;
+    let remaining = amount;
+    this.shieldRegenCooldown = BALANCE.shieldRegenDelay;
+
+    if (this.heroShield > 0) {
+      const absorbed = Math.min(this.heroShield, remaining);
+      this.heroShield -= absorbed;
+      remaining -= absorbed;
+      this.spawnFloatingText(this.playerX, PLAYER_Y - 34, `SHIELD -${Math.ceil(absorbed)}`, '#38bdf8', 1.05, 0);
+    }
+
+    if (remaining > 0) {
+      this.heroHp = Math.max(0, this.heroHp - remaining);
+      this.heroHurtFlash = 0.3;
+      this.spawnFloatingText(this.playerX, PLAYER_Y - 18, `HP -${Math.ceil(remaining)}`, '#ff2e63', 1.2, 1);
+    }
+
+    this.heroInvulnTimer = 0.35;
+    this.audio.playSquadHit(true);
+    this.addShake(10, 0.24);
+    this.emitHud();
+
+    if (this.heroHp <= 0) {
+      this.finishRun(false);
+    }
+  }
+
+  private finishRun(victory: boolean): void {
+    this.stats.victory = victory;
+    this.stats.elapsedSeconds = this.elapsedSeconds;
+    this.stats.zoneProgress = victory
+      ? 1
+      : Math.min(1, this.elapsedSeconds / Math.max(1, BALANCE.zoneDurationSeconds));
+    this.state = victory ? 'victory' : 'gameover';
+    if (victory) {
+      this.audio.playVictory();
+    }
+    const hud = this.getHudSnapshot();
+    this.emitHud();
+    this.callbacks.onRunEnd({ ...this.stats }, this.weapon, hud.wingmen, hud.drones);
+  }
+
+  // ==================== ENTITY UPDATES ====================
+
   private updateGates(dt: number): void {
-    const gateSpeed = 122 + Math.min(this.wave * 5, 45);
+    const gateSpeed = 124 + this.elapsedSeconds * 0.14;
     for (let i = this.gates.length - 1; i >= 0; i--) {
       const g = this.gates[i];
       g.y += gateSpeed * dt;
       if (g.hitFlash > 0) g.hitFlash -= dt;
+      if (g.flipFlash > 0) g.flipFlash -= dt;
 
-      // Check player crossing the gate line
-      if (!g.consumed && g.y + g.h >= PLAYER_Y - 12 && g.y <= PLAYER_Y + 20) {
+      if (!g.consumed && !g.lockedOut && g.y + g.h >= PLAYER_Y - 14 && g.y <= PLAYER_Y + 20) {
         if (this.playerX >= g.x - 10 && this.playerX <= g.x + g.w + 10) {
           g.consumed = true;
           this.applyGateEffect(g);
+
+          // Split-Lane Fork lockout: despawn paired gate cleanly!
+          if (g.forkId !== null) {
+            for (const other of this.gates) {
+              if (other.id !== g.id && other.forkId === g.forkId) {
+                other.lockedOut = true;
+                other.consumed = true;
+                this.spawnSparks(other.x + other.w / 2, other.y + other.h / 2, '#94a3b8', 8);
+              }
+            }
+          }
         }
       }
 
-      if (g.consumed || g.y > WORLD_H + 50) {
+      if (g.consumed || g.lockedOut || g.y > WORLD_H + 55) {
         this.gates.splice(i, 1);
       }
     }
   }
 
-  private applyGateEffect(g: UpgradeGate): void {
+  private applyGateEffect(g: FlipGate): void {
     const positive = g.value >= 0;
     this.audio.playGateTrigger(positive);
 
     let callout = '';
-    let color = positive ? '#4ade80' : '#f87171';
+    let color = positive ? '#22c55e' : '#ff2e63';
 
-    switch (g.kind) {
-      case 'squad': {
-        if (g.value > 0) {
-          this.squadCount += g.value;
-          this.stats.maxSquad = Math.max(this.stats.maxSquad, this.squadCount);
-          callout = `+${g.value} SQUAD!`;
-        } else if (g.value < 0) {
-          this.damageSquad(Math.abs(g.value));
-          callout = `${g.value} SQUAD!`;
-        } else {
-          callout = '+0 SQUAD';
-          color = '#cbd5e1';
-        }
-        break;
+    if (g.kind === 'troopers') {
+      if (g.value > 0) {
+        this.setTrooperCount(this.trooperCount + g.value);
+        callout = `+${g.value} TROOPERS!`;
+      } else if (g.value < 0) {
+        this.applySquadDamage(Math.abs(g.value), Math.abs(g.value) * 6, false);
+        callout = `${g.value} TROOPERS!`;
+      } else {
+        callout = '0 TROOPERS';
+        color = '#cbd5e1';
       }
-      case 'fireRate':
-        this.mods.fireRateMult = Number((this.mods.fireRateMult + g.value / 100).toFixed(2));
-        callout = `+${g.value}% FIRE RATE`;
-        color = '#38bdf8';
-        break;
-      case 'damage':
-        this.mods.damageMult = Number((this.mods.damageMult + g.value / 100).toFixed(2));
-        callout = `+${g.value}% DAMAGE`;
-        color = '#fbbf24';
-        break;
-      case 'crit':
-        this.mods.critChanceAdd = Math.min(0.65, this.mods.critChanceAdd + g.value / 100);
-        callout = `+${g.value}% CRIT`;
-        color = '#f472b6';
-        break;
-      case 'multishot':
-        this.mods.extraPellets += g.value;
-        callout = `+${g.value} MULTISHOT!`;
-        color = '#fbbf24';
-        break;
+    } else if (g.kind === 'troopers_mult') {
+      if (g.value >= 2) {
+        const added = Math.max(2, this.trooperCount);
+        this.setTrooperCount(this.trooperCount + added);
+        callout = 'x2 TROOPERS!!';
+        color = '#00f0ff';
+      } else if (g.value === 1) {
+        this.setTrooperCount(this.trooperCount + 2);
+        callout = '+2 TROOPERS!';
+      } else if (g.value < 0) {
+        this.applySquadDamage(Math.abs(g.value), Math.abs(g.value) * 6, false);
+        callout = `${g.value} TROOPERS!`;
+      } else {
+        callout = '0 TROOPERS';
+        color = '#cbd5e1';
+      }
+    } else if (g.kind === 'fire_rate') {
+      this.mods.fireRateMult = Math.max(0.55, Number((this.mods.fireRateMult + g.value / 100).toFixed(2)));
+      callout = `${g.value >= 0 ? '+' : ''}${g.value}% FIRE RATE`;
+      if (positive) color = '#38bdf8';
+    } else if (g.kind === 'damage') {
+      this.mods.damageMult = Math.max(0.55, Number((this.mods.damageMult + g.value / 100).toFixed(2)));
+      callout = `${g.value >= 0 ? '+' : ''}${g.value}% DAMAGE`;
+      if (positive) color = '#fbbf24';
+    } else if (g.kind === 'crit_chance') {
+      this.mods.critChanceAdd = Math.max(-0.1, Number((this.mods.critChanceAdd + g.value / 100).toFixed(2)));
+      callout = `${g.value >= 0 ? '+' : ''}${g.value}% CRIT`;
+      if (positive) color = '#f472b6';
     }
 
-    this.spawnFloatingText(this.playerX, PLAYER_Y - 36, callout, color, 1.15, true);
+    this.spawnFloatingText(this.playerX, PLAYER_Y - 40, callout, color, 1.18, positive ? 1 : 0);
     this.spawnSparks(this.playerX, PLAYER_Y - 12, color, 14);
     this.emitHud();
+  }
+
+  private updateBarriers(dt: number): void {
+    for (let i = this.barriers.length - 1; i >= 0; i--) {
+      const bar = this.barriers[i];
+      bar.y += bar.vy * dt;
+      if (bar.hitFlash > 0) bar.hitFlash -= dt;
+
+      // Colliding with unbroken barrier shaves 1 trooper / jolts squad
+      if (
+        !bar.broken &&
+        Math.abs(bar.y - PLAYER_Y) < 22 &&
+        Math.abs(bar.x - this.playerX) < bar.w / 2 + 16
+      ) {
+        bar.broken = true;
+        this.applySquadDamage(2, 16, false);
+        this.spawnSparks(bar.x, bar.y, '#38bdf8', 14);
+      }
+
+      if (bar.broken || bar.y > WORLD_H + 50) {
+        this.barriers.splice(i, 1);
+      }
+    }
+  }
+
+  private updateBarrels(dt: number): void {
+    for (let i = this.barrels.length - 1; i >= 0; i--) {
+      const bar = this.barrels[i];
+      bar.y += bar.vy * dt;
+      if (bar.hitFlash > 0) bar.hitFlash -= dt;
+
+      if (!bar.detonated && Math.hypot(bar.x - this.playerX, bar.y - PLAYER_Y) < bar.radius + 26) {
+        this.detonateBarrel(bar);
+        this.applySquadDamage(3, 24, false);
+      }
+
+      if (bar.detonated || bar.y > WORLD_H + 50) {
+        this.barrels.splice(i, 1);
+      }
+    }
   }
 
   private updateCrates(dt: number): void {
@@ -877,483 +2180,959 @@ export class LootLaneEngine {
       c.y += c.vy * dt;
       if (c.hitFlash > 0) c.hitFlash -= dt;
 
-      // Crates that pass the player simply slide past safely (missed loot!)
-      if (c.y > WORLD_H + 60) {
+      if (c.y > WORLD_H + 55) {
         this.crates.splice(i, 1);
       }
     }
   }
 
-  private breakLootCrate(c: LootCrate): void {
-    this.stats.cratesBroken += 1;
-    this.stats.score += 120 * this.wave;
-    const meta = RARITY_TABLE[c.rarity];
-    this.audio.playExplosion(false);
-    this.addShake(5, 0.14);
-    this.spawnSparks(c.x, c.y, meta.color, 20);
-    this.rings.push({
-      x: c.x,
-      y: c.y,
-      radius: 10,
-      maxRadius: 58,
-      color: meta.color,
-      life: 0.28,
-      maxLife: 0.28,
-    });
+  private updateDrops(dt: number): void {
+    const magnetRange = this.getTotalMagnetRange();
 
-    this.pickups.push({
-      id: this.nextEntityId++,
-      x: c.x,
-      y: c.y,
-      vy: 105,
-      weapon: c.guaranteedWeapon,
-      pulse: 0,
-      collected: false,
-    });
-  }
+    for (let i = this.drops.length - 1; i >= 0; i--) {
+      const d = this.drops[i];
+      d.pulse += dt * 6.5;
 
-  private updatePickups(dt: number): void {
-    for (let i = this.pickups.length - 1; i >= 0; i--) {
-      const p = this.pickups[i];
-      p.y += p.vy * dt;
-      p.pulse += dt * 6;
-
-      // Pickup collision with squad
-      if (!p.collected && Math.abs(p.y - PLAYER_Y) < 34 && Math.abs(p.x - this.playerX) < 52) {
-        p.collected = true;
-        this.equipWeapon(p.weapon);
+      // Magnet pulls scrap drops smoothly across lanes (weapons stay in lane so player chooses Equip vs Auto-Salvage!)
+      if (d.kind === 'scrap') {
+        const dist = Math.hypot(this.playerX - d.x, PLAYER_Y - d.y);
+        if (dist <= magnetRange) {
+          d.magnetized = true;
+          const pullSpeed = 420;
+          d.x += ((this.playerX - d.x) / Math.max(1, dist)) * pullSpeed * dt;
+          d.y += ((PLAYER_Y - d.y) / Math.max(1, dist)) * pullSpeed * dt;
+        } else {
+          d.x += d.vx * dt;
+          d.vx *= 0.94;
+          d.y += d.vy * dt;
+        }
+      } else {
+        d.y += d.vy * dt;
       }
 
-      if (p.collected || p.y > WORLD_H + 80) {
-        this.pickups.splice(i, 1);
+      // Collection check
+      const grabX = d.kind === 'weapon' ? 46 : 36;
+      const grabY = d.kind === 'weapon' ? 32 : 34;
+      if (!d.collected && Math.abs(d.y - PLAYER_Y) < grabY && Math.abs(d.x - this.playerX) < grabX) {
+        d.collected = true;
+        if (d.kind === 'weapon' && d.weapon) {
+          this.equipWeapon(d.weapon);
+        } else {
+          this.addScrap(d.scrapAmount);
+          this.audio.playSalvage();
+          this.spawnFloatingText(d.x, d.y - 16, `+${d.scrapAmount} SCRAP`, '#facc15', 0.9, 0);
+        }
+      }
+
+      // Weapon drop passing bottom line -> AUTO-SALVAGE into Run Scrap! (P1-4)
+      if (!d.collected && d.y > WORLD_H - 18) {
+        if (d.kind === 'weapon') {
+          const salvage = Math.round(d.scrapAmount * this.getTotalScrapMult());
+          this.addScrap(salvage);
+          this.audio.playSalvage();
+          this.spawnFloatingText(
+            Math.max(ROAD_LEFT + 60, Math.min(ROAD_RIGHT - 60, d.x)),
+            WORLD_H - 42,
+            `SALVAGED +${salvage} SCRAP`,
+            '#facc15',
+            0.95,
+            0
+          );
+          this.callbacks.onLootToast(`AUTO-SALVAGED: +${salvage} RUN SCRAP`, '#facc15');
+        }
+        this.drops.splice(i, 1);
+        continue;
+      }
+
+      if (d.collected) {
+        this.drops.splice(i, 1);
       }
     }
+  }
+
+  private addScrap(amount: number): void {
+    this.runScrap += amount;
+    this.stats.scrapCollected += amount;
+    this.stats.score += amount * 2;
   }
 
   private updateEnemies(dt: number): void {
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
-      e.wobblePhase += dt * 5;
-      e.y += e.vy * dt;
-      if (e.kind === 'boss') {
-        // Boss gently strafes across lanes
-        e.x = ROAD_CENTER + Math.sin(e.wobblePhase * 0.25) * 86;
-      } else {
-        e.x += e.vx * dt;
-        // Gently herd drones toward squad when very close
-        if (e.y > PLAYER_Y - 170) {
-          const pull = Math.sign(this.playerX - e.x) * (e.kind === 'drone' ? 32 : 16);
-          e.x += pull * dt;
-        }
-        e.x = Math.max(ROAD_LEFT + e.radius, Math.min(ROAD_RIGHT - e.radius, e.x));
+      if (e.dead) {
+        this.enemies.splice(i, 1);
+        continue;
       }
 
+      e.wobblePhase += dt * 5;
       if (e.hitFlash > 0) e.hitFlash -= dt;
+      if (e.knockbackTimer > 0) e.knockbackTimer -= dt;
 
-      // Collision with player squad
-      const squadRadius = Math.min(54, 22 + Math.sqrt(this.squadCount) * 6);
-      const dist = Math.hypot(e.x - this.playerX, e.y - (PLAYER_Y + 8));
-      if (dist <= e.radius + squadRadius * 0.72) {
-        this.damageSquad(e.damage);
-        this.spawnSparks(e.x, e.y, '#ef4444', 16);
-        if (e.kind !== 'boss') {
+      if (e.kind === 'loot_speeder') {
+        // Horizontal drift across the highway!
+        const dir = e.speederDir ?? 1;
+        e.x += dir * 92 * dt;
+        e.y += Math.sin(e.wobblePhase * 0.6) * 26 * dt;
+        if (e.x < ROAD_LEFT - 55 || e.x > ROAD_RIGHT + 55) {
+          this.spawnFloatingText(ROAD_CENTER, e.y, 'SPEEDER ESCAPED!', '#94a3b8', 1.0, 0);
           this.enemies.splice(i, 1);
-        } else {
-          // Boss bounces back up slightly after slamming squad
-          e.y -= 95;
         }
         continue;
       }
 
-      // Past bottom of screen
-      if (e.y > WORLD_H + 50) {
+      if (e.kind === 'lane_sniper') {
+        this.updateLaneSniper(e, dt);
+      } else if (e.kind === 'mini_boss') {
+        e.y += e.vy * dt;
+        e.x = ROAD_CENTER + Math.sin(e.wobblePhase * 0.35) * 95;
+      } else {
+        e.y += e.vy * dt;
+        e.x += e.vx * dt;
+        if (e.kind === 'swarm_runner' && e.y > PLAYER_Y - 190) {
+          e.x += Math.sign(this.playerX - e.x) * 34 * dt;
+        }
+        e.x = Math.max(ROAD_LEFT + e.radius, Math.min(ROAD_RIGHT - e.radius, e.x));
+      }
+
+      // Collision with squad
+      const squadRadius = Math.min(48, 22 + Math.sqrt(Math.max(1, this.trooperCount)) * 4.5);
+      const dist = Math.hypot(e.x - this.playerX, e.y - (PLAYER_Y + 6));
+      if (dist <= e.radius + squadRadius * 0.72) {
+        this.applySquadDamage(e.trooperDamage, e.heroDamage, false);
+        this.spawnSparks(e.x, e.y, '#ff2e63', 15);
+        if (e.kind === 'mini_boss') {
+          e.y -= 105;
+        } else {
+          if (e.kind === 'bomb_bot') {
+            this.audio.playExplosion(true);
+            this.rings.push({
+              x: e.x,
+              y: e.y,
+              radius: 10,
+              maxRadius: 68,
+              color: '#ff7b00',
+              life: 0.24,
+              maxLife: 0.24,
+            });
+          }
+          this.sniperBeams = this.sniperBeams.filter((beam) => beam.enemyId !== e.id);
+          this.enemies.splice(i, 1);
+        }
+        continue;
+      }
+
+      if (e.y > WORLD_H + 55) {
+        this.sniperBeams = this.sniperBeams.filter((beam) => beam.enemyId !== e.id);
         this.enemies.splice(i, 1);
       }
     }
   }
 
-  private damageSquad(amount: number): void {
-    let remaining = amount;
-    if (this.mods.armorShield > 0) {
-      const absorbed = Math.min(this.mods.armorShield, remaining);
-      this.mods.armorShield -= absorbed;
-      remaining -= absorbed;
-      this.spawnFloatingText(this.playerX, PLAYER_Y - 30, 'SHIELD BLOCK!', '#38bdf8', 1.0, true);
-    }
-
-    if (remaining > 0) {
-      this.squadCount = Math.max(0, this.squadCount - remaining);
-      this.playerHurtFlash = 0.25;
-      this.addShake(9, 0.22);
-      this.audio.playSquadHit();
-      this.spawnFloatingText(this.playerX, PLAYER_Y - 24, `-${remaining} SQUAD`, '#ef4444', 1.15, true);
+  private updateLaneSniper(e: Enemy, dt: number): void {
+    const stopY = e.sniperStopY ?? 210;
+    if (e.sniperState === 'entering') {
+      e.y += e.vy * dt;
+      if (e.y >= stopY) {
+        e.y = stopY;
+        e.sniperState = 'aiming';
+        e.sniperTimer = 1.35;
+        e.sniperLaneX = e.x;
+        this.audio.playSniperTelegraph();
+        this.sniperBeams.push({
+          id: this.nextEntityId++,
+          enemyId: e.id,
+          x: e.x,
+          y: e.y + 18,
+          width: 44,
+          phase: 'telegraph',
+          progress: 0,
+          damage: e.heroDamage,
+          hasHit: false,
+        });
+      }
+    } else if (e.sniperState === 'aiming') {
+      e.sniperTimer = (e.sniperTimer ?? 0) - dt;
+      const beam = this.sniperBeams.find((b) => b.enemyId === e.id);
+      if (beam) {
+        beam.x = e.x;
+        beam.y = e.y + 18;
+        beam.progress = Math.min(1, 1 - (e.sniperTimer ?? 0) / 1.35);
+      }
+      if ((e.sniperTimer ?? 0) <= 0) {
+        e.sniperState = 'firing';
+        e.sniperTimer = 0.45;
+        this.audio.playLaserFire();
+        if (beam) {
+          beam.phase = 'fire';
+          beam.progress = 1;
+        }
+      }
+    } else if (e.sniperState === 'firing') {
+      e.sniperTimer = (e.sniperTimer ?? 0) - dt;
+      if ((e.sniperTimer ?? 0) <= 0) {
+        e.sniperState = 'cooldown';
+        this.sniperBeams = this.sniperBeams.filter((b) => b.enemyId !== e.id);
+      }
     } else {
-      this.audio.playGateBump(true);
-      this.addShake(4, 0.12);
-    }
-
-    this.emitHud();
-
-    if (this.squadCount <= 0) {
-      this.state = 'gameover';
-      this.callbacks.onGameOver(this.getStats(), this.weapon);
+      // Drift down and exit after firing
+      e.y += e.vy * 1.15 * dt;
     }
   }
 
-  private updateVfx(dt: number): void {
-    for (let i = this.dmgNumbers.length - 1; i >= 0; i--) {
-      const d = this.dmgNumbers[i];
-      d.x += d.vx * dt;
-      d.y += d.vy * dt;
-      d.vy += 170 * dt;
-      d.life -= dt;
-      if (d.life <= 0) this.dmgNumbers.splice(i, 1);
-    }
-
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const p = this.particles[i];
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      if (p.gravity) p.vy += p.gravity * dt;
-      p.life -= dt;
-      if (p.life <= 0) this.particles.splice(i, 1);
-    }
-
-    for (let i = this.rings.length - 1; i >= 0; i--) {
-      const r = this.rings[i];
-      r.life -= dt;
-      const t = 1 - r.life / r.maxLife;
-      r.radius = r.maxRadius * t;
-      if (r.life <= 0) this.rings.splice(i, 1);
-    }
-
-    for (let i = this.arcs.length - 1; i >= 0; i--) {
-      this.arcs[i].life -= dt;
-      if (this.arcs[i].life <= 0) this.arcs.splice(i, 1);
-    }
-  }
-
-  // ==================== WAVE DIRECTOR & SPAWNING ====================
-
-  private spawnEncounterPattern(): void {
-    const teamDps = Math.max(45, this.getEffectiveTeamDps());
-    // Smooth interval scaling
-    this.spawnTimer = Math.max(2.05, 3.05 - this.wave * 0.1);
-    const pat = this.patternIndex % 4;
-    this.patternIndex += 1;
-
-    const gateLane: 'left' | 'right' = Math.random() < 0.5 ? 'left' : 'right';
-    const otherLane: 'left' | 'right' = gateLane === 'left' ? 'right' : 'left';
-    const otherCenter = otherLane === 'left' ? ROAD_LEFT + LANE_W / 2 : ROAD_CENTER + LANE_W / 2;
-
-    if (pat === 0) {
-      // Classic Slider Dilemma: Shootable Gate on one side vs Enemy Squad on the other!
-      const isSquadGate = Math.random() < 0.65;
-      this.spawnGate(gateLane, isSquadGate ? 'squad' : this.pickStatGateKind(), teamDps, isSquadGate);
-      this.spawnEnemyPack(otherCenter, 3 + Math.min(this.wave, 4));
-    } else if (pat === 1) {
-      // Looter-Shooter Crate Run: Destructible Armored Loot Crate vs Raider escort!
-      const minRarity = this.wave >= 3 ? 2 : 1;
-      const crateRarity = this.rollCrateRarity(minRarity);
-      this.spawnLootCrate(gateLane, crateRarity, teamDps);
-      this.spawnEnemy('raider', otherCenter, -52);
-      this.spawnEnemy('drone', otherCenter - 34, -90);
-      this.spawnEnemy('drone', otherCenter + 34, -90);
-    } else if (pat === 2) {
-      // Dual Upgrade Gate Choice: Squad vs Weapon Stat Mod!
-      this.spawnGate('left', 'squad', teamDps, true);
-      this.spawnGate('right', this.pickStatGateKind(), teamDps, false);
-      // Light vanguard drones behind so player stays engaged
-      this.spawnEnemy('drone', ROAD_CENTER - 55, -145);
-      this.spawnEnemy('drone', ROAD_CENTER + 55, -145);
-    } else {
-      // Mixed Highway Ambush: Drones in left lane, Raider + staggered Loot Crate in opposite/offset lane
-      this.spawnEnemyPack(ROAD_LEFT + LANE_W / 2, 3 + Math.min(this.wave, 3));
-      this.spawnEnemy('raider', ROAD_CENTER + LANE_W / 2, -55);
-      if (Math.random() < 0.6) {
-        this.spawnLootCrate('right', this.rollCrateRarity(1), teamDps, -155);
+  private updateSniperBeams(_dt: number): void {
+    for (const beam of this.sniperBeams) {
+      if (beam.phase === 'fire' && !beam.hasHit) {
+        if (Math.abs(this.playerX - beam.x) <= beam.width / 2 + 14) {
+          beam.hasHit = true;
+          // Lane Sniper beam targets Hero directly (Shield -> HP)
+          this.applySquadDamage(0, beam.damage, true);
+        }
       }
     }
   }
 
+  // ==================== MULTI-PART SECTOR BOSS (P1-6) ====================
+
+  private spawnSectorBoss(): void {
+    const teamDps = Math.max(120, this.getEffectiveTeamDps());
+    const scale = Math.max(1, teamDps / 210);
+    const hullHp = Math.round(SECTOR_BOSS_CONFIG.baseHullHp * scale);
+    const turretHp = Math.round(SECTOR_BOSS_CONFIG.turretHp * scale);
+    const armorHp = Math.round(SECTOR_BOSS_CONFIG.armorPodHp * scale);
+    const coreHp = Math.round(SECTOR_BOSS_CONFIG.critCoreHp * scale);
+
+    const parts: BossPart[] = [
+      {
+        id: this.nextEntityId++,
+        kind: 'left_turret',
+        label: 'L-TURRET',
+        offsetX: -94,
+        offsetY: 16,
+        w: 58,
+        h: 44,
+        hp: turretHp,
+        maxHp: turretHp,
+        exposed: true,
+        destroyed: false,
+        hitFlash: 0,
+      },
+      {
+        id: this.nextEntityId++,
+        kind: 'right_turret',
+        label: 'R-TURRET',
+        offsetX: 94,
+        offsetY: 16,
+        w: 58,
+        h: 44,
+        hp: turretHp,
+        maxHp: turretHp,
+        exposed: true,
+        destroyed: false,
+        hitFlash: 0,
+      },
+      {
+        id: this.nextEntityId++,
+        kind: 'armor_pod',
+        label: 'ARMOR PROW',
+        offsetX: 0,
+        offsetY: 26,
+        w: 84,
+        h: 36,
+        hp: armorHp,
+        maxHp: armorHp,
+        exposed: true,
+        destroyed: false,
+        hitFlash: 0,
+      },
+      {
+        id: this.nextEntityId++,
+        kind: 'crit_core',
+        label: 'CRIT CORE',
+        offsetX: 0,
+        offsetY: -4,
+        w: 64,
+        h: 42,
+        hp: coreHp,
+        maxHp: coreHp,
+        exposed: false, // Exposed once Armor Prow or both Turrets are destroyed!
+        destroyed: false,
+        hitFlash: 0,
+      },
+    ];
+
+    const totalMaxHp = hullHp + turretHp * 2 + armorHp + coreHp;
+    this.phaseLabel = 'BOSS INTERCHANGE · WAR-RIG';
+    this.boss = {
+      id: this.nextEntityId++,
+      name: SECTOR_BOSS_CONFIG.name,
+      x: ROAD_CENTER,
+      y: -95,
+      targetY: SECTOR_BOSS_CONFIG.targetY,
+      w: SECTOR_BOSS_CONFIG.width,
+      h: SECTOR_BOSS_CONFIG.height,
+      hp: totalMaxHp,
+      maxHp: totalMaxHp,
+      phase: 1,
+      strafePhase: 0,
+      attackCooldown: 3.0,
+      supplyGateCooldown: 7.5,
+      spawnAddCooldown: 5.5,
+      parts,
+      laser: {
+        active: false,
+        phase: 'telegraph',
+        timer: 0,
+        duration: SECTOR_BOSS_CONFIG.laserTelegraphSeconds,
+        laneX: ROAD_CENTER,
+        startX: ROAD_CENTER,
+        endX: ROAD_CENTER,
+        width: SECTOR_BOSS_CONFIG.laserWidth,
+        damagePerHit: SECTOR_BOSS_CONFIG.laserDamage,
+        hitCooldown: 0,
+      },
+      hitFlash: 0,
+      defeated: false,
+    };
+
+    this.showBanner(
+      '⚠ SECTOR BOSS: OUTRUN WAR-RIG',
+      'BREAK TURRETS & ARMOR PROW TO EXPOSE CRIT CORE',
+      '#ff2e63',
+      3.2
+    );
+    this.audio.playSniperTelegraph();
+  }
+
+  private hitBossPart(part: BossPart, dmg: number, critTier: 0 | 1 | 2, hitX: number, hitY: number): void {
+    if (!this.boss || this.boss.defeated || part.destroyed) return;
+
+    let finalDmg = dmg;
+    let finalCrit = critTier;
+    if (part.kind === 'crit_core') {
+      // Exposed Crit Core guarantees Crit / escalates to Overcrit + bonus multiplier!
+      finalDmg = Math.round(dmg * SECTOR_BOSS_CONFIG.critCoreDamageMult);
+      finalCrit = critTier >= 1 ? 2 : 1;
+    }
+
+    part.hp = Math.max(0, part.hp - finalDmg);
+    part.hitFlash = 0.08;
+    this.boss.hp = Math.max(0, this.boss.hp - finalDmg);
+    this.boss.hitFlash = 0.06;
+
+    this.recordDamage(finalDmg, finalCrit);
+    this.spawnDamageNumber(hitX, hitY - 8, finalDmg, finalCrit);
+    this.spawnSparks(hitX, hitY, part.kind === 'crit_core' ? '#ff7b00' : '#fde047', finalCrit === 2 ? 7 : 3);
+    this.audio.playHit(finalCrit);
+
+    if (part.hp <= 0 && !part.destroyed) {
+      part.destroyed = true;
+      this.audio.playExplosion(true);
+      this.addShake(11, 0.28);
+      const px = this.boss.x + part.offsetX;
+      const py = this.boss.y + part.offsetY;
+      this.spawnSparks(px, py, '#ff7b00', 26);
+      this.rings.push({
+        x: px,
+        y: py,
+        radius: 12,
+        maxRadius: 72,
+        color: '#ff7b00',
+        life: 0.32,
+        maxLife: 0.32,
+      });
+      this.spawnFloatingText(px, py, `${part.label} BROKEN!`, '#fbbf24', 1.25, 2);
+
+      // Expose Crit Core when Armor Prow breaks OR both turrets are destroyed!
+      const core = this.boss.parts.find((p) => p.kind === 'crit_core');
+      const armor = this.boss.parts.find((p) => p.kind === 'armor_pod');
+      const turretsAlive = this.boss.parts.filter(
+        (p) => (p.kind === 'left_turret' || p.kind === 'right_turret') && !p.destroyed
+      ).length;
+
+      if (core && !core.exposed && (armor?.destroyed || turretsAlive === 0)) {
+        core.exposed = true;
+        this.boss.phase = 2;
+        this.showBanner('CRIT CORE EXPOSED!', 'FOCUS CENTER FOR MASSIVE OVERCRITS', '#ff7b00', 2.4);
+      }
+
+      if (part.kind === 'crit_core') {
+        // Destroying Crit Core finishes off a huge chunk of War-Rig hull
+        this.boss.hp = Math.max(0, this.boss.hp - Math.round(this.boss.maxHp * 0.25));
+      }
+    }
+
+    if (this.boss.hp <= 0) {
+      this.defeatBoss();
+    }
+  }
+
+  private damageBossHull(dmg: number, critTier: 0 | 1 | 2, hitX: number, hitY: number): void {
+    if (!this.boss || this.boss.defeated) return;
+    this.boss.hp = Math.max(0, this.boss.hp - dmg);
+    this.boss.hitFlash = 0.06;
+    this.recordDamage(dmg, critTier);
+    this.spawnDamageNumber(hitX, hitY - 8, dmg, critTier);
+    this.spawnSparks(hitX, hitY, '#cbd5e1', 2);
+    this.audio.playHit(critTier);
+
+    if (this.boss.hp <= 0) {
+      this.defeatBoss();
+    }
+  }
+
+  private defeatBoss(): void {
+    if (!this.boss || this.boss.defeated) return;
+    this.boss.defeated = true;
+    this.boss.laser.active = false;
+    this.stats.score += 2500;
+    this.addScrap(Math.round(120 * this.getTotalScrapMult()));
+    this.audio.playExplosion(true);
+    this.addShake(15, 0.45);
+    this.spawnSparks(this.boss.x, this.boss.y, '#ff7b00', 48);
+    this.rings.push({
+      x: this.boss.x,
+      y: this.boss.y,
+      radius: 16,
+      maxRadius: 150,
+      color: '#ff7b00',
+      life: 0.45,
+      maxLife: 0.45,
+      lineWidth: 5,
+    });
+    this.finishRun(true);
+  }
+
+  private updateBoss(dt: number): void {
+    const boss = this.boss;
+    if (!boss || boss.defeated) return;
+
+    if (boss.hitFlash > 0) boss.hitFlash -= dt;
+    for (const part of boss.parts) {
+      if (part.hitFlash > 0) part.hitFlash -= dt;
+    }
+
+    // Enter smoothly to targetY
+    if (boss.y < boss.targetY) {
+      boss.y += (boss.targetY - boss.y) * Math.min(1, dt * 3.2) + 40 * dt;
+      if (boss.y > boss.targetY) boss.y = boss.targetY;
+      return;
+    }
+
+    // Gentle strafe across the upper highway
+    boss.strafePhase += dt * (boss.phase >= 2 ? 1.15 : 0.8);
+    boss.x = ROAD_CENTER + Math.sin(boss.strafePhase) * 38;
+
+    // Sweeping telegraphed lane laser attack
+    const laser = boss.laser;
+    if (laser.active) {
+      laser.timer -= dt;
+      if (laser.phase === 'telegraph') {
+        if (laser.timer <= 0) {
+          laser.phase = 'firing';
+          laser.duration = SECTOR_BOSS_CONFIG.laserFireSeconds;
+          laser.timer = laser.duration;
+          laser.hitCooldown = 0;
+          this.audio.playLaserFire();
+          this.addShake(5, 0.2);
+        }
+      } else {
+        // Sweep beam from startX -> endX
+        const progress = 1 - Math.max(0, laser.timer / Math.max(0.01, laser.duration));
+        laser.laneX = laser.startX + (laser.endX - laser.startX) * progress;
+        if (laser.hitCooldown > 0) laser.hitCooldown -= dt;
+        if (
+          laser.hitCooldown <= 0 &&
+          Math.abs(this.playerX - laser.laneX) <= laser.width / 2 + 12
+        ) {
+          laser.hitCooldown = 0.45;
+          this.applySquadDamage(0, laser.damagePerHit, true);
+        }
+        if (laser.timer <= 0) {
+          laser.active = false;
+          boss.attackCooldown = Math.max(2.6, SECTOR_BOSS_CONFIG.attackInterval - (boss.phase - 1) * 0.6);
+        }
+      }
+    } else {
+      boss.attackCooldown -= dt;
+      if (boss.attackCooldown <= 0) {
+        const leftToRight = Math.random() < 0.5;
+        laser.active = true;
+        laser.phase = 'telegraph';
+        laser.duration = SECTOR_BOSS_CONFIG.laserTelegraphSeconds;
+        laser.timer = laser.duration;
+        laser.startX = leftToRight ? ROAD_LEFT + 62 : ROAD_RIGHT - 62;
+        laser.endX = leftToRight ? ROAD_RIGHT - 78 : ROAD_LEFT + 78;
+        laser.laneX = laser.startX;
+        this.audio.playSniperTelegraph();
+      }
+    }
+
+    // Periodic mid-fight supply Flip-Gate (keeps DPS triage active during Boss!)
+    boss.supplyGateCooldown -= dt;
+    if (boss.supplyGateCooldown <= 0) {
+      boss.supplyGateCooldown = SECTOR_BOSS_CONFIG.supplyGateInterval;
+      const lane: 'left' | 'right' = Math.random() < 0.5 ? 'left' : 'right';
+      const kind: GateKind = Math.random() < 0.55 ? 'troopers' : 'crit_chance';
+      this.spawnFlipGate(lane, kind, null, true);
+    }
+
+    // Occasional flank drones / bomb-bots if turrets remain alive
+    const turretsAlive = boss.parts.filter(
+      (p) => (p.kind === 'left_turret' || p.kind === 'right_turret') && !p.destroyed
+    ).length;
+    boss.spawnAddCooldown -= dt;
+    if (boss.spawnAddCooldown <= 0 && turretsAlive > 0) {
+      boss.spawnAddCooldown = SECTOR_BOSS_CONFIG.addSpawnInterval;
+      const sideX = Math.random() < 0.5 ? ROAD_LEFT + 64 : ROAD_RIGHT - 64;
+      this.spawnEnemy(Math.random() < 0.35 ? 'bomb_bot' : 'swarm_runner', sideX, boss.y + 42, 2.0);
+      this.spawnEnemy('swarm_runner', sideX + (sideX < ROAD_CENTER ? 32 : -32), boss.y + 52, 2.0);
+    }
+  }
+
+  // ==================== ZONE TIMELINE DIRECTOR (P1-6) ====================
+
+  private updateZoneDirector(dt: number): void {
+    if (this.boss) return;
+
+    // Trigger scripted timeline beats in exact order
+    while (
+      this.timelineIndex < ZONE_1_TIMELINE.length &&
+      this.elapsedSeconds >= ZONE_1_TIMELINE[this.timelineIndex].atSeconds
+    ) {
+      const ev = ZONE_1_TIMELINE[this.timelineIndex];
+      this.timelineIndex += 1;
+      this.executeTimelineEvent(ev);
+      this.fillerCooldown = 4.6;
+    }
+
+    // Continuous lively filler encounters so there are ZERO dead-air gaps
+    this.fillerCooldown -= dt;
+    if (this.fillerCooldown <= 0 && this.enemies.length < 7 && !this.boss) {
+      this.fillerCooldown = Math.max(3.4, 5.0 - this.getPowerLevel() * 0.45);
+      const scale = 0.9 + this.getPowerLevel() * 0.52;
+      const roll = Math.random();
+      const lane: 'left' | 'right' = Math.random() < 0.5 ? 'left' : 'right';
+      const otherCenter = lane === 'left' ? ROAD_CENTER + LANE_W / 2 : ROAD_LEFT + LANE_W / 2;
+
+      if (roll < 0.38) {
+        this.spawnFlipGate(lane, Math.random() < 0.6 ? 'troopers' : this.pickStatGateKind(), null, true);
+        this.spawnSwarmPack(otherCenter, 4, scale);
+      } else if (roll < 0.72) {
+        const rarity = generateWeapon({ powerLevel: this.getPowerLevel(), lootLuckBonus: this.getTotalLootLuck() }).rarity;
+        this.spawnCrate(lane, 'armored', rarity, scale, null, -54);
+        this.spawnSwarmPack(otherCenter, 3, scale);
+        this.spawnBarrel(otherCenter, -125, scale);
+      } else {
+        this.spawnSwarmPack(ROAD_LEFT + LANE_W / 2, 3, scale);
+        this.spawnEnemy('barrier_bruiser', ROAD_CENTER + LANE_W / 2, -55, scale);
+      }
+    }
+  }
+
+  private executeTimelineEvent(ev: ZoneTimelineEvent): void {
+    this.phaseLabel = ev.phaseLabel;
+    if (ev.bannerText) {
+      this.showBanner(ev.bannerText, ev.bannerSubtext ?? '', '#22d3ee', 2.8);
+    }
+
+    const leftCenter = ROAD_LEFT + LANE_W / 2;
+    const rightCenter = ROAD_CENTER + LANE_W / 2;
+    const scale = ev.difficultyScale;
+    const minRarity = ev.minRarity;
+
+    switch (ev.type) {
+      case 'opening_gate_crate': {
+        this.spawnFlipGate('left', 'troopers', null, true);
+        this.spawnCrate('right', 'armored', minRarity ?? 'uncommon', scale, null, -60);
+        this.spawnSwarmPack(leftCenter, 3, scale);
+        break;
+      }
+      case 'swarm_and_gate': {
+        const lane: 'left' | 'right' = Math.random() < 0.5 ? 'left' : 'right';
+        const enemyCenter = lane === 'left' ? rightCenter : leftCenter;
+        this.spawnFlipGate(lane, Math.random() < 0.55 ? 'troopers' : this.pickStatGateKind(), null, true);
+        this.spawnSwarmPack(enemyCenter, 5, scale);
+        break;
+      }
+      case 'barrel_ambush': {
+        // Paired chain-detonatable explosive barrels inside a swarm!
+        this.spawnSwarmPack(leftCenter, 4, scale);
+        this.spawnSwarmPack(rightCenter, 4, scale);
+        this.spawnBarrel(leftCenter + 18, -56, scale);
+        this.spawnBarrel(ROAD_CENTER, -74, scale);
+        this.spawnBarrel(rightCenter - 18, -56, scale);
+        break;
+      }
+      case 'fork_choice': {
+        // Mutually exclusive Split-Lane Fork!
+        const forkId = this.nextForkId++;
+        this.spawnFlipGate('left', 'troopers', forkId, true);
+        this.spawnFlipGate('right', this.pickStatGateKind(), forkId, true);
+        this.spawnSwarmPack(ROAD_CENTER, 3, scale);
+        break;
+      }
+      case 'shielded_crate': {
+        // Shield Barrier + Barrier Bruiser screening a juicy rarity crate!
+        const lane: 'left' | 'right' = Math.random() < 0.5 ? 'left' : 'right';
+        const crateCenter = lane === 'left' ? leftCenter : rightCenter;
+        const otherCenter = lane === 'left' ? rightCenter : leftCenter;
+        const crateRarity = generateWeapon({
+          powerLevel: this.getPowerLevel(),
+          minRarity: minRarity ?? 'rare',
+          lootLuckBonus: this.getTotalLootLuck(),
+        }).rarity;
+        this.spawnShieldBarrier(crateCenter, -36, scale);
+        this.spawnCrate(lane, 'armored', crateRarity, scale, null, -110);
+        this.spawnEnemy('barrier_bruiser', otherCenter, -52, scale);
+        this.spawnSwarmPack(otherCenter, 3, scale);
+        break;
+      }
+      case 'vault_heist': {
+        // Armored Vault Crate -> triggers Synth-Terminal 3-Card Draft!
+        const lane: 'left' | 'right' = Math.random() < 0.5 ? 'left' : 'right';
+        const otherCenter = lane === 'left' ? rightCenter : leftCenter;
+        this.spawnCrate(lane, 'vault', 'legendary', scale, null, -64);
+        this.spawnEnemy('barrier_bruiser', otherCenter, -54, scale);
+        this.spawnEnemy('bomb_bot', otherCenter + (lane === 'left' ? -28 : 28), -110, scale);
+        break;
+      }
+      case 'sniper_lane_pressure': {
+        this.spawnEnemy('lane_sniper', leftCenter, -45, scale);
+        this.spawnFlipGate('right', this.pickStatGateKind(), null, true);
+        this.spawnSwarmPack(rightCenter, 4, scale);
+        break;
+      }
+      case 'mini_boss_wave': {
+        this.spawnEnemy('mini_boss', ROAD_CENTER, -65, scale);
+        this.spawnEnemy('swarm_runner', leftCenter, -115, scale);
+        this.spawnEnemy('swarm_runner', rightCenter, -115, scale);
+        break;
+      }
+      case 'multiplier_gamble': {
+        const forkId = this.nextForkId++;
+        this.spawnFlipGate('left', 'troopers_mult', forkId, true);
+        this.spawnFlipGate('right', 'crit_chance', forkId, true);
+        this.spawnEnemy('bomb_bot', leftCenter, -135, scale);
+        this.spawnEnemy('bomb_bot', rightCenter, -135, scale);
+        break;
+      }
+      case 'loot_speeder': {
+        this.spawnLootSpeeder();
+        this.spawnSwarmPack(ROAD_CENTER, 3, scale);
+        break;
+      }
+      case 'escalation_gauntlet': {
+        this.spawnShieldBarrier(leftCenter, -34, scale);
+        this.spawnCrate('left', 'armored', minRarity ?? 'epic', scale, null, -108);
+        this.spawnEnemy('lane_sniper', rightCenter, -48, scale);
+        this.spawnBarrel(ROAD_CENTER, -85, scale);
+        this.spawnSwarmPack(rightCenter, 4, scale);
+        break;
+      }
+      case 'sector_boss': {
+        this.spawnSectorBoss();
+        break;
+      }
+    }
+  }
+
+  // ==================== ENTITY SPAWNERS ====================
+
   private pickStatGateKind(): GateKind {
     const r = Math.random();
-    if (r < 0.38) return 'fireRate';
-    if (r < 0.72) return 'damage';
-    return 'crit';
+    if (r < 0.35) return 'fire_rate';
+    if (r < 0.68) return 'damage';
+    return 'crit_chance';
   }
 
-  private rollCrateRarity(minIdx: number): Rarity {
-    const w = generateWeapon(this.wave, undefined, minIdx);
-    return w.rarity;
-  }
-
-  private spawnGate(lane: 'left' | 'right', kind: GateKind, teamDps: number, allowNegativeStart: boolean): void {
+  private spawnFlipGate(
+    lane: 'left' | 'right',
+    kind: GateKind,
+    forkId: number | null,
+    startNegative: boolean
+  ): void {
+    const tmpl = GATE_TEMPLATES[kind];
+    const teamDps = Math.max(70, this.getEffectiveTeamDps());
     const x = lane === 'left' ? ROAD_LEFT + 6 : ROAD_CENTER + 4;
     const w = LANE_W - 10;
-    const h = 58;
+    const h = 60;
 
-    let value = 1;
-    let step = 1;
-    let maxValue = 4;
-    let chargeNeeded = Math.round(teamDps * 0.56);
-
-    if (kind === 'squad') {
-      value = allowNegativeStart && Math.random() < 0.75 ? -(1 + Math.floor(Math.random() * 3)) : 1;
-      step = 1;
-      maxValue = 4;
-      chargeNeeded = Math.round(teamDps * 0.72);
-    } else if (kind === 'fireRate') {
-      value = 8;
-      step = 5;
-      maxValue = 28;
-    } else if (kind === 'damage') {
-      value = 10;
-      step = 6;
-      maxValue = 34;
-    } else if (kind === 'crit') {
-      value = 6;
-      step = 4;
-      maxValue = 22;
+    let startVal = tmpl.step;
+    if (startNegative) {
+      const stepsRange = Math.max(1, Math.round((tmpl.startMax - tmpl.startMin) / tmpl.step));
+      startVal = tmpl.startMin + Math.floor(Math.random() * (stepsRange + 1)) * tmpl.step;
     }
+
+    const chargeNeeded = Math.max(28, Math.round(teamDps * tmpl.dpsChargeSeconds));
 
     this.gates.push({
       id: this.nextEntityId++,
       lane,
+      forkId,
       x,
-      y: -h - 10,
+      y: -h - 14,
       w,
       h,
       kind,
-      value,
-      step,
+      value: startVal,
+      step: tmpl.step,
       charge: 0,
-      chargeNeeded: Math.max(30, chargeNeeded),
-      maxValue,
+      chargeNeeded,
+      minValue: tmpl.startMin,
+      maxValue: tmpl.maxValue,
       hitFlash: 0,
+      flipFlash: 0,
       consumed: false,
+      lockedOut: false,
     });
   }
 
-  private spawnLootCrate(lane: 'left' | 'right', rarity: Rarity, teamDps: number, startY = -50): void {
+  private spawnCrate(
+    lane: 'left' | 'right',
+    kind: CrateKind,
+    rarity: Rarity,
+    scale: number,
+    forkId: number | null,
+    startY = -56
+  ): void {
+    const teamDps = Math.max(80, this.getEffectiveTeamDps());
     const cx = lane === 'left' ? ROAD_LEFT + LANE_W / 2 : ROAD_CENTER + LANE_W / 2;
-    const tierIdx = RARITY_ORDER.indexOf(rarity);
-    // Higher-tier crates take slightly more focused fire to crack open!
-    const hp = Math.max(45, Math.round(teamDps * (0.72 + tierIdx * 0.24)));
-    const weapon = generateWeapon(this.wave, rarity);
+    const hpMult = kind === 'vault' ? 1.55 : 0.92;
+    const hp = Math.max(65, Math.round(teamDps * hpMult * (0.85 + scale * 0.14)));
+
+    const weapon =
+      kind === 'armored'
+        ? generateWeapon({
+            powerLevel: this.getPowerLevel(),
+            forcedRarity: rarity,
+            lootLuckBonus: this.getTotalLootLuck(),
+          })
+        : null;
 
     this.crates.push({
       id: this.nextEntityId++,
+      kind,
+      forkId,
       x: cx,
       y: startY,
-      w: 74,
-      h: 50,
-      vy: 112,
+      w: kind === 'vault' ? 88 : 74,
+      h: kind === 'vault' ? 58 : 48,
+      vy: kind === 'vault' ? 92 : 110,
       hp,
       maxHp: hp,
       rarity,
       hitFlash: 0,
-      guaranteedWeapon: weapon,
+      weapon,
     });
   }
 
-  private spawnEnemyPack(centerX: number, count: number): void {
+  private spawnBarrel(x: number, y: number, scale: number): void {
+    const teamDps = Math.max(70, this.getEffectiveTeamDps());
+    const hp = Math.max(24, Math.round(teamDps * 0.25));
+    this.barrels.push({
+      id: this.nextEntityId++,
+      x: Math.max(ROAD_LEFT + 26, Math.min(ROAD_RIGHT - 26, x)),
+      y,
+      radius: 19,
+      vy: 112,
+      hp,
+      maxHp: hp,
+      blastRadius: 108,
+      blastDamage: Math.round(95 * scale),
+      hitFlash: 0,
+      detonated: false,
+    });
+  }
+
+  private spawnShieldBarrier(x: number, y: number, scale: number): void {
+    const teamDps = Math.max(75, this.getEffectiveTeamDps());
+    const hp = Math.max(80, Math.round(teamDps * 0.72 * (0.9 + scale * 0.1)));
+    this.barriers.push({
+      id: this.nextEntityId++,
+      x,
+      y,
+      w: 114,
+      h: 18,
+      vy: 110,
+      hp,
+      maxHp: hp,
+      hitFlash: 0,
+      broken: false,
+    });
+  }
+
+  private spawnSwarmPack(centerX: number, count: number, scale: number): void {
     for (let i = 0; i < count; i++) {
-      const offsetX = ((i % 3) - 1) * 38 + (Math.random() - 0.5) * 14;
-      const offsetY = -36 - Math.floor(i / 3) * 44 - Math.random() * 14;
-      const isRaider = i === 0 && Math.random() < 0.35 + this.wave * 0.05;
-      this.spawnEnemy(isRaider ? 'raider' : 'drone', centerX + offsetX, offsetY);
+      const ox = ((i % 3) - 1) * 34 + (Math.random() - 0.5) * 14;
+      const oy = -34 - Math.floor(i / 3) * 40 - Math.random() * 14;
+      this.spawnEnemy('swarm_runner', centerX + ox, oy, scale);
     }
   }
 
-  private spawnEnemy(kind: EnemyKind, x: number, y: number): void {
-    const waveMult = Math.pow(1.32, this.wave - 1);
-    const clampedX = Math.max(ROAD_LEFT + 28, Math.min(ROAD_RIGHT - 28, x));
-
-    if (kind === 'drone') {
-      const hp = Math.round(30 * waveMult);
-      this.enemies.push({
-        id: this.nextEntityId++,
-        kind,
-        x: clampedX,
-        y,
-        vx: (Math.random() - 0.5) * 18,
-        vy: 122 + Math.min(this.wave * 6, 55),
-        radius: 20,
-        hp,
-        maxHp: hp,
-        damage: 1,
-        score: 30 * this.wave,
-        hitFlash: 0,
-        wobblePhase: Math.random() * Math.PI * 2,
-        dropsLoot: false,
-      });
-    } else if (kind === 'raider') {
-      const hp = Math.round(98 * waveMult);
-      this.enemies.push({
-        id: this.nextEntityId++,
-        kind,
-        x: clampedX,
-        y,
-        vx: 0,
-        vy: 86 + Math.min(this.wave * 4, 38),
-        radius: 27,
-        hp,
-        maxHp: hp,
-        damage: 2,
-        score: 95 * this.wave,
-        hitFlash: 0,
-        wobblePhase: Math.random() * Math.PI * 2,
-        dropsLoot: Math.random() < 0.28,
-      });
-    }
-  }
-
-  private spawnBoss(): void {
-    this.bossActive = true;
-    this.bossBannerTimer = 2.4;
-    this.spawnTimer = 2.6;
-
-    const teamDps = Math.max(85, this.getEffectiveTeamDps());
-    const hp = Math.round(Math.max(480 * Math.pow(1.55, this.wave - 1), teamDps * 5.2));
+  private spawnEnemy(kind: EnemyKind, x: number, y: number, scale: number): void {
+    const cfg = ENEMY_CONFIGS[kind];
+    const teamDps = Math.max(75, this.getEffectiveTeamDps());
+    const dpsNorm = Math.max(0.9, teamDps / 150);
+    const hp = Math.round(cfg.baseHp * scale * (kind === 'mini_boss' ? dpsNorm * 0.85 : 0.75 + dpsNorm * 0.25));
+    const shieldHp = Math.round(cfg.baseShieldHp * scale);
 
     this.enemies.push({
       id: this.nextEntityId++,
-      kind: 'boss',
-      x: ROAD_CENTER,
-      y: -75,
-      vx: 0,
-      vy: 38 + Math.min(this.wave * 2, 16),
-      radius: 50,
+      kind,
+      x: Math.max(ROAD_LEFT + cfg.radius + 4, Math.min(ROAD_RIGHT - cfg.radius - 4, x)),
+      y,
+      vx: kind === 'swarm_runner' ? (Math.random() - 0.5) * 22 : 0,
+      vy: cfg.speedY,
+      radius: cfg.radius,
       hp,
       maxHp: hp,
-      damage: 4,
-      score: 650 * this.wave,
+      shieldHp,
+      maxShieldHp: shieldHp,
+      trooperDamage: cfg.trooperDamage,
+      heroDamage: cfg.heroDamage,
+      scrapReward: cfg.scrapReward,
+      score: cfg.score,
+      hitFlash: 0,
+      wobblePhase: Math.random() * Math.PI * 2,
+      knockbackTimer: 0,
+      sniperState: kind === 'lane_sniper' ? 'entering' : undefined,
+      sniperStopY: kind === 'lane_sniper' ? 175 + Math.random() * 75 : undefined,
+    });
+  }
+
+  private spawnLootSpeeder(): void {
+    const fromLeft = Math.random() < 0.5;
+    const teamDps = Math.max(100, this.getEffectiveTeamDps());
+    const hp = Math.round(Math.max(220, teamDps * 2.1));
+    const cfg = ENEMY_CONFIGS.loot_speeder;
+
+    this.enemies.push({
+      id: this.nextEntityId++,
+      kind: 'loot_speeder',
+      x: fromLeft ? ROAD_LEFT - 24 : ROAD_RIGHT + 24,
+      y: 220,
+      vx: 0,
+      vy: 0,
+      radius: cfg.radius,
+      hp,
+      maxHp: hp,
+      shieldHp: 0,
+      maxShieldHp: 0,
+      trooperDamage: 0,
+      heroDamage: 0,
+      scrapReward: cfg.scrapReward,
+      score: cfg.score,
       hitFlash: 0,
       wobblePhase: 0,
-      dropsLoot: true,
+      knockbackTimer: 0,
+      speederDir: fromLeft ? 1 : -1,
     });
+  }
 
-    this.audio.playGateTrigger(false);
+  private openSynthTerminalDraft(sourceLabel: string): void {
+    this.state = 'draft';
+    this.audio.playDraftOpen();
+    const options = generateSynthTerminalDraft({
+      powerLevel: this.getPowerLevel(),
+      lootLuckBonus: this.getTotalLootLuck(),
+      currentWeapon: this.weapon,
+      wingmen: this.wingmen,
+      drones: this.drones,
+    });
+    this.callbacks.onDraftTrigger(sourceLabel, options);
     this.emitHud();
   }
 
-  private triggerBossDraft(): void {
-    this.state = 'draft';
+  // ==================== VFX & DAMAGE NUMBERS ====================
 
-    // Roll 3 exciting RPG cache cards:
-    // Card 1: Guaranteed Rare/Epic/Legendary Weapon for next wave!
-    const minWeaponTier = this.wave >= 3 ? 3 : 2;
-    const dropWeapon = generateWeapon(this.wave + 1, undefined, minWeaponTier);
-    const dpsDelta = dropWeapon.dps - this.weapon.dps;
-    const deltaStr = dpsDelta >= 0 ? `+${dpsDelta} DPS` : `${dpsDelta} DPS`;
-
-    const weaponCard: DraftOption = {
-      id: 'draft-weapon',
-      type: 'weapon',
-      title: dropWeapon.name,
-      subtitle: `${dropWeapon.archetype.toUpperCase()} • ${dropWeapon.affixLabel}`,
-      rarity: dropWeapon.rarity,
-      badge: `${RARITY_TABLE[dropWeapon.rarity].label} WEAPON`,
-      stats: [
-        `${dropWeapon.dps} DPS (${deltaStr})`,
-        `${Math.round(dropWeapon.critChance * 100)}% CRIT`,
-        `${dropWeapon.fireRate.toFixed(1)}/s`,
-      ],
-      weapon: dropWeapon,
-    };
-
-    // Card 2: Squad Reinforcement + Armor Shield
-    const squadBonus = 3 + Math.min(this.wave, 4);
-    const squadCard: DraftOption = {
-      id: 'draft-squad',
-      type: 'perk',
-      title: `Drop Pod: +${squadBonus} Troopers`,
-      subtitle: 'Reinforce your firing line + restore +2 Armor Shields',
-      rarity: 'rare',
-      badge: 'SQUAD REINFORCEMENT',
-      stats: [`+${squadBonus} SQUAD`, '+2 ARMOR SHIELD'],
-      applyPerk: () => {
-        this.squadCount += squadBonus;
-        this.stats.maxSquad = Math.max(this.stats.maxSquad, this.squadCount);
-        this.mods.armorShield = Math.min(5, this.mods.armorShield + 2);
-      },
-    };
-
-    // Card 3: High-Impact Cybernetic Mod
-    const perkRoll = Math.random();
-    let perkCard: DraftOption;
-    if (perkRoll < 0.34) {
-      perkCard = {
-        id: 'draft-multishot',
-        type: 'perk',
-        title: 'Twin-Linked Barrels',
-        subtitle: 'Every trooper fires +1 extra projectile per volley',
-        rarity: 'legendary',
-        badge: 'LEGENDARY CYBER-MOD',
-        stats: ['+1 MULTISHOT', '+10% DMG'],
-        applyPerk: () => {
-          this.mods.extraPellets += 1;
-          this.mods.damageMult = Number((this.mods.damageMult + 0.1).toFixed(2));
-        },
-      };
-    } else if (perkRoll < 0.68) {
-      perkCard = {
-        id: 'draft-overdrive',
-        type: 'perk',
-        title: 'Hyper-Cycling Triggers',
-        subtitle: 'Massive permanent boost to squad fire rate & crit chance',
-        rarity: 'epic',
-        badge: 'EPIC CYBER-MOD',
-        stats: ['+30% FIRE RATE', '+12% CRIT'],
-        applyPerk: () => {
-          this.mods.fireRateMult = Number((this.mods.fireRateMult + 0.3).toFixed(2));
-          this.mods.critChanceAdd = Math.min(0.75, this.mods.critChanceAdd + 0.12);
-        },
-      };
-    } else {
-      perkCard = {
-        id: 'draft-heavy',
-        type: 'perk',
-        title: 'Depleted Tungsten Rounds',
-        subtitle: 'Heavy kinetic core boost to all weapon damage',
-        rarity: 'epic',
-        badge: 'EPIC CYBER-MOD',
-        stats: ['+38% BASE DMG', '+1 ARMOR SHIELD'],
-        applyPerk: () => {
-          this.mods.damageMult = Number((this.mods.damageMult + 0.38).toFixed(2));
-          this.mods.armorShield = Math.min(5, this.mods.armorShield + 1);
-        },
-      };
-    }
-
-    this.callbacks.onBossDraft(this.wave, [weaponCard, squadCard, perkCard]);
+  private showBanner(text: string, subtext: string, color: string, duration: number): void {
+    this.bannerText = text;
+    this.bannerSubtext = subtext;
+    this.bannerColor = color;
+    this.bannerTimer = duration;
   }
-
-  // ==================== VFX HELPERS ====================
 
   private addShake(intensity: number, duration: number): void {
     this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
     this.shakeTime = Math.max(this.shakeTime, duration);
   }
 
-  private spawnDamageNumber(x: number, y: number, amount: number, isCrit: boolean, overrideColor?: string): void {
-    if (this.dmgNumbers.length > 55) this.dmgNumbers.shift();
+  private emitDamageNumber(
+    targetId: number,
+    x: number,
+    y: number,
+    amount: number,
+    critTier: 0 | 1 | 2,
+    source: BulletSource,
+    overrideColor?: string
+  ): void {
+    // Always display Hero hits and Crits/Overcrits immediately; optionally aggregate Trooper Pack hits (P1-4)
+    if (
+      BALANCE.aggregateTrooperDamageNumbers &&
+      (source === 'trooper' || source === 'veteran') &&
+      critTier === 0
+    ) {
+      const nowMs = this.clock * 1000;
+      const entry = this.trooperDmgBuffer.get(targetId);
+      if (entry && nowMs - entry.lastEmitAt < BALANCE.trooperDmgThrottleMs) {
+        entry.sum += amount;
+        entry.x = x;
+        entry.y = y;
+        return;
+      }
+      const total = entry ? entry.sum + amount : amount;
+      this.trooperDmgBuffer.set(targetId, { x, y, sum: 0, lastEmitAt: nowMs });
+      this.spawnDamageNumber(x, y, total, 0, overrideColor ?? '#cbd5e1', 0.84);
+      return;
+    }
+
+    this.spawnDamageNumber(x, y, amount, critTier, overrideColor);
+  }
+
+  private spawnDamageNumber(
+    x: number,
+    y: number,
+    amount: number,
+    critTier: 0 | 1 | 2,
+    overrideColor?: string,
+    scaleMult = 1
+  ): void {
+    if (this.dmgNumbers.length > 68) this.dmgNumbers.shift();
+
+    const color =
+      overrideColor ??
+      (critTier === 2 ? '#ff7b00' : critTier === 1 ? '#fde047' : '#f8fafc');
+    const accentColor = critTier === 2 ? '#ff2bd6' : undefined;
+    const text =
+      critTier === 2
+        ? `${amount}!!`
+        : critTier === 1
+          ? `${amount}!`
+          : `${amount}`;
+
     this.dmgNumbers.push({
-      x: x + (Math.random() - 0.5) * 14,
+      x: x + (Math.random() - 0.5) * 16,
       y,
-      vx: (Math.random() - 0.5) * 42,
-      vy: isCrit ? -115 : -82,
-      text: isCrit ? `${amount}!` : `${amount}`,
-      color: overrideColor ?? (isCrit ? '#fbbf24' : '#f8fafc'),
-      scale: isCrit ? 1.28 : 0.92,
-      life: isCrit ? 0.68 : 0.5,
-      maxLife: isCrit ? 0.68 : 0.5,
-      isCrit,
+      vx: (Math.random() - 0.5) * (critTier === 2 ? 64 : 40),
+      vy: critTier === 2 ? -145 : critTier === 1 ? -118 : -84,
+      text,
+      color,
+      accentColor,
+      scale: (critTier === 2 ? 1.55 : critTier === 1 ? 1.24 : 0.92) * scaleMult,
+      life: critTier === 2 ? 0.85 : critTier === 1 ? 0.68 : 0.48,
+      maxLife: critTier === 2 ? 0.85 : critTier === 1 ? 0.68 : 0.48,
+      critTier,
     });
   }
 
-  private spawnFloatingText(x: number, y: number, text: string, color: string, scale = 1, isCrit = false): void {
+  private spawnFloatingText(
+    x: number,
+    y: number,
+    text: string,
+    color: string,
+    scale = 1,
+    critTier: 0 | 1 | 2 = 0
+  ): void {
     this.dmgNumbers.push({
       x,
       y,
@@ -1362,29 +3141,63 @@ export class LootLaneEngine {
       text,
       color,
       scale,
-      life: 0.95,
-      maxLife: 0.95,
-      isCrit,
+      life: 0.98,
+      maxLife: 0.98,
+      critTier,
+      isBanner: true,
     });
   }
 
   private spawnSparks(x: number, y: number, color: string, count: number): void {
     for (let i = 0; i < count; i++) {
-      if (this.particles.length > 140) this.particles.shift();
+      if (this.particles.length > 170) this.particles.shift();
       const angle = Math.random() * Math.PI * 2;
-      const speed = 50 + Math.random() * 170;
+      const speed = 55 + Math.random() * 185;
       const life = 0.18 + Math.random() * 0.25;
       this.particles.push({
         x,
         y,
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed,
-        size: 2.2 + Math.random() * 3.2,
+        size: 2.2 + Math.random() * 3.4,
         color,
         life,
         maxLife: life,
-        gravity: 160,
+        gravity: 165,
       });
+    }
+  }
+
+  private updateVfx(dt: number): void {
+    for (let i = this.dmgNumbers.length - 1; i >= 0; i--) {
+      const d = this.dmgNumbers[i];
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.vy += 175 * dt;
+      d.life -= dt;
+      if (d.life <= 0) this.dmgNumbers.splice(i, 1);
+    }
+
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += p.gravity * dt;
+      p.life -= dt;
+      if (p.life <= 0) this.particles.splice(i, 1);
+    }
+
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const r = this.rings[i];
+      r.life -= dt;
+      const t = 1 - Math.max(0, r.life / r.maxLife);
+      r.radius = r.maxRadius * t;
+      if (r.life <= 0) this.rings.splice(i, 1);
+    }
+
+    for (let i = this.zaps.length - 1; i >= 0; i--) {
+      this.zaps[i].life -= dt;
+      if (this.zaps[i].life <= 0) this.zaps.splice(i, 1);
     }
   }
 
@@ -1392,549 +3205,55 @@ export class LootLaneEngine {
     this.callbacks.onHudUpdate(this.getHudSnapshot());
   }
 
-  // ==================== RENDERING ====================
+  // ==================== RENDER DELEGATION ====================
 
-  private render(): void {
-    const ctx = this.ctx;
-    const cw = this.canvas.width;
-    const ch = this.canvas.height;
+  private renderFrame(): void {
+    const mag = this.shakeTime > 0 ? this.shakeIntensity * Math.min(1, this.shakeTime / 0.25) : 0;
+    const { veteranCount } = this.getSquadBreakdown();
 
-    ctx.save();
-    ctx.clearRect(0, 0, cw, ch);
+    const renderState: RenderState = {
+      time: this.clock,
+      state: this.state,
+      roadScroll: this.roadScroll,
+      horizonPulse: 0.5 + 0.5 * Math.sin(this.clock * 1.8),
+      shakeOffsetX: mag > 0 ? (Math.random() - 0.5) * mag : 0,
+      shakeOffsetY: mag > 0 ? (Math.random() - 0.5) * mag : 0,
+      playerX: this.playerX,
+      playerBankAngle: this.playerBankAngle,
+      heroHp: this.heroHp,
+      heroMaxHp: this.mods.heroMaxHp,
+      heroShield: this.heroShield,
+      heroMaxShield: this.mods.heroMaxShield,
+      heroInvulnTimer: this.heroInvulnTimer,
+      heroHurtFlash: this.heroHurtFlash,
+      muzzleFlashTimer: this.muzzleFlashTimer,
+      dragging: this.dragging,
+      trooperCount: this.trooperCount,
+      veteranCount,
+      trooperUnits: this.getTrooperDisplayUnits(),
+      wingmen: this.wingmen,
+      drones: this.drones,
+      weapon: this.weapon,
+      gates: this.gates,
+      crates: this.crates,
+      barrels: this.barrels,
+      barriers: this.barriers,
+      drops: this.drops,
+      enemies: this.enemies,
+      sniperBeams: this.sniperBeams,
+      boss: this.boss,
+      bullets: this.activeBullets,
+      dmgNumbers: this.dmgNumbers,
+      particles: this.particles,
+      rings: this.rings,
+      zaps: this.zaps,
+      bannerText: this.bannerText,
+      bannerSubtext: this.bannerSubtext,
+      bannerColor: this.bannerColor,
+      bannerTimer: this.bannerTimer,
+      graceTimer: this.graceTimer,
+    };
 
-    // Map logical 420x760 world to canvas cleanly (cover width / preserve crispness)
-    const scaleX = cw / WORLD_W;
-    const scaleY = ch / WORLD_H;
-    ctx.scale(scaleX, scaleY);
-
-    // Screen shake
-    if (this.shakeTime > 0) {
-      const mag = this.shakeIntensity * (this.shakeTime / 0.25);
-      ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
-    }
-
-    this.drawDesertHighway(ctx);
-    this.drawGates(ctx);
-    this.drawPickups(ctx);
-    this.drawCrates(ctx);
-    this.drawEnemies(ctx);
-    this.drawBullets(ctx);
-    this.drawSquad(ctx);
-    this.drawEffects(ctx);
-    this.drawDamageNumbers(ctx);
-    this.drawBossBanner(ctx);
-
-    // Subtle red vignette on squad hurt
-    if (this.playerHurtFlash > 0) {
-      ctx.fillStyle = `rgba(239, 68, 68, ${this.playerHurtFlash * 0.7})`;
-      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
-    }
-
-    ctx.restore();
-  }
-
-  private drawDesertHighway(ctx: CanvasRenderingContext2D): void {
-    // Warm sunlit desert canyon floor outside the highway bridge
-    ctx.fillStyle = '#5c3b28';
-    ctx.fillRect(0, 0, WORLD_W, WORLD_H);
-
-    // Subtle desert strata bands scrolling outside the road
-    ctx.fillStyle = '#4c3020';
-    for (let y = -80 + this.roadScroll; y < WORLD_H + 80; y += 80) {
-      ctx.fillRect(0, y, ROAD_LEFT, 26);
-      ctx.fillRect(ROAD_RIGHT, y + 36, WORLD_W - ROAD_RIGHT, 26);
-    }
-
-    // Highway asphalt deck
-    const roadGrad = ctx.createLinearGradient(ROAD_LEFT, 0, ROAD_RIGHT, 0);
-    roadGrad.addColorStop(0, '#2a2724');
-    roadGrad.addColorStop(0.5, '#34302c');
-    roadGrad.addColorStop(1, '#2a2724');
-    ctx.fillStyle = roadGrad;
-    ctx.fillRect(ROAD_LEFT, 0, ROAD_W, WORLD_H);
-
-    // Tire wear tracks in each lane for tactile surface depth
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
-    ctx.fillRect(ROAD_LEFT + 34, 0, 26, WORLD_H);
-    ctx.fillRect(ROAD_LEFT + 106, 0, 26, WORLD_H);
-    ctx.fillRect(ROAD_CENTER + 34, 0, 26, WORLD_H);
-    ctx.fillRect(ROAD_CENTER + 106, 0, 26, WORLD_H);
-
-    // Subtle horizontal road expansion joints
-    ctx.strokeStyle = 'rgba(255, 240, 220, 0.05)';
-    ctx.lineWidth = 2;
-    for (let y = -80 + this.roadScroll; y < WORLD_H + 80; y += 80) {
-      ctx.beginPath();
-      ctx.moveTo(ROAD_LEFT, y);
-      ctx.lineTo(ROAD_RIGHT, y);
-      ctx.stroke();
-    }
-
-    // Warm amber dashed center lane divider
-    ctx.fillStyle = 'rgba(245, 158, 11, 0.72)';
-    for (let y = -80 + this.roadScroll; y < WORLD_H + 80; y += 80) {
-      ctx.fillRect(ROAD_CENTER - 3, y + 8, 6, 40);
-    }
-
-    // Concrete / metallic armored guardrails
-    ctx.fillStyle = '#78716c';
-    ctx.fillRect(ROAD_LEFT - 10, 0, 10, WORLD_H);
-    ctx.fillRect(ROAD_RIGHT, 0, 10, WORLD_H);
-
-    // Hazard-painted steel guardrail posts
-    for (let y = -80 + this.roadScroll; y < WORLD_H + 80; y += 80) {
-      ctx.fillStyle = '#d97706';
-      ctx.fillRect(ROAD_LEFT - 10, y + 10, 10, 16);
-      ctx.fillRect(ROAD_RIGHT, y + 10, 10, 16);
-      ctx.fillStyle = '#292524';
-      ctx.fillRect(ROAD_LEFT - 8, y + 26, 6, 6);
-      ctx.fillRect(ROAD_RIGHT + 2, y + 26, 6, 6);
-    }
-
-    // Subtle danger line where player squad defends
-    ctx.strokeStyle = 'rgba(245, 158, 11, 0.18)';
-    ctx.setLineDash([8, 8]);
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(ROAD_LEFT + 6, PLAYER_Y + 32);
-    ctx.lineTo(ROAD_RIGHT - 6, PLAYER_Y + 32);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-
-  private drawGates(ctx: CanvasRenderingContext2D): void {
-    for (const g of this.gates) {
-      const positive = g.value >= 0;
-      const isStat = g.kind !== 'squad';
-      const primary = isStat
-        ? g.kind === 'fireRate'
-          ? '#38bdf8'
-          : g.kind === 'crit'
-            ? '#f472b6'
-            : '#fbbf24'
-        : positive
-          ? '#22c55e'
-          : '#ef4444';
-
-      const fillAlpha = g.hitFlash > 0 ? 0.52 : 0.28;
-
-      ctx.save();
-      // Energy barrier panel
-      ctx.fillStyle = this.hexToRgba(primary, fillAlpha);
-      this.roundRect(ctx, g.x, g.y, g.w, g.h, 10);
-      ctx.fill();
-
-      // Top & bottom metallic projector bars
-      ctx.fillStyle = '#292524';
-      ctx.fillRect(g.x - 2, g.y - 3, g.w + 4, 7);
-      ctx.fillRect(g.x - 2, g.y + g.h - 4, g.w + 4, 7);
-
-      // Border glow
-      ctx.strokeStyle = g.hitFlash > 0 ? '#ffffff' : primary;
-      ctx.lineWidth = 2.5;
-      this.roundRect(ctx, g.x, g.y, g.w, g.h, 10);
-      ctx.stroke();
-
-      // Label text
-      const sign = g.value > 0 ? '+' : '';
-      let mainText = `${sign}${g.value}`;
-      let subText = 'SQUAD';
-      if (g.kind === 'fireRate') {
-        mainText = `+${g.value}%`;
-        subText = 'FIRE RATE';
-      } else if (g.kind === 'damage') {
-        mainText = `+${g.value}%`;
-        subText = 'DAMAGE';
-      } else if (g.kind === 'crit') {
-        mainText = `+${g.value}%`;
-        subText = 'CRIT CHANCE';
-      }
-
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = '900 24px "Chakra Petch", system-ui, sans-serif';
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = 'rgba(0,0,0,0.75)';
-      ctx.strokeText(mainText, g.x + g.w / 2, g.y + 22);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(mainText, g.x + g.w / 2, g.y + 22);
-
-      ctx.font = '800 10px "JetBrains Mono", monospace';
-      ctx.fillStyle = primary;
-      ctx.fillText(subText, g.x + g.w / 2, g.y + 41);
-
-      // Shoot-to-charge progress strip inside gate bottom
-      if (g.value < g.maxValue) {
-        const pct = Math.min(1, g.charge / g.chargeNeeded);
-        ctx.fillStyle = 'rgba(0,0,0,0.45)';
-        ctx.fillRect(g.x + 12, g.y + g.h - 10, g.w - 24, 4);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(g.x + 12, g.y + g.h - 10, (g.w - 24) * pct, 4);
-      } else {
-        ctx.font = '800 9px "JetBrains Mono", monospace';
-        ctx.fillStyle = '#fef08a';
-        ctx.fillText('MAXED', g.x + g.w - 26, g.y + 13);
-      }
-      ctx.restore();
-    }
-  }
-
-  private drawCrates(ctx: CanvasRenderingContext2D): void {
-    for (const c of this.crates) {
-      const meta = RARITY_TABLE[c.rarity];
-      ctx.save();
-
-      // Subtle rarity underglow aura
-      ctx.fillStyle = this.hexToRgba(meta.color, 0.28);
-      ctx.beginPath();
-      ctx.ellipse(c.x, c.y + 4, c.w * 0.56, c.h * 0.58, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      if (this.sprites?.ready) {
-        if (c.hitFlash > 0) ctx.filter = 'brightness(1.9)';
-        ctx.drawImage(this.sprites.crate, c.x - c.w / 2, c.y - c.h / 2, c.w, c.h);
-        ctx.filter = 'none';
-      } else {
-        ctx.fillStyle = '#3f3f46';
-        ctx.fillRect(c.x - c.w / 2, c.y - c.h / 2, c.w, c.h);
-      }
-
-      // Rarity header badge + live HP readout
-      const pct = Math.max(0, c.hp / c.maxHp);
-      const barW = c.w + 6;
-      ctx.fillStyle = 'rgba(0,0,0,0.75)';
-      ctx.fillRect(c.x - barW / 2, c.y - c.h / 2 - 15, barW, 8);
-      ctx.fillStyle = meta.color;
-      ctx.fillRect(c.x - barW / 2 + 1, c.y - c.h / 2 - 14, (barW - 2) * pct, 6);
-
-      ctx.textAlign = 'center';
-      ctx.font = '800 10px "JetBrains Mono", monospace';
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-      const label = `${meta.label} • ${Math.max(1, Math.ceil(c.hp))}`;
-      ctx.strokeText(label, c.x, c.y - c.h / 2 - 20);
-      ctx.fillStyle = meta.color;
-      ctx.fillText(label, c.x, c.y - c.h / 2 - 20);
-      ctx.restore();
-    }
-  }
-
-  private drawPickups(ctx: CanvasRenderingContext2D): void {
-    for (const p of this.pickups) {
-      const meta = RARITY_TABLE[p.weapon.rarity];
-      const delta = p.weapon.dps - this.weapon.dps;
-      const isUpgrade = delta >= 0;
-
-      ctx.save();
-      // Borderlands-style vertical loot pillar beam!
-      const beamGrad = ctx.createLinearGradient(p.x, p.y - 115, p.x, p.y + 8);
-      beamGrad.addColorStop(0, 'rgba(0,0,0,0)');
-      beamGrad.addColorStop(1, meta.beamColor);
-      ctx.fillStyle = beamGrad;
-      ctx.fillRect(p.x - 10, p.y - 115, 20, 120);
-
-      // Glowing pickup core orb
-      const r = 15 + Math.sin(p.pulse) * 2.5;
-      ctx.fillStyle = meta.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, r * 0.48, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Floating comparison card so player decides whether to grab or dodge!
-      const cardW = 138;
-      const cardH = 38;
-      const cx = Math.max(ROAD_LEFT + cardW / 2 + 4, Math.min(ROAD_RIGHT - cardW / 2 - 4, p.x));
-      const cy = p.y - 46;
-
-      ctx.fillStyle = 'rgba(18, 15, 13, 0.92)';
-      ctx.strokeStyle = meta.color;
-      ctx.lineWidth = 2;
-      this.roundRect(ctx, cx - cardW / 2, cy - cardH / 2, cardW, cardH, 8);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.textAlign = 'center';
-      ctx.font = '800 10.5px "Chakra Petch", sans-serif';
-      ctx.fillStyle = meta.color;
-      const shortName = p.weapon.name.length > 18 ? `${p.weapon.name.slice(0, 17)}…` : p.weapon.name;
-      ctx.fillText(shortName, cx, cy - 5);
-
-      ctx.font = '800 11px "JetBrains Mono", monospace';
-      ctx.fillStyle = isUpgrade ? '#4ade80' : '#f87171';
-      const arrow = isUpgrade ? `▲ +${delta} DPS` : `▼ ${delta} DPS`;
-      ctx.fillText(`${arrow} • ${p.weapon.archetype.toUpperCase()}`, cx, cy + 11);
-
-      ctx.restore();
-    }
-  }
-
-  private drawEnemies(ctx: CanvasRenderingContext2D): void {
-    for (const e of this.enemies) {
-      ctx.save();
-      const wobble = Math.sin(e.wobblePhase) * (e.kind === 'boss' ? 1.5 : 2.5);
-
-      // Ground shadow
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
-      ctx.beginPath();
-      ctx.ellipse(e.x, e.y + e.radius * 0.65, e.radius * 0.95, e.radius * 0.42, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      if (this.sprites?.ready) {
-        const img =
-          e.kind === 'boss'
-            ? this.sprites.boss
-            : e.kind === 'raider'
-              ? this.sprites.raider
-              : this.sprites.drone;
-        const size = e.radius * 2.35;
-        const aspect = img.width / img.height;
-        const dw = aspect >= 1 ? size : size * aspect;
-        const dh = aspect >= 1 ? size / aspect : size;
-        if (e.hitFlash > 0) ctx.filter = 'brightness(2.2)';
-        ctx.drawImage(img, e.x - dw / 2 + wobble, e.y - dh / 2, dw, dh);
-        ctx.filter = 'none';
-      } else {
-        ctx.fillStyle = e.kind === 'boss' ? '#f59e0b' : '#ef4444';
-        ctx.beginPath();
-        ctx.arc(e.x, e.y, e.radius, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Enemy HP bar
-      if (e.hp < e.maxHp || e.kind === 'boss' || e.kind === 'raider') {
-        const bw = e.kind === 'boss' ? 112 : e.radius * 1.9;
-        const bh = e.kind === 'boss' ? 9 : 5;
-        const bx = e.x - bw / 2;
-        const by = e.y - e.radius - (e.kind === 'boss' ? 18 : 10);
-        const pct = Math.max(0, e.hp / e.maxHp);
-
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
-        ctx.fillRect(bx, by, bw, bh);
-        ctx.fillStyle = e.kind === 'boss' ? '#f59e0b' : '#ef4444';
-        ctx.fillRect(bx + 1, by + 1, (bw - 2) * pct, bh - 2);
-
-        if (e.kind === 'boss') {
-          ctx.textAlign = 'center';
-          ctx.font = '800 10px "JetBrains Mono", monospace';
-          ctx.fillStyle = '#fef08a';
-          ctx.fillText(`JUGGERNAUT • ${Math.max(0, Math.ceil(e.hp))} HP`, e.x, by - 5);
-        }
-      }
-      ctx.restore();
-    }
-  }
-
-  private drawSquad(ctx: CanvasRenderingContext2D): void {
-    const troopers = this.getTrooperPositions();
-    const rarColor = RARITY_TABLE[this.weapon.rarity].color;
-
-    // Optional energy shield dome around squad
-    if (this.mods.armorShield > 0) {
-      ctx.save();
-      const domeR = Math.min(58, 28 + Math.sqrt(this.squadCount) * 6.5);
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(this.playerX, PLAYER_Y + 12, domeR, Math.PI * 1.08, Math.PI * 1.92);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    for (let i = 0; i < troopers.length; i++) {
-      const t = troopers[i];
-      ctx.save();
-
-      // Contact shadow
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
-      ctx.beginPath();
-      ctx.ellipse(t.x, t.y + 14, 13, 6, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Muzzle flash
-      if (this.muzzleFlashTimer > 0 && i < 7) {
-        ctx.fillStyle = rarColor;
-        ctx.beginPath();
-        ctx.arc(t.x, t.y - 22, 6.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(t.x, t.y - 22, 3.2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      if (this.sprites?.ready) {
-        const h = 44;
-        const w = h * (this.sprites.player.width / this.sprites.player.height);
-        ctx.drawImage(this.sprites.player, t.x - w / 2, t.y - h / 2, w, h);
-      } else {
-        ctx.fillStyle = '#38bdf8';
-        ctx.beginPath();
-        ctx.arc(t.x, t.y, 14, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-
-    // Crisp Squad Counter & Shield Pips directly beneath squad
-    ctx.save();
-    const badgeY = PLAYER_Y + (troopers.length > 4 ? 70 : 44);
-    ctx.fillStyle = 'rgba(18, 15, 13, 0.85)';
-    ctx.strokeStyle = rarColor;
-    ctx.lineWidth = 1.6;
-    this.roundRect(ctx, this.playerX - 30, badgeY - 11, 60, 22, 11);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = '800 12px "JetBrains Mono", monospace';
-    ctx.fillStyle = '#ffffff';
-    const shieldStr = this.mods.armorShield > 0 ? ` 🛡${this.mods.armorShield}` : '';
-    ctx.fillText(`x${this.squadCount}${shieldStr}`, this.playerX, badgeY);
-
-    // Subtle horizontal slider track so thumb/cursor tracking feels crisp & tactile
-    const railY = 698;
-    ctx.strokeStyle = 'rgba(245, 232, 210, 0.14)';
-    ctx.lineWidth = 3;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(ROAD_LEFT + 22, railY);
-    ctx.lineTo(ROAD_RIGHT - 22, railY);
-    ctx.stroke();
-
-    ctx.fillStyle = this.dragging ? '#f59e0b' : 'rgba(245, 158, 11, 0.72)';
-    this.roundRect(ctx, this.playerX - 18, railY - 4, 36, 8, 4);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  private drawBullets(ctx: CanvasRenderingContext2D): void {
-    for (const b of this.bullets) {
-      const color = b.isCrit ? '#fde047' : RARITY_TABLE[b.rarity].color;
-      ctx.save();
-      if (b.archetype === 'railgun') {
-        ctx.strokeStyle = color;
-        ctx.lineWidth = b.isCrit ? 4.5 : 3.2;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(b.x, b.y);
-        ctx.lineTo(b.x - b.vx * 0.028, b.y - b.vy * 0.028);
-        ctx.stroke();
-      } else if (b.archetype === 'plasma') {
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.arc(b.x, b.y, b.isCrit ? 6.5 : 5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(b.x, b.y, 2.4, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        ctx.strokeStyle = color;
-        ctx.lineWidth = b.archetype === 'shotgun' ? 3 : 2.6;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(b.x, b.y);
-        ctx.lineTo(b.x - b.vx * 0.018, b.y - b.vy * 0.018);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-  }
-
-  private drawEffects(ctx: CanvasRenderingContext2D): void {
-    // Shockwave rings
-    for (const r of this.rings) {
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, r.life / r.maxLife);
-      ctx.strokeStyle = r.color;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Chain lightning arcs
-    for (const a of this.arcs) {
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, a.life / a.maxLife);
-      ctx.strokeStyle = a.color;
-      ctx.lineWidth = 2.6;
-      const midX = (a.x1 + a.x2) / 2 + (Math.random() - 0.5) * 18;
-      const midY = (a.y1 + a.y2) / 2 + (Math.random() - 0.5) * 18;
-      ctx.beginPath();
-      ctx.moveTo(a.x1, a.y1);
-      ctx.lineTo(midX, midY);
-      ctx.lineTo(a.x2, a.y2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Sparks
-    for (const p of this.particles) {
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
-      ctx.fillStyle = p.color;
-      ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
-      ctx.restore();
-    }
-  }
-
-  private drawDamageNumbers(ctx: CanvasRenderingContext2D): void {
-    for (const d of this.dmgNumbers) {
-      ctx.save();
-      const alpha = Math.min(1, (d.life / d.maxLife) * 1.6);
-      ctx.globalAlpha = alpha;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const fontSize = Math.round((d.isCrit ? 17 : 13) * d.scale);
-      ctx.font = `900 ${fontSize}px "JetBrains Mono", monospace`;
-      ctx.lineWidth = 3.5;
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
-      ctx.strokeText(d.text, d.x, d.y);
-      ctx.fillStyle = d.color;
-      ctx.fillText(d.text, d.x, d.y);
-      ctx.restore();
-    }
-  }
-
-  private drawBossBanner(ctx: CanvasRenderingContext2D): void {
-    if (this.bossBannerTimer <= 0) return;
-    ctx.save();
-    const alpha = Math.min(1, this.bossBannerTimer);
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = 'rgba(220, 38, 38, 0.88)';
-    ctx.fillRect(0, 178, WORLD_W, 44);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = '900 18px "Chakra Petch", sans-serif';
-    ctx.fillStyle = '#fef08a';
-    ctx.fillText(`⚠ WAVE ${this.wave} JUGGERNAUT INCOMING ⚠`, WORLD_W / 2, 200);
-    ctx.restore();
-  }
-
-  private roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
-  }
-
-  private hexToRgba(hex: string, alpha: number): string {
-    const clean = hex.replace('#', '');
-    const num = parseInt(clean, 16);
-    const r = (num >> 16) & 255;
-    const g = (num >> 8) & 255;
-    const b = num & 255;
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    this.renderer.render(this.ctx, this.canvas.width, this.canvas.height, renderState);
   }
 }

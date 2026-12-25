@@ -1,16 +1,30 @@
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
 
-export type WeaponArchetype = 'carbine' | 'shotgun' | 'railgun' | 'minigun' | 'plasma';
+export type WeaponArchetypeId =
+  | 'pulse_repeater'
+  | 'prism_scattergun'
+  | 'volt_rail_lance'
+  | 'gyro_rocket_pod';
 
-export type WeaponAffixId =
-  | 'none'
-  | 'overclocked'
-  | 'deadeye'
-  | 'explosive'
-  | 'chain'
-  | 'piercing'
-  | 'bossbane'
-  | 'vampiric';
+export type AffixId =
+  | 'damage_pct'
+  | 'fire_rate_pct'
+  | 'crit_chance_pct'
+  | 'crit_damage_pct'
+  | 'multishot'
+  | 'pierce'
+  | 'blast_radius'
+  | 'gate_flip_speed'
+  | 'vault_breaker'
+  | 'squad_fire_rate'
+  | 'loot_luck'
+  | 'scrap_gain';
+
+export type LegendaryHookId =
+  | 'crit_split_3'
+  | 'prism_nova_burst'
+  | 'rail_hyper_overcharge'
+  | 'gyro_cluster_mini';
 
 export interface RarityMeta {
   id: Rarity;
@@ -18,53 +32,196 @@ export interface RarityMeta {
   color: string;
   bgTint: string;
   beamColor: string;
+  glowColor: string;
+  affixSlots: number;
   damageMult: number;
   critBonus: number;
+  salvageScrap: number;
+}
+
+export interface AffixRoll {
+  id: AffixId;
+  badge: string; // concise tag e.g. "+CRIT", "PIERCE", "+VAULT"
+  label: string; // readable e.g. "+18% Crit Chance"
+  value: number;
 }
 
 export interface Weapon {
   id: string;
   name: string;
-  archetype: WeaponArchetype;
+  shortName: string;
+  archetype: WeaponArchetypeId;
   rarity: Rarity;
   level: number;
   damage: number;
-  fireRate: number; // shots per second per trooper
+  fireRate: number;
   pellets: number;
   spreadRad: number;
   bulletSpeed: number;
   pierce: number;
+  piercesShields: boolean;
   critChance: number;
   critMult: number;
-  splashRadius: number;
-  chainCount: number;
-  bossBonus: number;
-  shieldOnKill: number;
-  affix: WeaponAffixId;
-  affixLabel: string;
-  dps: number; // estimated effective DPS per trooper
+  blastRadius: number;
+  gateFlipMult: number; // multiplier to Flip-Gate damage (1 = baseline)
+  vaultBreakerMult: number; // multiplier to Crates/Vaults/Bosses (1 = baseline)
+  squadFireRateBonus: number; // additive % bonus to Trooper Pack & Wingmen fire rate
+  lootLuckBonus: number; // additive luck bonus
+  scrapGainBonus: number; // additive scrap multiplier
+  affixes: AffixRoll[];
+  tagBadges: string[]; // 1-2 concise badges for lane drop beams
+  legendaryHook: LegendaryHookId | null;
+  legendaryLabel: string | null;
+  dps: number;
+  salvageValue: number;
 }
 
-export type GateKind = 'squad' | 'fireRate' | 'damage' | 'crit' | 'multishot';
+// ---------- Hybrid Squad & 4 Specialized Class Slots ----------
 
-export interface UpgradeGate {
+export type WingmanId = 'vanguard_bruiser' | 'breacher_mech' | 'heavy_gunner';
+export type DroneId = 'gate_hacker' | 'lockon_sniper' | 'tesla_sentinel' | 'magnet_scrap_bot';
+
+export interface WingmanSlot {
+  id: WingmanId;
+  level: 1 | 2 | 3;
+  side: 'left' | 'right';
+  cooldown: number;
+  muzzleFlash: number;
+}
+
+export interface DroneSlot {
+  id: DroneId;
+  level: 1 | 2 | 3;
+  slotIndex: 0 | 1;
+  x: number;
+  y: number;
+  cooldown: number;
+  beamTimer: number;
+  beamTargetX: number;
+  beamTargetY: number;
+  beamColor: string;
+}
+
+export interface PassiveAugment {
+  id: string;
+  title: string;
+  description: string;
+  rarity: Rarity;
+  stats: string[];
+}
+
+export interface PlayerMods {
+  damageMult: number;
+  fireRateMult: number;
+  critChanceAdd: number;
+  critDamageAdd: number;
+  extraPellets: number;
+  extraPierce: number;
+  blastRadiusAdd: number;
+  gateFlipMult: number;
+  vaultBreakerMult: number;
+  squadFireRateMult: number;
+  lootLuckAdd: number;
+  scrapGainMult: number;
+  magnetRangeAdd: number;
+  heroMaxHp: number;
+  heroMaxShield: number;
+}
+
+// ---------- Lane Interactables (P1-2) ----------
+
+export type GateKind = 'troopers' | 'troopers_mult' | 'fire_rate' | 'damage' | 'crit_chance';
+
+export interface FlipGate {
   id: number;
   lane: 'left' | 'right';
+  forkId: number | null; // paired gates share forkId; entering one despawns the other
   x: number;
   y: number;
   w: number;
   h: number;
   kind: GateKind;
-  value: number; // e.g. -2..+6 for squad, or +10..+35 for %
-  step: number; // increment per full charge
-  charge: number; // current damage absorbed toward next step
+  value: number; // current displayed value (e.g. -5..+8 troopers, or -15..+30 %, or 1..2 for mult)
+  step: number;
+  charge: number;
   chargeNeeded: number;
+  minValue: number;
   maxValue: number;
   hitFlash: number;
+  flipFlash: number;
   consumed: boolean;
+  lockedOut: boolean;
 }
 
-export type EnemyKind = 'drone' | 'raider' | 'boss';
+export type CrateKind = 'armored' | 'vault';
+
+export interface LootCrate {
+  id: number;
+  kind: CrateKind;
+  forkId: number | null;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  vy: number;
+  hp: number;
+  maxHp: number;
+  rarity: Rarity;
+  hitFlash: number;
+  weapon: Weapon | null; // armored crates drop instant weapon; vault crates trigger Synth-Terminal Draft
+}
+
+export interface ExplosiveBarrel {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  vy: number;
+  hp: number;
+  maxHp: number;
+  blastRadius: number;
+  blastDamage: number;
+  hitFlash: number;
+  detonated: boolean;
+}
+
+export interface ShieldBarrier {
+  id: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  vy: number;
+  hp: number;
+  maxHp: number;
+  hitFlash: number;
+  broken: boolean;
+}
+
+export interface LootDrop {
+  id: number;
+  kind: 'weapon' | 'scrap';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  weapon?: Weapon;
+  scrapAmount: number;
+  rarity: Rarity;
+  pulse: number;
+  collected: boolean;
+  magnetized: boolean;
+}
+
+// ---------- Enemies & Multi-Part Boss (P1-6) ----------
+
+export type EnemyKind =
+  | 'swarm_runner'
+  | 'barrier_bruiser'
+  | 'bomb_bot'
+  | 'lane_sniper'
+  | 'loot_speeder'
+  | 'mini_boss';
 
 export interface Enemy {
   id: number;
@@ -76,53 +233,116 @@ export interface Enemy {
   radius: number;
   hp: number;
   maxHp: number;
-  damage: number; // squad troopers knocked out on impact
+  shieldHp: number; // Barrier Bruiser frontal shield
+  maxShieldHp: number;
+  trooperDamage: number; // troopers shaved on collision
+  heroDamage: number; // hero shield/HP damage on direct hit or if troopers=0
+  scrapReward: number;
   score: number;
   hitFlash: number;
   wobblePhase: number;
-  dropsLoot: boolean;
+  knockbackTimer: number;
+  // Lane Sniper telegraph state
+  sniperState?: 'entering' | 'aiming' | 'firing' | 'cooldown';
+  sniperTimer?: number;
+  sniperStopY?: number;
+  sniperLaneX?: number;
+  // Loot-Speeder horizontal drift
+  speederDir?: 1 | -1;
   dead?: boolean;
 }
 
-export interface LootCrate {
+export interface SniperBeam {
   id: number;
+  enemyId: number;
   x: number;
   y: number;
+  width: number;
+  phase: 'telegraph' | 'fire';
+  progress: number; // 0..1
+  damage: number;
+  hasHit: boolean;
+}
+
+export type BossPartKind = 'left_turret' | 'right_turret' | 'armor_pod' | 'crit_core';
+
+export interface BossPart {
+  id: number;
+  kind: BossPartKind;
+  label: string;
+  offsetX: number;
+  offsetY: number;
   w: number;
   h: number;
-  vy: number;
   hp: number;
   maxHp: number;
-  rarity: Rarity;
+  exposed: boolean;
+  destroyed: boolean;
   hitFlash: number;
-  guaranteedWeapon: Weapon;
 }
 
-export interface LootPickup {
+export interface BossLaserAttack {
+  active: boolean;
+  phase: 'telegraph' | 'firing';
+  timer: number;
+  duration: number;
+  laneX: number; // center X of sweeping/targeted beam
+  startX: number;
+  endX: number;
+  width: number;
+  damagePerHit: number;
+  hitCooldown: number;
+}
+
+export interface SectorBoss {
   id: number;
+  name: string;
   x: number;
   y: number;
-  vy: number;
-  weapon: Weapon;
-  pulse: number;
-  collected: boolean;
+  targetY: number;
+  w: number;
+  h: number;
+  hp: number;
+  maxHp: number;
+  phase: 1 | 2 | 3;
+  strafePhase: number;
+  attackCooldown: number;
+  supplyGateCooldown: number;
+  spawnAddCooldown: number;
+  parts: BossPart[];
+  laser: BossLaserAttack;
+  hitFlash: number;
+  defeated: boolean;
 }
 
+// ---------- Projectiles & VFX ----------
+
+export type BulletSource = 'hero' | 'trooper' | 'veteran' | 'wingman' | 'drone';
+
 export interface Bullet {
+  active: boolean;
+  source: BulletSource;
+  archetype: WeaponArchetypeId;
+  rarity: Rarity;
   x: number;
   y: number;
   vx: number;
   vy: number;
   damage: number;
-  isCrit: boolean;
-  archetype: WeaponArchetype;
-  rarity: Rarity;
+  critTier: 0 | 1 | 2; // 0=normal, 1=crit, 2=overcrit
   pierceLeft: number;
-  splashRadius: number;
-  chainCount: number;
-  bossBonus: number;
-  hitIds: Set<number>;
+  piercesShields: boolean;
+  blastRadius: number;
+  gateFlipMult: number;
+  vaultBreakerMult: number;
+  knockback: number;
+  color: string;
+  width: number;
+  length: number;
   life: number;
+  hitIds: Set<number>;
+  legendaryHook: LegendaryHookId | null;
+  homingTargetId?: number;
 }
 
 export interface DamageNumber {
@@ -132,10 +352,12 @@ export interface DamageNumber {
   vy: number;
   text: string;
   color: string;
+  accentColor?: string;
   scale: number;
   life: number;
   maxLife: number;
-  isCrit: boolean;
+  critTier: 0 | 1 | 2;
+  isBanner?: boolean;
 }
 
 export interface Particle {
@@ -147,7 +369,7 @@ export interface Particle {
   color: string;
   life: number;
   maxLife: number;
-  gravity?: number;
+  gravity: number;
 }
 
 export interface EffectRing {
@@ -158,56 +380,154 @@ export interface EffectRing {
   color: string;
   life: number;
   maxLife: number;
+  lineWidth?: number;
 }
 
-export interface LightningArc {
+export interface LaserZap {
   x1: number;
   y1: number;
   x2: number;
   y2: number;
   color: string;
+  width: number;
   life: number;
   maxLife: number;
 }
 
-export interface PlayerMods {
-  fireRateMult: number;
-  damageMult: number;
-  critChanceAdd: number;
-  extraPellets: number;
-  armorShield: number; // absorbs squad loss before losing troopers
-}
+// ---------- Draft, HUD, Telemetry & Debug ----------
+
+export type DraftCardKind = 'wingman' | 'drone' | 'augment' | 'weapon';
 
 export interface DraftOption {
   id: string;
-  type: 'weapon' | 'perk';
+  kind: DraftCardKind;
   title: string;
   subtitle: string;
   rarity: Rarity;
   badge: string;
   stats: string[];
+  isUpgrade?: boolean;
+  upgradeLevel?: number;
+  wingmanId?: WingmanId;
+  droneId?: DroneId;
   weapon?: Weapon;
-  applyPerk?: () => void;
+  augmentId?: string;
 }
 
 export interface RunStats {
-  wave: number;
-  score: number;
-  kills: number;
+  victory: boolean;
+  elapsedSeconds: number;
+  zoneProgress: number;
+  totalDamage: number;
   highestCrit: number;
+  overcritCount: number;
+  maxTroopers: number;
+  kills: number;
   cratesBroken: number;
+  vaultsCracked: number;
+  gatesFlipped: number;
+  scrapCollected: number;
   weaponsLooted: number;
-  maxSquad: number;
+  score: number;
+}
+
+export interface SquadDisplayUnit {
+  x: number;
+  y: number;
+  isVeteran: boolean;
+  scale: number;
 }
 
 export interface HudSnapshot {
-  wave: number;
-  score: number;
-  waveProgress: number; // 0..1
+  state: GameState;
+  heroHp: number;
+  heroMaxHp: number;
+  heroShield: number;
+  heroMaxShield: number;
+  trooperCount: number;
+  veteranCount: number;
+  runScrap: number;
+  zoneProgress: number; // 0..1
+  elapsedSeconds: number;
   phaseLabel: string;
-  squadCount: number;
-  armorShield: number;
+  bossActive: boolean;
+  bossHpPct: number;
   weapon: Weapon;
-  effectiveTeamDps: number;
+  effectiveDps: number;
+  critChanceTotal: number;
+  wingmen: Array<{ id: WingmanId; name: string; level: 1 | 2 | 3; side: 'left' | 'right'; color: string }>;
+  drones: Array<{ id: DroneId; name: string; level: 1 | 2 | 3; color: string }>;
   mods: PlayerMods;
+}
+
+export type GameState = 'title' | 'playing' | 'draft' | 'paused' | 'victory' | 'gameover';
+
+export interface BalanceConfig {
+  worldWidth: number;
+  worldHeight: number;
+  roadLeft: number;
+  roadRight: number;
+  playerY: number;
+  baseScrollSpeed: number;
+  heroBaseHp: number;
+  heroBaseShield: number;
+  shieldRegenDelay: number;
+  shieldRegenRate: number;
+  startingTroopers: number;
+  trooperSoftCap: number;
+  trooperHardCap: number;
+  condensationRatio: number; // e.g., 10 basic troopers -> 1 Veteran trooper
+  maxVisibleTroopers: number;
+  formationSpread: number; // horizontal spacing multiplier (0.6..1.6)
+  trooperFireRateMult: number;
+  trooperDamageMult: number;
+  veteranDamageBonus: number;
+  maxActiveBullets: number;
+  aggregateTrooperDamageNumbers: boolean;
+  trooperDmgThrottleMs: number;
+  postDraftGraceSeconds: number;
+  zoneDurationSeconds: number;
+}
+
+export interface RenderState {
+  time: number;
+  state: GameState;
+  roadScroll: number;
+  horizonPulse: number;
+  shakeOffsetX: number;
+  shakeOffsetY: number;
+  playerX: number;
+  playerBankAngle: number;
+  heroHp: number;
+  heroMaxHp: number;
+  heroShield: number;
+  heroMaxShield: number;
+  heroInvulnTimer: number;
+  heroHurtFlash: number;
+  muzzleFlashTimer: number;
+  dragging: boolean;
+  trooperCount: number;
+  veteranCount: number;
+  trooperUnits: SquadDisplayUnit[];
+  wingmen: WingmanSlot[];
+  drones: DroneSlot[];
+  weapon: Weapon;
+  gates: FlipGate[];
+  crates: LootCrate[];
+  barrels: ExplosiveBarrel[];
+  barriers: ShieldBarrier[];
+  drops: LootDrop[];
+  enemies: Enemy[];
+  sniperBeams: SniperBeam[];
+  boss: SectorBoss | null;
+  bullets: Bullet[];
+  dmgNumbers: DamageNumber[];
+  particles: Particle[];
+  rings: EffectRing[];
+  zaps: LaserZap[];
+  bannerText: string;
+  bannerSubtext: string;
+  bannerColor: string;
+  bannerTimer: number;
+  graceTimer: number;
 }

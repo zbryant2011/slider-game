@@ -1,26 +1,34 @@
-import type { Rarity, WeaponArchetype } from './types';
-import { RARITY_ORDER } from './loot';
+import type { Rarity, WeaponArchetypeId } from './types';
+import { RARITY_ORDER } from './config/weapons';
 
 /**
- * Lightweight procedural Web Audio synthesizer for arcade shooter feedback.
- * Zero external audio files required, unlocks cleanly on first touch (iOS Safari safe).
+ * Procedural Synthwave Outrun Web Audio synthesizer for arcade shooter feedback.
+ * Zero external audio assets required; unlocks cleanly on first pointer/touch gesture.
  */
 export class SoundFX {
   private ctx: AudioContext | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
   private muted = false;
   private lastShotAt = 0;
   private lastHitAt = 0;
+  private lastCritAt = 0;
+  private critStreak = 0;
 
   public unlock(): void {
     try {
       if (!this.ctx) {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (AudioCtx) {
           this.ctx = new AudioCtx();
         }
       }
       if (this.ctx && this.ctx.state === 'suspended') {
         void this.ctx.resume().catch(() => {});
+      }
+      if (this.ctx && !this.noiseBuffer) {
+        this.noiseBuffer = this.createNoiseBuffer(this.ctx);
       }
     } catch {
       this.ctx = null;
@@ -38,196 +46,322 @@ export class SoundFX {
 
   private get readyCtx(): AudioContext | null {
     if (this.muted || !this.ctx || this.ctx.state !== 'running') return null;
+    if (!this.noiseBuffer) {
+      this.noiseBuffer = this.createNoiseBuffer(this.ctx);
+    }
     return this.ctx;
   }
 
-  public playShot(archetype: WeaponArchetype): void {
+  private createNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    const length = Math.floor(ctx.sampleRate * 0.6);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    return buffer;
+  }
+
+  private playTone(
+    ctx: AudioContext,
+    type: OscillatorType,
+    startFreq: number,
+    endFreq: number,
+    startTime: number,
+    duration: number,
+    peakGain: number
+  ): void {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(20, startFreq), startTime);
+    if (endFreq !== startFreq) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), startTime + duration);
+    }
+    gain.gain.setValueAtTime(Math.max(0.0001, peakGain), startTime);
+    gain.gain.exponentialRampToValueAtTime(0.0008, startTime + duration);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(startTime);
+    osc.stop(startTime + duration + 0.015);
+  }
+
+  private playNoise(
+    ctx: AudioContext,
+    startTime: number,
+    duration: number,
+    peakGain: number,
+    filterType: BiquadFilterType,
+    filterFreqStart: number,
+    filterFreqEnd?: number,
+    q = 1.2
+  ): void {
+    if (!this.noiseBuffer) return;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.Q.setValueAtTime(q, startTime);
+    filter.frequency.setValueAtTime(filterFreqStart, startTime);
+    if (filterFreqEnd !== undefined && filterFreqEnd !== filterFreqStart) {
+      filter.frequency.exponentialRampToValueAtTime(Math.max(30, filterFreqEnd), startTime + duration);
+    }
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(Math.max(0.0001, peakGain), startTime);
+    gain.gain.exponentialRampToValueAtTime(0.0008, startTime + duration);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+
+    src.start(startTime);
+    src.stop(startTime + duration + 0.015);
+  }
+
+  public playShot(archetype: WeaponArchetypeId): void {
     const ctx = this.readyCtx;
     if (!ctx) return;
 
     const now = ctx.currentTime;
-    // Rate-limit audio voices so large squads stay punchy without clipping
-    if (now - this.lastShotAt < 0.055) return;
+    // Rate-limit voices so dense squad fire stays crisp without clipping
+    if (now - this.lastShotAt < 0.052) return;
     this.lastShotAt = now;
 
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
     switch (archetype) {
-      case 'shotgun':
-        osc.type = 'sawtooth';
-        osc.frequency.setValueAtTime(195, now);
-        osc.frequency.exponentialRampToValueAtTime(52, now + 0.085);
-        gain.gain.setValueAtTime(0.075, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
-        osc.start(now);
-        osc.stop(now + 0.095);
+      case 'pulse_repeater': {
+        // Snappy twin plasma snap
+        const jitter = (Math.random() - 0.5) * 40;
+        this.playTone(ctx, 'triangle', 640 + jitter, 210, now, 0.045, 0.048);
+        this.playTone(ctx, 'sine', 920 + jitter, 340, now + 0.018, 0.036, 0.03);
         break;
-      case 'railgun':
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(880, now);
-        osc.frequency.exponentialRampToValueAtTime(170, now + 0.11);
-        gain.gain.setValueAtTime(0.07, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.115);
-        osc.start(now);
-        osc.stop(now + 0.12);
+      }
+      case 'prism_scattergun': {
+        // Punchy wide synth flak blast
+        this.playTone(ctx, 'sawtooth', 225, 58, now, 0.095, 0.072);
+        this.playTone(ctx, 'triangle', 480, 145, now, 0.055, 0.038);
+        this.playNoise(ctx, now, 0.08, 0.055, 'bandpass', 1800, 520, 0.9);
         break;
-      case 'minigun':
-        osc.type = 'square';
-        osc.frequency.setValueAtTime(340 + Math.random() * 50, now);
-        osc.frequency.exponentialRampToValueAtTime(120, now + 0.035);
-        gain.gain.setValueAtTime(0.035, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
-        osc.start(now);
-        osc.stop(now + 0.042);
+      }
+      case 'volt_rail_lance': {
+        // Crisp high-voltage railgun crack
+        this.playTone(ctx, 'sawtooth', 1420, 220, now, 0.11, 0.052);
+        this.playTone(ctx, 'square', 2240, 480, now, 0.048, 0.032);
+        this.playNoise(ctx, now, 0.065, 0.048, 'highpass', 2400, 900, 1.4);
         break;
-      case 'plasma':
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(420, now);
-        osc.frequency.exponentialRampToValueAtTime(110, now + 0.11);
-        gain.gain.setValueAtTime(0.08, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.115);
-        osc.start(now);
-        osc.stop(now + 0.12);
+      }
+      case 'gyro_rocket_pod': {
+        // Deep throaty micro-rocket thump + thruster whoosh
+        this.playTone(ctx, 'triangle', 185, 46, now, 0.125, 0.088);
+        this.playTone(ctx, 'sawtooth', 130, 55, now + 0.01, 0.1, 0.042);
+        this.playNoise(ctx, now + 0.01, 0.11, 0.045, 'lowpass', 950, 260, 1.1);
         break;
-      default:
-        // carbine
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(460, now);
-        osc.frequency.exponentialRampToValueAtTime(150, now + 0.048);
-        gain.gain.setValueAtTime(0.045, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.052);
-        osc.start(now);
-        osc.stop(now + 0.055);
-        break;
+      }
     }
   }
 
-  public playHit(isCrit: boolean): void {
+  public playHit(critTier: 0 | 1 | 2 = 0): void {
     const ctx = this.readyCtx;
     if (!ctx) return;
     const now = ctx.currentTime;
-    if (!isCrit && now - this.lastHitAt < 0.045) return;
-    this.lastHitAt = now;
 
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
-    if (isCrit) {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(980, now);
-      osc.frequency.exponentialRampToValueAtTime(1480, now + 0.07);
-      gain.gain.setValueAtTime(0.06, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
-      osc.start(now);
-      osc.stop(now + 0.09);
-    } else {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(240, now);
-      osc.frequency.exponentialRampToValueAtTime(120, now + 0.03);
-      gain.gain.setValueAtTime(0.025, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
-      osc.start(now);
-      osc.stop(now + 0.035);
+    if (critTier === 0) {
+      if (now - this.lastHitAt < 0.042) return;
+      this.lastHitAt = now;
+      this.playTone(ctx, 'sine', 270, 130, now, 0.028, 0.022);
+      return;
     }
+
+    if (critTier === 1) {
+      if (now - this.lastCritAt < 0.032) return;
+      if (now - this.lastCritAt > 0.45) {
+        this.critStreak = 0;
+      } else {
+        this.critStreak = Math.min(this.critStreak + 1, 6);
+      }
+      this.lastCritAt = now;
+
+      // Bright pitch-escalating electric chime along a synthwave pentatonic climb
+      const scaleMult = [1, 1.122, 1.26, 1.498, 1.682, 2.0, 2.245][this.critStreak];
+      const base = 784 * scaleMult;
+      this.playTone(ctx, 'triangle', base, base * 1.32, now, 0.075, 0.058);
+      this.playTone(ctx, 'sine', base * 1.5, base * 2.0, now + 0.012, 0.065, 0.032);
+      return;
+    }
+
+    // critTier === 2: OVERCRIT! Huge harmonically stacked synth-bell / arpeggio punch
+    if (now - this.lastCritAt < 0.035) return;
+    this.lastCritAt = now;
+
+    // Punchy sub-hit + shimmering 3-note neon synth-bell stack
+    this.playTone(ctx, 'triangle', 190, 62, now, 0.09, 0.075);
+    const arp = [1046.5, 1318.5, 1567.98, 2093.0];
+    arp.forEach((freq, i) => {
+      const t = now + i * 0.026;
+      this.playTone(ctx, i % 2 === 0 ? 'triangle' : 'sine', freq, freq * 1.03, t, 0.14, 0.055);
+    });
   }
 
   public playGateBump(positive: boolean): void {
     const ctx = this.readyCtx;
     if (!ctx) return;
     const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(positive ? 520 : 310, now);
-    osc.frequency.exponentialRampToValueAtTime(positive ? 780 : 420, now + 0.07);
-    gain.gain.setValueAtTime(0.065, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
-    osc.start(now);
-    osc.stop(now + 0.085);
+    if (positive) {
+      this.playTone(ctx, 'triangle', 540, 840, now, 0.068, 0.058);
+      this.playTone(ctx, 'sine', 810, 1080, now + 0.015, 0.055, 0.03);
+    } else {
+      this.playTone(ctx, 'sine', 300, 420, now, 0.065, 0.052);
+    }
   }
 
   public playGateTrigger(positive: boolean): void {
     const ctx = this.readyCtx;
     if (!ctx) return;
     const now = ctx.currentTime;
-    const notes = positive ? [523.25, 659.25, 783.99] : [220, 155];
-    notes.forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.type = positive ? 'triangle' : 'sawtooth';
-      const t = now + i * 0.045;
-      osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(positive ? 0.075 : 0.065, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
-      osc.start(t);
-      osc.stop(t + 0.15);
-    });
+
+    if (positive) {
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((freq, i) => {
+        const t = now + i * 0.04;
+        this.playTone(ctx, 'triangle', freq, freq * 1.01, t, 0.14, 0.068);
+        this.playTone(ctx, 'sine', freq * 2, freq * 2, t, 0.1, 0.022);
+      });
+    } else {
+      const notes = [233.08, 174.61, 130.81];
+      notes.forEach((freq, i) => {
+        const t = now + i * 0.05;
+        this.playTone(ctx, 'sawtooth', freq, freq * 0.86, t, 0.13, 0.06);
+      });
+    }
   }
 
   public playLootPickup(rarity: Rarity): void {
     const ctx = this.readyCtx;
     if (!ctx) return;
     const now = ctx.currentTime;
-    const tier = RARITY_ORDER.indexOf(rarity);
-    const baseNotes = [440, 554.37, 659.25, 880, 1108.73];
-    const count = Math.min(2 + Math.floor(tier / 1.2), 5);
+    const tier = Math.max(0, RARITY_ORDER.indexOf(rarity));
+    // Synthwave A-major / Lydian lift
+    const notes = [440, 554.37, 659.25, 880, 1108.73, 1318.5];
+    const count = Math.min(2 + tier, notes.length);
 
     for (let i = 0; i < count; i++) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.type = tier >= 3 ? 'triangle' : 'sine';
-      const t = now + i * 0.055;
-      osc.frequency.setValueAtTime(baseNotes[i], t);
-      gain.gain.setValueAtTime(0.08, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
-      osc.start(t);
-      osc.stop(t + 0.24);
+      const t = now + i * 0.05;
+      const freq = notes[i];
+      this.playTone(ctx, tier >= 3 ? 'sawtooth' : 'triangle', freq, freq * 1.005, t, 0.2 + tier * 0.03, tier >= 3 ? 0.055 : 0.072);
+      if (tier >= 2) {
+        this.playTone(ctx, 'sine', freq * 1.5, freq * 1.5, t + 0.01, 0.18, 0.026);
+      }
     }
+
+    if (tier === 4) {
+      // Legendary warm synthwave bass chord bloom
+      this.playTone(ctx, 'triangle', 220, 220, now, 0.42, 0.07);
+      this.playTone(ctx, 'sine', 1760, 1760, now + 0.22, 0.3, 0.045);
+    }
+  }
+
+  public playSalvage(): void {
+    const ctx = this.readyCtx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Crisp metallic coin / scrap double-chime
+    this.playTone(ctx, 'triangle', 1174.66, 1210, now, 0.065, 0.052);
+    this.playTone(ctx, 'sine', 1567.98, 1620, now + 0.045, 0.11, 0.062);
+    this.playTone(ctx, 'sine', 2349.32, 2349.32, now + 0.05, 0.08, 0.024);
   }
 
   public playExplosion(heavy = false): void {
     const ctx = this.readyCtx;
     if (!ctx) return;
     const now = ctx.currentTime;
-    const dur = heavy ? 0.34 : 0.14;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(heavy ? 120 : 180, now);
-    osc.frequency.exponentialRampToValueAtTime(28, now + dur);
-    gain.gain.setValueAtTime(heavy ? 0.13 : 0.065, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-    osc.start(now);
-    osc.stop(now + dur + 0.02);
+    const dur = heavy ? 0.38 : 0.16;
+
+    this.playTone(ctx, 'sawtooth', heavy ? 135 : 190, 26, now, dur, heavy ? 0.12 : 0.065);
+    this.playTone(ctx, 'sine', heavy ? 95 : 125, 24, now, dur * 1.05, heavy ? 0.11 : 0.055);
+    this.playNoise(
+      ctx,
+      now,
+      heavy ? 0.34 : 0.14,
+      heavy ? 0.1 : 0.055,
+      'lowpass',
+      heavy ? 1400 : 1100,
+      140,
+      0.8
+    );
   }
 
-  public playSquadHit(): void {
+  public playSniperTelegraph(): void {
     const ctx = this.readyCtx;
     if (!ctx) return;
     const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(160, now);
-    osc.frequency.exponentialRampToValueAtTime(55, now + 0.16);
-    gain.gain.setValueAtTime(0.11, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-    osc.start(now);
-    osc.stop(now + 0.19);
+    // Twin rising synth alarm sweep
+    this.playTone(ctx, 'sawtooth', 680, 1180, now, 0.09, 0.046);
+    this.playTone(ctx, 'square', 920, 1520, now + 0.1, 0.11, 0.042);
+  }
+
+  public playLaserFire(): void {
+    const ctx = this.readyCtx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Heavy synthwave laser beam discharge
+    this.playTone(ctx, 'sawtooth', 980, 115, now, 0.26, 0.085);
+    this.playTone(ctx, 'square', 490, 72, now, 0.24, 0.052);
+    this.playNoise(ctx, now, 0.22, 0.068, 'bandpass', 2200, 380, 1.5);
+  }
+
+  public playSquadHit(heroDirect = false): void {
+    const ctx = this.readyCtx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    if (heroDirect) {
+      // Heavy shield / hero impact
+      this.playTone(ctx, 'sawtooth', 195, 42, now, 0.22, 0.11);
+      this.playTone(ctx, 'square', 410, 110, now, 0.14, 0.055);
+      this.playNoise(ctx, now, 0.16, 0.07, 'bandpass', 1100, 260, 1.1);
+    } else {
+      // Trooper loss thud
+      this.playTone(ctx, 'triangle', 165, 58, now, 0.13, 0.085);
+      this.playTone(ctx, 'sawtooth', 120, 48, now, 0.11, 0.048);
+    }
+  }
+
+  public playDraftOpen(): void {
+    const ctx = this.readyCtx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Sleek Synth-Terminal power-up arpeggio (D minor 9 synthwave shimmer)
+    const chord = [293.66, 440.0, 523.25, 659.25, 880.0];
+    chord.forEach((freq, i) => {
+      const t = now + i * 0.045;
+      this.playTone(ctx, 'triangle', freq, freq * 1.005, t, 0.26, 0.058);
+      this.playTone(ctx, 'sine', freq * 2, freq * 2, t + 0.01, 0.2, 0.022);
+    });
+  }
+
+  public playVictory(): void {
+    const ctx = this.readyCtx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Triumphant Synthwave Outrun chord fanfare (C -> G -> A -> C heroic swell)
+    const melody = [
+      { freq: 523.25, at: 0.0, dur: 0.16 },
+      { freq: 659.25, at: 0.11, dur: 0.16 },
+      { freq: 783.99, at: 0.22, dur: 0.18 },
+      { freq: 1046.5, at: 0.35, dur: 0.55 },
+    ];
+
+    for (const note of melody) {
+      const t = now + note.at;
+      this.playTone(ctx, 'sawtooth', note.freq, note.freq * 1.003, t, note.dur, 0.062);
+      this.playTone(ctx, 'triangle', note.freq * 0.5, note.freq * 0.5, t, note.dur, 0.052);
+    }
+
+    // Final lush major chord pad
+    const finalChord = [261.63, 329.63, 392.0, 523.25, 783.99];
+    for (const freq of finalChord) {
+      this.playTone(ctx, 'triangle', freq, freq, now + 0.35, 0.65, 0.042);
+    }
   }
 }
