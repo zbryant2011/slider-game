@@ -383,12 +383,17 @@ export class LootLaneEngine {
     this.heroVolleyCount = 0;
     this.muzzleFlashTimer = 0;
 
+    const startDensity = getWaveDensityProfile(
+      this.currentDepth,
+      this.currentSector,
+      this.currentNodeKind
+    );
     this.elapsedSeconds = 0;
     this.timelineIndex = 0;
-    this.fillerCooldown = 4.2;
+    this.fillerCooldown = Math.max(1.8, startDensity.fillerInterval * 0.85);
     this.activeHordeLane = 2;
     this.laneWaveCounter = 0;
-    this.phaseLabel = this.currentEncounter.title;
+    this.phaseLabel = `${this.currentEncounter.title} · LV.${this.getCurrentEnemyLevel()}`;
     this.bannerTimer = 0;
     this.trooperDmgBuffer.clear();
 
@@ -642,6 +647,7 @@ export class LootLaneEngine {
         };
       }),
       mods: { ...this.mods },
+      nodeBuffs: { ...this.nodeMods },
       depth: this.currentDepth,
       sector: this.currentSector,
       enemyLevel: this.getCurrentEnemyLevel(),
@@ -3886,6 +3892,13 @@ export class LootLaneEngine {
   private updateZoneDirector(dt: number): void {
     if (this.boss) return;
 
+    const density = getWaveDensityProfile(
+      this.currentDepth,
+      this.currentSector,
+      this.currentNodeKind
+    );
+    const cadenceMult = BALANCE.fillerIntervalScale / 0.75;
+
     // Trigger scripted timeline beats in exact order
     while (
       this.timelineIndex < this.currentTimeline.length &&
@@ -3894,7 +3907,7 @@ export class LootLaneEngine {
       const ev = this.currentTimeline[this.timelineIndex];
       this.timelineIndex += 1;
       this.executeTimelineEvent(ev);
-      this.fillerCooldown = this.currentEncounter.fillerIntervalBase * BALANCE.fillerIntervalScale;
+      this.fillerCooldown = Math.max(1.65, density.fillerInterval * cadenceMult);
     }
 
     // 10-second warning before Exit Interchange arrives on non-boss combat nodes
@@ -3904,7 +3917,7 @@ export class LootLaneEngine {
       this.elapsedSeconds >= Math.max(0, this.currentNodeDuration - 10)
     ) {
       this.finishWarningShown = true;
-      this.phaseLabel = `${this.currentEncounter.title} · FINAL STRETCH`;
+      this.phaseLabel = `${this.currentEncounter.title} · FINAL STRETCH · LV.${this.getCurrentEnemyLevel()}`;
       this.showBanner('EXIT INTERCHANGE AHEAD', 'CLEAR THE LANE — FINAL 10 SECONDS', '#22d3ee', 1.9);
     }
 
@@ -3938,11 +3951,6 @@ export class LootLaneEngine {
     }
 
     // Continuous lively 3-lane triage waves: 1 Horde Lane (+ Dual-Lane Surges mid/late) + Power-Up Option Lanes
-    const density = getWaveDensityProfile(
-      this.currentDepth,
-      this.currentSector,
-      this.currentNodeKind
-    );
     const activeCap = Math.max(BALANCE.maxActiveEnemies, density.maxActiveEnemies);
     this.fillerCooldown -= dt;
     if (
@@ -3954,7 +3962,6 @@ export class LootLaneEngine {
       const isVault = this.currentNodeKind === 'vault_heist';
       const scale = this.currentEncounter.difficultyMult * (0.95 + this.getPowerLevel() * 0.14);
       const enemyLevel = this.getCurrentEnemyLevel();
-      const cadenceMult = BALANCE.fillerIntervalScale / 0.75;
       this.fillerCooldown = Math.max(1.65, density.fillerInterval * cadenceMult);
       this.advanceLaneRotation();
       const { powerLaneA, powerLaneB, hordeX, powerAX, powerBX } = this.getThreeLaneSetup();

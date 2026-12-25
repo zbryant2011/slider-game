@@ -71,6 +71,8 @@ Designed around distinct neon silhouettes and counter-play:
 | **Outrun Loot-Speeder** | Rare sleek neon sports car drifting *horizontally* across the highway | Track & melt before it exits off-screen for a **Loot Fountain** |
 
 > Movement rule: only Bomb-Bots, Lane Snipers, Loot-Speeders, the Mini-Boss, and the Sector Boss may cross lanes. Standard mobs stay in their spawn lane.
+>
+> **Enemy Levels & Density-First Scaling:** Hostiles scale with explicit **Enemy Levels** (`LV.1–10` in Sector 1, `LV.11–20+` in Overdrive Sector 2+) and visual threat tiers (*Standard → Armored → Overcharged → Apex*). Enemy HP follows deterministic per-level curves (zero hidden `teamDps` rubber-banding) tuned so Swarm Runners stay fast and poppable while combat intensity escalates through larger wave packs, faster cadence, power-lane pickets, and dual-lane surges at mid/late depth.
 
 ---
 

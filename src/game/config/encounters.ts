@@ -670,12 +670,18 @@ export function getEnemyTier(level: number): EnemyTier {
   return 'apex';
 }
 
-/** Smooth S1/S2+ level multiplier (steeper in S1, gentle taper in Overdrive S2+). */
+/** Smooth 3-phase level multiplier (faster S1 D1–5 ramp, smooth S1 D6–10 taper, steady S2+ OD taper). */
 export function getEnemyLevelHpMult(level: number, rateS1: number, rateS2: number): number {
   const lv = Math.max(1, level);
-  const s1Steps = Math.min(9, lv - 1);
-  const s2Steps = Math.max(0, lv - 10);
-  return Math.pow(rateS1, s1Steps) * Math.pow(rateS2, s2Steps);
+  const earlySteps = Math.min(4, Math.max(0, lv - 1));
+  const lateS1Steps = Math.min(5, Math.max(0, lv - 5));
+  const odSteps = Math.max(0, lv - 10);
+  const midRate = (rateS1 + rateS2) / 2;
+  return (
+    Math.pow(rateS1, earlySteps) *
+    Math.pow(midRate, lateS1Steps) *
+    Math.pow(rateS2, odSteps)
+  );
 }
 
 /** Deterministic anti-meat-shield enemy stats (zero hidden teamDps rubber-banding). */
@@ -688,42 +694,42 @@ export function getEnemyStatsForLevel(
   const lv = Math.max(1, Math.round(level));
   let hpBase = cfg.baseHp;
   let shieldBase = cfg.baseShieldHp;
-  let hpRateS1 = 1.2;
-  let hpRateS2 = 1.16;
+  let hpRateS1 = 1.28;
+  let hpRateS2 = 1.13;
 
   switch (kind) {
     case 'swarm_runner':
       hpBase = 28;
-      hpRateS1 = 1.2;
-      hpRateS2 = 1.16;
+      hpRateS1 = 1.28;
+      hpRateS2 = 1.13;
       break;
     case 'bomb_bot':
       hpBase = 42;
-      hpRateS1 = 1.2;
-      hpRateS2 = 1.16;
+      hpRateS1 = 1.28;
+      hpRateS2 = 1.13;
       break;
     case 'lane_sniper':
       hpBase = 74;
-      hpRateS1 = 1.21;
-      hpRateS2 = 1.16;
+      hpRateS1 = 1.46;
+      hpRateS2 = 1.13;
       break;
     case 'barrier_bruiser':
       hpBase = 115;
       shieldBase = 75;
-      hpRateS1 = 1.22;
-      hpRateS2 = 1.17;
+      hpRateS1 = 1.48;
+      hpRateS2 = 1.13;
       break;
     case 'mini_boss':
-      hpBase = 950;
-      shieldBase = 280;
-      hpRateS1 = 1.27;
-      hpRateS2 = 1.2;
+      hpBase = 1350;
+      shieldBase = 420;
+      hpRateS1 = 1.46;
+      hpRateS2 = 1.13;
       break;
     case 'loot_speeder':
-      hpBase = 380;
+      hpBase = 520;
       shieldBase = 0;
-      hpRateS1 = 1.26;
-      hpRateS2 = 1.2;
+      hpRateS1 = 1.5;
+      hpRateS2 = 1.13;
       break;
   }
 
@@ -748,12 +754,10 @@ export function getExpectedDepthDps(depth: number, sector: number): number {
   const s = Math.max(1, Math.round(sector));
   const d = Math.max(1, Math.min(10, Math.round(depth)));
   const lv = (s - 1) * 10 + d;
-  return Math.round(
-    240 * Math.pow(1.36, Math.min(9, lv - 1)) * Math.pow(1.18, Math.max(0, lv - 10))
-  );
+  return Math.round(240 * getEnemyLevelHpMult(lv, 1.54, 1.13));
 }
 
-/** Deterministic Sector Boss HP split targeting ~22-28s for an average Depth 10 build. */
+/** Deterministic Sector Boss HP split targeting ~19-24s for an average Depth 10 build. */
 export function getSectorBossHpForSector(sector: number): {
   totalHp: number;
   hullHp: number;
@@ -764,7 +768,7 @@ export function getSectorBossHpForSector(sector: number): {
   level: number;
 } {
   const s = Math.max(1, Math.round(sector));
-  const totalHp = Math.round(getExpectedDepthDps(10, s) * 23);
+  const totalHp = Math.round(getExpectedDepthDps(10, s) * 19);
   const hullHp = Math.round(totalHp * 0.38);
   const turretHp = Math.round(totalHp * 0.12);
   const armorHp = Math.round(totalHp * 0.16);

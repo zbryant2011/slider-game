@@ -652,6 +652,7 @@ export interface HudSnapshot {
   wingmen: Array<{ id: WingmanId; name: string; level: 1 | 2 | 3; side: 'left' | 'right'; color: string }>;
   drones: Array<{ id: DroneId; name: string; level: 1 | 2 | 3; color: string }>;
   mods: PlayerMods;
+  nodeBuffs: { damageAdd: number; fireRateAdd: number; critChanceAdd: number };
   depth: number;
   sector: number;
   enemyLevel: number;
