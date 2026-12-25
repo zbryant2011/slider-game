@@ -490,6 +490,17 @@ export class SoundFX {
     const ctx = this.readyCtx;
     if (!ctx) return;
     const now = ctx.currentTime;
+    if (rarity === 'glitched') {
+      // Distinctive chromatic glitch chord: detuned stepped saw/square shimmer + sub hit
+      const glitchNotes = [293.66, 311.13, 622.25, 415.3, 830.61, 1244.51];
+      glitchNotes.forEach((freq, idx) => {
+        const t = now + idx * 0.038;
+        this.playTone(ctx, idx % 2 === 0 ? 'sawtooth' : 'square', freq, freq * (idx % 2 === 0 ? 1.03 : 0.96), t, 0.16, 0.052);
+        this.playTone(ctx, 'triangle', freq * 1.5, freq * 1.44, t + 0.012, 0.12, 0.028);
+      });
+      this.playTone(ctx, 'sawtooth', 146.83, 73.42, now, 0.34, 0.065);
+      return;
+    }
     const tier = Math.max(0, RARITY_ORDER.indexOf(rarity));
     // Synthwave A-major / Lydian lift
     const notes = [440, 554.37, 659.25, 880, 1108.73, 1318.5];

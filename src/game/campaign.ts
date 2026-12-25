@@ -48,12 +48,18 @@ export interface CreateCampaignOptions {
   baseStartingTroopers?: number;
   startingScrap?: number;
   rerollCharges?: number;
+  banishCharges?: number;
+  heatLevel?: number;
   lootLuckAdd?: number;
   critChanceAdd?: number;
   gateFlipAdd?: number;
+  blastRadiusAdd?: number;
+  moveSpeedMult?: number;
+  comboDamageAdd?: number;
+  statusPotencyAdd?: number;
 }
 
-/** Creates a fresh persistent CampaignRunState ready for Sector 1, Depth 1. */
+/** Creates a fresh persistent CampaignRunState ready for Act 1, Depth 1. */
 export function createCampaignRun(options?: CreateCampaignOptions): CampaignRunState {
   const seed = options?.seed ?? Math.floor(Math.random() * 0x7fffffff);
   const heroMaxHp = Math.max(1, Math.round(options?.heroMaxHp ?? BALANCE.heroBaseHp));
@@ -65,6 +71,10 @@ export function createCampaignRun(options?: CreateCampaignOptions): CampaignRunS
   if (options?.lootLuckAdd) mods.lootLuckAdd += options.lootLuckAdd;
   if (options?.critChanceAdd) mods.critChanceAdd += options.critChanceAdd;
   if (options?.gateFlipAdd) mods.gateFlipMult = Number((mods.gateFlipMult + options.gateFlipAdd).toFixed(2));
+  if (options?.blastRadiusAdd) mods.blastRadiusAdd += options.blastRadiusAdd;
+  if (options?.moveSpeedMult) mods.moveSpeedMult = options.moveSpeedMult;
+  if (options?.comboDamageAdd) mods.comboDamageAdd = options.comboDamageAdd;
+  if (options?.statusPotencyAdd) mods.statusPotencyAdd = options.statusPotencyAdd;
 
   const wingmen = (options?.wingmen ?? []).slice(0, 2).map((w, idx) => ({
     id: w.id,
@@ -86,6 +96,12 @@ export function createCampaignRun(options?: CreateCampaignOptions): CampaignRunS
     status: 'active',
     sector: 1,
     depth: 1,
+    heatLevel: Math.max(0, Math.min(10, Math.round(options?.heatLevel ?? 0))),
+    banishCharges: Math.max(0, Math.round(options?.banishCharges ?? 0)),
+    banishedKeys: [],
+    bountyCritStacks: 0,
+    runStartTimeMs: Date.now(),
+    runDurationSeconds: 0,
     heroHp: heroMaxHp,
     heroMaxHp,
     heroMaxShield,
@@ -108,7 +124,13 @@ export function createCampaignRun(options?: CreateCampaignOptions): CampaignRunS
       kills: 0,
       totalDamage: 0,
       highestCrit: 0,
+      overcritCount: 0,
+      gatesFlipped: 0,
+      vaultsCracked: 0,
       scrapEarned: 0,
+      scrapSpentAtShop: 0,
+      speedersKilled: 0,
+      maxTroopers: Math.max(1, Math.round(options?.baseStartingTroopers ?? BALANCE.startingTroopers)),
       weaponsLooted: 0,
       combosTriggered: 0,
       combosByType: createEmptyComboCounts(),
@@ -145,7 +167,33 @@ export function loadCampaignRun(): CampaignRunState | null {
     ) {
       return null;
     }
-    return parsed as CampaignRunState;
+    const c = parsed as CampaignRunState;
+    c.heatLevel = typeof c.heatLevel === 'number' ? c.heatLevel : 0;
+    c.banishCharges = typeof c.banishCharges === 'number' ? c.banishCharges : 0;
+    c.banishedKeys = Array.isArray(c.banishedKeys) ? c.banishedKeys : [];
+    c.bountyCritStacks = typeof c.bountyCritStacks === 'number' ? c.bountyCritStacks : 0;
+    c.runStartTimeMs = typeof c.runStartTimeMs === 'number' ? c.runStartTimeMs : Date.now();
+    c.runDurationSeconds = typeof c.runDurationSeconds === 'number' ? c.runDurationSeconds : 0;
+    c.totals = {
+      nodesCleared: c.totals?.nodesCleared ?? 0,
+      combatNodesCleared: c.totals?.combatNodesCleared ?? 0,
+      elitesDefeated: c.totals?.elitesDefeated ?? 0,
+      bossesDefeated: c.totals?.bossesDefeated ?? 0,
+      kills: c.totals?.kills ?? 0,
+      totalDamage: c.totals?.totalDamage ?? 0,
+      highestCrit: c.totals?.highestCrit ?? 0,
+      overcritCount: c.totals?.overcritCount ?? 0,
+      gatesFlipped: c.totals?.gatesFlipped ?? 0,
+      vaultsCracked: c.totals?.vaultsCracked ?? 0,
+      scrapEarned: c.totals?.scrapEarned ?? 0,
+      scrapSpentAtShop: c.totals?.scrapSpentAtShop ?? 0,
+      speedersKilled: c.totals?.speedersKilled ?? 0,
+      maxTroopers: c.totals?.maxTroopers ?? c.baseStartingTroopers ?? BALANCE.startingTroopers,
+      weaponsLooted: c.totals?.weaponsLooted ?? 0,
+      combosTriggered: c.totals?.combosTriggered ?? 0,
+      combosByType: { ...createEmptyComboCounts(), ...(c.totals?.combosByType ?? {}) },
+    };
+    return c;
   } catch {
     return null;
   }
@@ -161,7 +209,7 @@ export function clearCampaignRun(): void {
 
 /**
  * Shared passive augment math used by both in-combat Synth-Terminals and
- * out-of-combat reward screens (Elite drafts, Chop Shop, etc.).
+ * out-of-combat reward screens (Elite drafts, Chop Shop, Glitch Signals).
  */
 export function applyPassiveAugmentStats(
   mods: PlayerMods,
@@ -216,6 +264,18 @@ export function applyPassiveAugmentStats(
       mods.critChanceAdd += 0.2;
       mods.critDamageAdd += 0.45;
       break;
+    // Glitched Passive Augments (static portions; reactive triggers live in engine.ts)
+    case 'overload_greed':
+      mods.lootLuckAdd = Number((mods.lootLuckAdd + 0.6).toFixed(2));
+      mods.scrapGainMult = Number((mods.scrapGainMult + 0.5).toFixed(2));
+      break;
+    case 'phantom_squad':
+      baseTrooperAdd = 3;
+      bonusTroopers = 3;
+      break;
+    case 'chromatic_instability':
+      mods.critChanceAdd = Number((mods.critChanceAdd - 0.12).toFixed(2));
+      break;
   }
 
   return { healHp, healShield, bonusTroopers, baseTrooperAdd };
@@ -246,11 +306,20 @@ export function applyCombatNodeResult(
   };
   campaign.runScrap = Math.max(0, Math.round(result.runScrap));
   campaign.baseStartingTroopers = Math.max(1, Math.round(result.baseStartingTroopers));
+  campaign.banishCharges = Math.max(0, Math.round(result.banishCharges));
+  campaign.banishedKeys = [...result.banishedKeys];
+  campaign.bountyCritStacks = Math.max(0, Math.round(result.bountyCritStacks));
   campaign.lootGuard = { ...result.lootGuard };
+  campaign.runDurationSeconds += Math.max(0, Math.round(result.stats.elapsedSeconds));
 
   campaign.totals.kills += result.stats.kills;
   campaign.totals.totalDamage += Math.round(result.stats.totalDamage);
   campaign.totals.highestCrit = Math.max(campaign.totals.highestCrit, Math.round(result.stats.highestCrit));
+  campaign.totals.overcritCount = (campaign.totals.overcritCount ?? 0) + (result.stats.overcritCount ?? 0);
+  campaign.totals.gatesFlipped = (campaign.totals.gatesFlipped ?? 0) + (result.stats.gatesFlipped ?? 0);
+  campaign.totals.vaultsCracked = (campaign.totals.vaultsCracked ?? 0) + (result.stats.vaultsCracked ?? 0);
+  campaign.totals.speedersKilled = (campaign.totals.speedersKilled ?? 0) + (result.speedersKilled ?? result.stats.speedersKilled ?? 0);
+  campaign.totals.maxTroopers = Math.max(campaign.totals.maxTroopers ?? 0, result.stats.maxTroopers ?? 0);
   campaign.totals.scrapEarned += Math.max(0, Math.round(result.scrapEarned));
   campaign.totals.weaponsLooted += result.stats.weaponsLooted;
   campaign.totals.combosTriggered =
@@ -321,7 +390,7 @@ export function applyDraftOptionToCampaign(
   }
 }
 
-/** Applies a run-defining Boss Relic to CampaignRunState (P2-3). */
+/** Applies a run-defining Boss Relic to CampaignRunState (P2-3 / P3-5). */
 export function applyBossRelicToCampaign(campaign: CampaignRunState, relicId: string): void {
   if (!campaign.relicIds.includes(relicId)) {
     campaign.relicIds.push(relicId);
@@ -363,5 +432,18 @@ export function applyBossRelicToCampaign(campaign: CampaignRunState, relicId: st
       campaign.runScrap += 120;
       campaign.totals.scrapEarned += 120;
       break;
+    case 'glitch_crown':
+      campaign.mods.damageMult = Number((campaign.mods.damageMult + 0.2).toFixed(2));
+      break;
+    case 'swarm_command_relay':
+      campaign.baseStartingTroopers += 2;
+      break;
+    case 'high_roller_beacon':
+      campaign.mods.scrapGainMult = Number((campaign.mods.scrapGainMult + 0.25).toFixed(2));
+      break;
+    case 'prismatic_core':
+      campaign.mods.comboDamageAdd = Number(((campaign.mods.comboDamageAdd ?? 0) + 0.25).toFixed(2));
+      break;
+    // dyson_battery & elemental_catalyst are handled dynamically inside engine.ts
   }
 }

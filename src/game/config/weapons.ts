@@ -12,6 +12,7 @@ import type {
 } from '../types';
 
 export const RARITY_ORDER: Rarity[] = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
+export const ALL_RARITIES: Rarity[] = [...RARITY_ORDER, 'glitched'];
 
 export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
   common: {
@@ -73,6 +74,18 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     damageMult: 1.88,
     critBonus: 0.24,
     salvageScrap: 150,
+  },
+  glitched: {
+    id: 'glitched',
+    label: 'GLITCHED',
+    color: '#ff1e56',
+    bgTint: 'rgba(255, 30, 86, 0.24)',
+    beamColor: 'rgba(255, 30, 86, 0.96)',
+    glowColor: '#00f0ff',
+    affixSlots: 2,
+    damageMult: 1.72,
+    critBonus: 0.18,
+    salvageScrap: 140,
   },
 };
 
@@ -352,96 +365,96 @@ export const AFFIX_POOL: AffixConfig[] = [
   {
     id: 'damage_pct',
     badge: '+DMG',
-    minByRarity: { common: 0, uncommon: 9, rare: 14, epic: 20, legendary: 26 },
-    maxByRarity: { common: 0, uncommon: 15, rare: 22, epic: 30, legendary: 38 },
+    minByRarity: { common: 0, uncommon: 9, rare: 14, epic: 20, legendary: 26, glitched: 24 },
+    maxByRarity: { common: 0, uncommon: 15, rare: 22, epic: 30, legendary: 38, glitched: 38 },
     formatLabel: (v) => `+${v}% Damage`,
     weight: 14,
   },
   {
     id: 'fire_rate_pct',
     badge: '+ROF',
-    minByRarity: { common: 0, uncommon: 8, rare: 12, epic: 17, legendary: 22 },
-    maxByRarity: { common: 0, uncommon: 14, rare: 19, epic: 25, legendary: 32 },
+    minByRarity: { common: 0, uncommon: 8, rare: 12, epic: 17, legendary: 22, glitched: 20 },
+    maxByRarity: { common: 0, uncommon: 14, rare: 19, epic: 25, legendary: 32, glitched: 32 },
     formatLabel: (v) => `+${v}% Fire Rate`,
     weight: 13,
   },
   {
     id: 'crit_chance_pct',
     badge: '+CRIT',
-    minByRarity: { common: 0, uncommon: 8, rare: 12, epic: 18, legendary: 24 },
-    maxByRarity: { common: 0, uncommon: 14, rare: 20, epic: 26, legendary: 36 },
+    minByRarity: { common: 0, uncommon: 8, rare: 12, epic: 18, legendary: 24, glitched: 22 },
+    maxByRarity: { common: 0, uncommon: 14, rare: 20, epic: 26, legendary: 36, glitched: 34 },
     formatLabel: (v) => `+${v}% Crit Chance`,
     weight: 13,
   },
   {
     id: 'crit_damage_pct',
     badge: '+CRIT DMG',
-    minByRarity: { common: 0, uncommon: 16, rare: 24, epic: 36, legendary: 50 },
-    maxByRarity: { common: 0, uncommon: 26, rare: 38, epic: 52, legendary: 75 },
+    minByRarity: { common: 0, uncommon: 16, rare: 24, epic: 36, legendary: 50, glitched: 44 },
+    maxByRarity: { common: 0, uncommon: 26, rare: 38, epic: 52, legendary: 75, glitched: 72 },
     formatLabel: (v) => `+${v}% Crit Damage`,
     weight: 11,
   },
   {
     id: 'multishot',
     badge: '+MULTI',
-    minByRarity: { common: 0, uncommon: 1, rare: 1, epic: 1, legendary: 2 },
-    maxByRarity: { common: 0, uncommon: 1, rare: 1, epic: 2, legendary: 2 },
+    minByRarity: { common: 0, uncommon: 1, rare: 1, epic: 1, legendary: 2, glitched: 1 },
+    maxByRarity: { common: 0, uncommon: 1, rare: 1, epic: 2, legendary: 2, glitched: 2 },
     formatLabel: (v) => `+${v} Multishot`,
     weight: 8,
   },
   {
     id: 'pierce',
     badge: 'PIERCE',
-    minByRarity: { common: 0, uncommon: 1, rare: 2, epic: 2, legendary: 3 },
-    maxByRarity: { common: 0, uncommon: 1, rare: 2, epic: 3, legendary: 4 },
+    minByRarity: { common: 0, uncommon: 1, rare: 2, epic: 2, legendary: 3, glitched: 2 },
+    maxByRarity: { common: 0, uncommon: 1, rare: 2, epic: 3, legendary: 4, glitched: 4 },
     formatLabel: (v) => `+${v} Pierce`,
     weight: 9,
   },
   {
     id: 'blast_radius',
     badge: '+BLAST',
-    minByRarity: { common: 0, uncommon: 18, rare: 26, epic: 34, legendary: 44 },
-    maxByRarity: { common: 0, uncommon: 24, rare: 34, epic: 46, legendary: 58 },
+    minByRarity: { common: 0, uncommon: 18, rare: 26, epic: 34, legendary: 44, glitched: 38 },
+    maxByRarity: { common: 0, uncommon: 24, rare: 34, epic: 46, legendary: 58, glitched: 56 },
     formatLabel: (v) => `+${v} Blast Radius`,
     weight: 8,
   },
   {
     id: 'gate_flip_speed',
     badge: '+GATE',
-    minByRarity: { common: 0, uncommon: 22, rare: 32, epic: 45, legendary: 60 },
-    maxByRarity: { common: 0, uncommon: 32, rare: 45, epic: 65, legendary: 85 },
+    minByRarity: { common: 0, uncommon: 22, rare: 32, epic: 45, legendary: 60, glitched: 50 },
+    maxByRarity: { common: 0, uncommon: 32, rare: 45, epic: 65, legendary: 85, glitched: 82 },
     formatLabel: (v) => `+${v}% Gate Flip`,
     weight: 10,
   },
   {
     id: 'vault_breaker',
     badge: '+VAULT',
-    minByRarity: { common: 0, uncommon: 22, rare: 34, epic: 48, legendary: 65 },
-    maxByRarity: { common: 0, uncommon: 34, rare: 48, epic: 65, legendary: 90 },
+    minByRarity: { common: 0, uncommon: 22, rare: 34, epic: 48, legendary: 65, glitched: 55 },
+    maxByRarity: { common: 0, uncommon: 34, rare: 48, epic: 65, legendary: 90, glitched: 85 },
     formatLabel: (v) => `+${v}% Vault Breaker`,
     weight: 10,
   },
   {
     id: 'squad_fire_rate',
     badge: '+SQUAD',
-    minByRarity: { common: 0, uncommon: 12, rare: 18, epic: 26, legendary: 36 },
-    maxByRarity: { common: 0, uncommon: 18, rare: 26, epic: 36, legendary: 50 },
+    minByRarity: { common: 0, uncommon: 12, rare: 18, epic: 26, legendary: 36, glitched: 30 },
+    maxByRarity: { common: 0, uncommon: 18, rare: 26, epic: 36, legendary: 50, glitched: 48 },
     formatLabel: (v) => `+${v}% Squad ROF`,
     weight: 10,
   },
   {
     id: 'loot_luck',
     badge: '+LUCK',
-    minByRarity: { common: 0, uncommon: 12, rare: 20, epic: 30, legendary: 45 },
-    maxByRarity: { common: 0, uncommon: 20, rare: 30, epic: 45, legendary: 65 },
+    minByRarity: { common: 0, uncommon: 12, rare: 20, epic: 30, legendary: 45, glitched: 35 },
+    maxByRarity: { common: 0, uncommon: 20, rare: 30, epic: 45, legendary: 65, glitched: 62 },
     formatLabel: (v) => `+${v}% Loot Luck`,
     weight: 7,
   },
   {
     id: 'scrap_gain',
     badge: '+SCRAP',
-    minByRarity: { common: 0, uncommon: 18, rare: 28, epic: 40, legendary: 60 },
-    maxByRarity: { common: 0, uncommon: 28, rare: 40, epic: 58, legendary: 80 },
+    minByRarity: { common: 0, uncommon: 18, rare: 28, epic: 40, legendary: 60, glitched: 45 },
+    maxByRarity: { common: 0, uncommon: 28, rare: 40, epic: 58, legendary: 80, glitched: 78 },
     formatLabel: (v) => `+${v}% Scrap Gain`,
     weight: 7,
   },
@@ -464,13 +477,13 @@ export const DEPTH_BAND_BOUNDS = {
   endlessFromAct: 4,
 } as const;
 
-/** Standard-drop rarity weights per depth band (each row sums to 100). */
+/** Standard-drop rarity weights per depth band (each row sums to 100; Glitched rolls via wildcard/events). */
 export const DEPTH_BAND_RARITY_WEIGHTS: Record<DepthBand, Record<Rarity, number>> = {
-  act1_early: { common: 44, uncommon: 40, rare: 13.75, epic: 2.0, legendary: 0.25 },
-  act1_late: { common: 24, uncommon: 39, rare: 27.0, epic: 9.0, legendary: 1.0 },
-  act2: { common: 10, uncommon: 25, rare: 38.0, epic: 22.5, legendary: 4.5 },
-  act3: { common: 3, uncommon: 14, rare: 34.0, epic: 38.0, legendary: 11.0 },
-  endless: { common: 1, uncommon: 9, rare: 30.0, epic: 42.0, legendary: 18.0 },
+  act1_early: { common: 44, uncommon: 40, rare: 13.75, epic: 2.0, legendary: 0.25, glitched: 0 },
+  act1_late: { common: 24, uncommon: 39, rare: 27.0, epic: 9.0, legendary: 1.0, glitched: 0 },
+  act2: { common: 10, uncommon: 25, rare: 38.0, epic: 22.5, legendary: 4.5, glitched: 0 },
+  act3: { common: 3, uncommon: 14, rare: 34.0, epic: 38.0, legendary: 11.0, glitched: 0 },
+  endless: { common: 1, uncommon: 9, rare: 30.0, epic: 42.0, legendary: 18.0, glitched: 0 },
 };
 
 export interface DropSourceBandModifier {
@@ -522,7 +535,7 @@ export const DROP_SOURCE_MODIFIERS: Record<DropSource, Record<DepthBand, DropSou
  */
 export const LOOT_LUCK_RARITY_SCALING = {
   maxLuck: 1.5,
-  coef: { common: -1.2, uncommon: -0.2, rare: 1.0, epic: 2.0, legendary: 3.0 } as Record<Rarity, number>,
+  coef: { common: -1.2, uncommon: -0.2, rare: 1.0, epic: 2.0, legendary: 3.0, glitched: 0 } as Record<Rarity, number>,
   minMult: 0.2,
 };
 

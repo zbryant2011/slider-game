@@ -147,6 +147,7 @@ export const WEAPON_ELEMENT_ROLL_ODDS: Record<Rarity, number> = {
   rare: 0.65,
   epic: 0.85,
   legendary: 1.0,
+  glitched: 1.0,
 };
 
 /** Resolves an order-independent elemental pair into one of the 4 Signature Combos, or null. */

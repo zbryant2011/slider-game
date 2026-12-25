@@ -26,7 +26,7 @@ export const ENEMY_CONFIGS: Record<EnemyKind, EnemyArchetypeConfig> = {
     radius: 17,
     trooperDamage: 1,
     heroDamage: 10,
-    scrapReward: 3,
+    scrapReward: 2,
     score: 35,
     primaryColor: '#ff2e63',
     accentColor: '#ff9a3c',
@@ -682,9 +682,13 @@ export interface WaveDensityProfile {
   maxActiveEnemies: number;
   fillerInterval: number;
   dualLaneChance: number;
+  tripleLaneChance: number;
   picketChance: number;
   picketCount: number;
   overchargedChance: number;
+  extraBruisers: number;
+  bombBotChance: number;
+  minBoardFloor: number;
 }
 
 /** Explicit Enemy Level derived from act/sector, depth (1..8), node kind, and optional wave offset. */
@@ -869,25 +873,32 @@ export function getSectorBossHpForSector(sector: number): {
 export function getWaveDensityProfile(
   depth: number,
   sector: number,
-  nodeKind: CombatNodeKind
+  nodeKind: CombatNodeKind,
+  heatDensityMult = 1
 ): WaveDensityProfile {
   const lv = getEnemyLevel(depth, sector, nodeKind);
-  const baseRunners = 5 + (lv - 1) * 1.15;
+  const baseRunners = (8 + (lv - 1) * 1.85) * heatDensityMult;
   const nodeRunnerMult =
-    nodeKind === 'vault_heist' ? 0.65 : nodeKind === 'elite_convoy' ? 1.12 : 1.0;
-  const runnersPerWave = Math.max(3, Math.round(baseRunners * nodeRunnerMult));
-  const maxActiveEnemies = Math.min(76, Math.round(24 + (lv - 1) * 3.1));
-  const baseInterval = Math.max(2.0, 4.4 - (lv - 1) * 0.14);
+    nodeKind === 'vault_heist' ? 0.72 : nodeKind === 'elite_convoy' ? 1.22 : 1.0;
+  const runnersPerWave = Math.min(58, Math.max(5, Math.round(baseRunners * nodeRunnerMult)));
+  const maxActiveEnemies = Math.min(120, Math.round((38 + (lv - 1) * 4.4) * heatDensityMult));
+  const baseInterval = Math.max(1.25, 3.15 - (lv - 1) * 0.11);
   const fillerInterval = Number(
     Math.max(
-      1.85,
-      baseInterval + (nodeKind === 'vault_heist' ? 0.9 : nodeKind === 'elite_convoy' ? -0.2 : 0)
+      1.15,
+      (baseInterval + (nodeKind === 'vault_heist' ? 0.55 : nodeKind === 'elite_convoy' ? -0.2 : 0)) /
+        Math.sqrt(heatDensityMult)
     ).toFixed(2)
   );
-  const dualLaneChance = lv < 5 ? 0 : lv < 8 ? 0.35 : lv < 11 ? 0.52 : 0.7;
-  const picketChance = Math.min(0.88, 0.45 + (lv - 1) * 0.04);
-  const picketCount = lv <= 2 ? 2 : lv <= 6 ? 3 : lv <= 11 ? 4 : 5;
-  const overchargedChance = lv < 6 ? 0 : Math.min(0.26, (lv - 5) * 0.03);
+  const dualLaneChance =
+    lv <= 1 ? 0.25 : lv <= 4 ? 0.5 : lv <= 8 ? 0.72 : lv <= 14 ? 0.88 : 0.96;
+  const tripleLaneChance = lv < 8 ? 0 : lv < 14 ? 0.28 : lv < 20 ? 0.45 : 0.62;
+  const picketChance = Math.min(0.95, 0.65 + (lv - 1) * 0.03);
+  const picketCount = lv <= 2 ? 4 : lv <= 6 ? 6 : lv <= 11 ? 8 : lv <= 17 ? 10 : 12;
+  const overchargedChance = lv < 4 ? 0 : Math.min(0.38, (lv - 3) * 0.035);
+  const extraBruisers = lv < 4 ? 0 : lv < 10 ? 1 : lv < 17 ? 2 : 3;
+  const bombBotChance = Math.min(0.55, 0.12 + (lv - 1) * 0.025);
+  const minBoardFloor = Math.min(28, Math.round((7 + (lv - 1) * 1.0) * heatDensityMult));
 
   return {
     level: lv,
@@ -895,8 +906,12 @@ export function getWaveDensityProfile(
     maxActiveEnemies,
     fillerInterval,
     dualLaneChance,
+    tripleLaneChance,
     picketChance,
     picketCount,
     overchargedChance,
+    extraBruisers,
+    bombBotChance,
+    minBoardFloor,
   };
 }

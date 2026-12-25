@@ -1,5 +1,11 @@
 import { BALANCE } from './config/balance';
 import {
+  MILESTONE_CONTRACTS,
+  getContractProgress,
+  type ContractConfig,
+} from './config/contracts';
+import { getHeatEffects, clampHeatLevel } from './config/heat';
+import {
   GARAGE_ARMORY_ITEMS,
   GARAGE_UPGRADES,
   STARTING_RUNNERS,
@@ -9,9 +15,9 @@ import {
   type StartingRunnerId,
 } from './config/meta';
 import { CORE_WEAPON_ARCHETYPES } from './config/weapons';
-import { createStarterWeaponForArchetype } from './loot';
+import { createStarterWeaponForArchetype, infuseWeaponElement } from './loot';
 import type { CreateCampaignOptions } from './campaign';
-import type { CampaignRunState, WeaponArchetypeId } from './types';
+import type { CampaignRunState, CareerHistoryState, WeaponArchetypeId } from './types';
 
 export const STORAGE_GARAGE_PROFILE = 'lootlane_p2_garage_profile';
 const GARAGE_VERSION = 1;
@@ -27,6 +33,12 @@ export interface GarageProfile {
   lifetimeRuns: number;
   lifetimeNodesCleared: number;
   lifetimeBestCrit: number;
+  // Phase 3 · Milestone J
+  heatUnlocked: boolean;
+  selectedHeat: number;
+  highestHeatCleared: number;
+  completedContracts: string[];
+  runnerAct3Victories: StartingRunnerId[];
 }
 
 export interface SynthCoreBreakdown {
@@ -40,6 +52,9 @@ export interface SynthCoreBreakdown {
   extractionBonusCores: number;
   victoryBonusCores: number;
   midRunSiphonedCores: number;
+  heatBonusCores: number;
+  extractorBonusCores: number;
+  heatLevel: number;
   totalEarned: number;
 }
 
@@ -56,11 +71,23 @@ export function createDefaultGarageProfile(): GarageProfile {
       starting_scrap: 0,
       signal_scrambler: 0,
       squad_barracks: 0,
+      elemental_infuser: 0,
+      black_market_pass: 0,
+      draft_banish_chip: 0,
+      draft_extra_card: 0,
+      starter_elem_cap: 0,
+      emergency_shield_cell: 0,
+      core_extractor: 0,
     },
     bestSector: 1,
     lifetimeRuns: 0,
     lifetimeNodesCleared: 0,
     lifetimeBestCrit: 0,
+    heatUnlocked: false,
+    selectedHeat: 0,
+    highestHeatCleared: 0,
+    completedContracts: [],
+    runnerAct3Victories: [],
   };
 }
 
@@ -83,6 +110,13 @@ export function loadGarageProfile(): GarageProfile {
         ...base.upgrades,
         ...(parsed.upgrades ?? {}),
       },
+      heatUnlocked: Boolean(parsed.heatUnlocked),
+      selectedHeat: clampHeatLevel(parsed.selectedHeat ?? 0),
+      highestHeatCleared: clampHeatLevel(parsed.highestHeatCleared ?? 0),
+      completedContracts: Array.isArray(parsed.completedContracts) ? parsed.completedContracts : [],
+      runnerAct3Victories: Array.isArray(parsed.runnerAct3Victories)
+        ? parsed.runnerAct3Victories
+        : [],
     };
   } catch {
     return createDefaultGarageProfile();
@@ -103,7 +137,10 @@ export function resetGarageProfile(): GarageProfile {
   return fresh;
 }
 
-export function calculateSynthCorePayout(campaign: CampaignRunState): SynthCoreBreakdown {
+export function calculateSynthCorePayout(
+  campaign: CampaignRunState,
+  profile?: GarageProfile
+): SynthCoreBreakdown {
   const nodesCleared = campaign.totals.nodesCleared;
   const elitesDefeated = campaign.totals.elitesDefeated;
   const bossesDefeated = campaign.totals.bossesDefeated;
@@ -122,7 +159,17 @@ export function calculateSynthCorePayout(campaign: CampaignRunState): SynthCoreB
     extractionBonusCores +
     victoryBonusCores +
     midRunSiphonedCores;
-  const totalEarned = Math.max(SYNTH_CORE_RATES.minAward, rawTotal);
+  const baseSubtotal = Math.max(SYNTH_CORE_RATES.minAward, rawTotal);
+
+  const heatLevel = clampHeatLevel(campaign.heatLevel ?? 0);
+  const heatMult = getHeatEffects(heatLevel).coreMultiplier;
+  const withHeat = Math.round(baseSubtotal * heatMult);
+  const heatBonusCores = Math.max(0, withHeat - baseSubtotal);
+
+  const extractorRank = profile?.upgrades.core_extractor ?? 0;
+  const extractorMult = 1 + extractorRank * 0.1;
+  const totalEarned = Math.round(withHeat * extractorMult);
+  const extractorBonusCores = Math.max(0, totalEarned - withHeat);
 
   return {
     nodesCleared,
@@ -135,6 +182,9 @@ export function calculateSynthCorePayout(campaign: CampaignRunState): SynthCoreB
     extractionBonusCores,
     victoryBonusCores,
     midRunSiphonedCores,
+    heatBonusCores,
+    extractorBonusCores,
+    heatLevel,
     totalEarned,
   };
 }
@@ -143,14 +193,57 @@ export function awardRunSynthCores(
   profile: GarageProfile,
   campaign: CampaignRunState
 ): SynthCoreBreakdown {
-  const breakdown = calculateSynthCorePayout(campaign);
+  const breakdown = calculateSynthCorePayout(campaign, profile);
   profile.synthCores += breakdown.totalEarned;
   profile.lifetimeRuns += 1;
   profile.lifetimeNodesCleared += campaign.totals.nodesCleared;
   profile.bestSector = Math.max(profile.bestSector, campaign.sector);
   profile.lifetimeBestCrit = Math.max(profile.lifetimeBestCrit, campaign.totals.highestCrit);
+
+  if (campaign.status === 'victory') {
+    profile.heatUnlocked = true;
+    profile.highestHeatCleared = Math.max(
+      profile.highestHeatCleared,
+      clampHeatLevel(campaign.heatLevel ?? 0)
+    );
+    const runnerId = campaign.runnerId as StartingRunnerId;
+    if (!profile.runnerAct3Victories.includes(runnerId)) {
+      profile.runnerAct3Victories.push(runnerId);
+    }
+  }
+
   saveGarageProfile(profile);
   return breakdown;
+}
+
+export function evaluateAndClaimContracts(
+  profile: GarageProfile,
+  history: CareerHistoryState,
+  liveCampaign?: CampaignRunState | null
+): ContractConfig[] {
+  const newlyCompleted: ContractConfig[] = [];
+  const ctx = {
+    history,
+    runnerAct3Victories: profile.runnerAct3Victories,
+    highestHeatCleared: profile.highestHeatCleared,
+    liveCampaign,
+  };
+  for (const contract of MILESTONE_CONTRACTS) {
+    if (profile.completedContracts.includes(contract.id)) continue;
+    const progress = getContractProgress(contract.id, ctx, false);
+    if (progress.completed) {
+      profile.completedContracts.push(contract.id);
+      profile.synthCores += contract.coreReward;
+      if (contract.id === 'sovereign_slayer') {
+        profile.heatUnlocked = true;
+      }
+      newlyCompleted.push(contract);
+    }
+  }
+  if (newlyCompleted.length > 0) {
+    saveGarageProfile(profile);
+  }
+  return newlyCompleted;
 }
 
 export function purchaseArmoryItem(profile: GarageProfile, id: GarageArmoryId): boolean {
@@ -181,6 +274,11 @@ export function selectRunner(profile: GarageProfile, runnerId: StartingRunnerId)
   return true;
 }
 
+export function setSelectedHeat(profile: GarageProfile, heat: number): void {
+  profile.selectedHeat = clampHeatLevel(heat);
+  saveGarageProfile(profile);
+}
+
 export function purchaseGarageUpgrade(profile: GarageProfile, upgradeId: GarageUpgradeId): boolean {
   const cfg = GARAGE_UPGRADES.find((u) => u.id === upgradeId);
   if (!cfg) return false;
@@ -200,6 +298,12 @@ export function unlockAllGarageItems(profile: GarageProfile): void {
   for (const u of GARAGE_UPGRADES) {
     profile.upgrades[u.id] = u.maxRank;
   }
+  profile.heatUnlocked = true;
+  for (const c of MILESTONE_CONTRACTS) {
+    if (!profile.completedContracts.includes(c.id)) {
+      profile.completedContracts.push(c.id);
+    }
+  }
   saveGarageProfile(profile);
 }
 
@@ -217,24 +321,44 @@ export function getUnlockedWeaponArchetypes(
   return pool;
 }
 
-export function buildCampaignOptionsFromGarage(profile: GarageProfile): CreateCampaignOptions {
+export function buildCampaignOptionsFromGarage(
+  profile: GarageProfile,
+  devUnlockAll = false
+): CreateCampaignOptions {
   const runner =
     STARTING_RUNNERS.find((r) => r.id === profile.selectedRunnerId) ?? STARTING_RUNNERS[0];
+  let weapon = createStarterWeaponForArchetype(runner.weaponArchetype);
+  let statusPotencyAdd = 0;
+
+  if ((profile.upgrades.starter_elem_cap ?? 0) > 0) {
+    if (runner.weaponArchetype === 'arc_coil' || weapon.element !== null) {
+      statusPotencyAdd = 0.15;
+    } else {
+      weapon = infuseWeaponElement(weapon, runner.starterCapElement);
+    }
+  }
+
   return {
     runnerId: runner.id,
-    weapon: createStarterWeaponForArchetype(runner.weaponArchetype),
+    weapon,
     wingmen: runner.starterWingman ? [runner.starterWingman] : [],
     drones: runner.starterDrone ? [runner.starterDrone] : [],
     heroMaxHp: runner.heroMaxHp,
-    heroMaxShield: runner.heroMaxShield,
+    heroMaxShield: runner.heroMaxShield + (profile.upgrades.emergency_shield_cell ?? 0) * 10,
     critChanceAdd: runner.critChanceBonus,
     gateFlipAdd: runner.gateFlipBonus ?? 0,
+    blastRadiusAdd: runner.blastRadiusBonus ?? 0,
+    moveSpeedMult: 1 + (runner.moveSpeedBonus ?? 0),
+    comboDamageAdd: runner.comboDamageBonus ?? 0,
+    statusPotencyAdd,
     baseStartingTroopers:
       BALANCE.startingTroopers +
       (runner.baseTrooperBonus ?? 0) +
       (profile.upgrades.squad_barracks ?? 0),
     startingScrap: (profile.upgrades.starting_scrap ?? 0) * 30,
     rerollCharges: profile.upgrades.reroll_chip ?? 0,
+    banishCharges: profile.upgrades.draft_banish_chip ?? 0,
+    heatLevel: profile.heatUnlocked || devUnlockAll ? clampHeatLevel(profile.selectedHeat ?? 0) : 0,
     lootLuckAdd: (profile.upgrades.signal_scrambler ?? 0) * 0.04,
   };
 }

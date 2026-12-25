@@ -1,6 +1,6 @@
 # Epic: Phase 3 — Elemental Buildcraft, Glitched Loot, 3-Act Campaign & Deep Meta
 
-> **Status:** Ready for Review (Pre-Implementation)
+> **Status:** Complete — Milestones G, H, I, and J Implemented & Verified (`feat/phase-3-milestones-h-j-density` PR pending playtest merge)
 > **Design References:**
 > - [Phase 3 Systems Spec](../design/phase-3-systems.md)
 > - [Vision & Theme](../design/vision-and-theme.md)
@@ -44,9 +44,9 @@ Deepen the polished Phase 2 roguelite foundation (`Loot Lane` — TypeScript + C
     - Trigger the 4 Signature Combos with `0.9s` per-target ICD: `Superconduct` (`Cryo+Shock`), `Meltdown` (`Plasma+Corrosive`), `Thermal Shatter` (`Cryo+Plasma`), and `Acid Arc` (`Shock+Corrosive`). Unpaired pairs coexist cleanly.
     - Track `combosTriggered` and per-combo counts in `RunStats` / `CampaignRunTotals`.
 - **Acceptance Criteria:**
-  - [ ] Each of the 4 elements applies measurable combat effects to Swarm Runners, Barrier Bruisers, Crates, and Boss parts.
-  - [ ] All 4 Signature Combos trigger reliably with distinct burst/DoT/chain mechanics and obey the `0.9s` per-target ICD; non-paired elements coexist without cancelling.
-  - [ ] `Plasma` Burn DoT numbers throttle cleanly (`0.45s` roll-up per target) with zero console errors or FPS drops during dense waves.
+  - [x] Each of the 4 elements applies measurable combat effects to Swarm Runners, Barrier Bruisers, Crates, and Boss parts.
+  - [x] All 4 Signature Combos trigger reliably with distinct burst/DoT/chain mechanics and obey the `0.9s` per-target ICD; non-paired elements coexist without cancelling.
+  - [x] `Plasma` Burn DoT numbers throttle cleanly (`0.45s` roll-up per target) with zero console errors or FPS drops during dense waves.
 
 #### Story `P3-2`: Multi-Source Elemental Painting — Weapons, Class Slots & Elemental Barrels
 **Objective:** Make elemental combos effortless with one-thumb single-gun controls by painting elements across weapons, Wingmen/Drones, and highway barrels.
@@ -63,9 +63,9 @@ Deepen the polished Phase 2 roguelite foundation (`Loot Lane` — TypeScript + C
     - Convert ~45% of spawned Explosive Barrels into `Cryo`, `Shock`, `Plasma`, or `Corrosive` barrels (`115px` blast radius applying full stacks).
     - Render max 2 translucent status pips per enemy with unique shapes (`❄`, `⚡`, `🔥`, `☣`), elemental rim tinting (`18–28%`), acid pool zones, combo shockwave rings/floating banners, and crisp combo audio stingers.
 - **Acceptance Criteria:**
-  - [ ] Pairing a `Shock` weapon (e.g., `Arc Coil`) with `Vanguard Bruiser` triggers **Superconduct** automatically during combat.
-  - [ ] Elemental Barrels are instantly distinguishable on the highway and trigger combos when detonating primed packs.
-  - [ ] Enemies display at most 2 readable status pips without hiding enemy threat tier silhouettes.
+  - [x] Pairing a `Shock` weapon (e.g., `Arc Coil`) with `Vanguard Bruiser` triggers **Superconduct** automatically during combat.
+  - [x] Elemental Barrels are instantly distinguishable on the highway and trigger combos when detonating primed packs.
+  - [x] Enemies display at most 2 readable status pips without hiding enemy threat tier silhouettes.
 
 #### Story `P3-3`: Fixed Weapon Manufacturers — 6 Signature Chassis Perks & Visual Stamps
 **Objective:** Give every weapon archetype real mechanical manufacturer identity beyond cosmetic prefixes.
@@ -85,9 +85,9 @@ Deepen the polished Phase 2 roguelite foundation (`Loot Lane` — TypeScript + C
   - **UI Stamps (`src/game/renderer.ts`, `src/main.ts`):**
     - Display manufacturer badge on weapon cards, HUD weapon pill, and subtle spool/lock indicator in-world (no HUD bloat).
 - **Acceptance Criteria:**
-  - [ ] Every generated weapon carries its archetype's fixed manufacturer metadata and triggers its signature trait measurably in combat.
-  - [ ] `computeWeaponDps()` treats manufacturer traits conservatively so raw weapon upgrades remain intuitive.
-  - [ ] Drop beams stay compact (`<= 1s` scan time) in `430×932` portrait view.
+  - [x] Every generated weapon carries its archetype's fixed manufacturer metadata and triggers its signature trait measurably in combat.
+  - [x] `computeWeaponDps()` treats manufacturer traits conservatively so raw weapon upgrades remain intuitive.
+  - [x] Drop beams stay compact (`<= 1s` scan time) in `430×932` portrait view.
 
 ---
 
@@ -107,9 +107,9 @@ Deepen the polished Phase 2 roguelite foundation (`Loot Lane` — TypeScript + C
   - **Visuals (`src/game/renderer.ts`, `src/main.ts`):**
     - Render chromatic-aberration scanline borders on Glitched cards and flickering crimson/cyan drop beams on the highway.
 - **Acceptance Criteria:**
-  - [ ] Dropping a `glitched` weapon with `-40%` raw DPS never converts into golden Auto-Scrap.
-  - [ ] All 8 Glitched Weapon Quirks and 6 Glitched Augments visibly alter combat mechanics and match [phase-3-systems.md](../design/phase-3-systems.md) §3.
-  - [ ] Swapping off `Glass Overclock` or `Blood Siphon` cleanly restores Max Shield / stops HP drain.
+  - [x] Dropping a `glitched` weapon with `-40%` raw DPS never converts into golden Auto-Scrap.
+  - [x] All 8 Glitched Weapon Quirks and 6 Glitched Augments visibly alter combat mechanics and match [phase-3-systems.md](../design/phase-3-systems.md) §3.
+  - [x] Swapping off `Glass Overclock` or `Blood Siphon` cleanly restores Max Shield / stops HP drain.
 
 #### Story `P3-5`: Reactive Augments (+12), Expanded Boss Relics (+6) & Off-Road Modding
 **Objective:** Replace flat stat-stick stagnation with trigger-based synergy builds and targeted Chop Shop / Service Bay Elemental Infusion.
@@ -124,9 +124,9 @@ Deepen the polished Phase 2 roguelite foundation (`Loot Lane` — TypeScript + C
     - Add **1 Black-Market Glitch Slot** in Chop Shops when *Black-Market Pass* is unlocked (available immediately via `DEV` override).
     - Add **Draft Banish Chip** `×` action on Synth-Terminal cards when player holds banish charges.
 - **Acceptance Criteria:**
-  - [ ] Reactive triggers fire reliably with crisp feedback (micro-banners/sparks/HUD pips) and reset cleanly per node/run where specified.
-  - [ ] Elemental Infusion immediately swaps the equipped weapon's element and updates DPS/badge visuals across map and combat.
-  - [ ] `Glitch Crown` reliably suppresses negative Shield/HP penalties from Glitched gear.
+  - [x] Reactive triggers fire reliably with crisp feedback (micro-banners/sparks/HUD pips) and reset cleanly per node/run where specified.
+  - [x] Elemental Infusion immediately swaps the equipped weapon's element and updates DPS/badge visuals across map and combat.
+  - [x] `Glitch Crown` reliably suppresses negative Shield/HP penalties from Glitched gear.
 
 #### Story `P3-6`: Unified Build & Career Dossier (Mid-Run Inspector + Between-Runs Viewer)
 **Objective:** Give players a rich, mobile-portrait screen to inspect both active mid-run builds and archived past runs, lifetime career stats, and codex discoveries.
@@ -142,9 +142,9 @@ Deepen the polished Phase 2 roguelite foundation (`Loot Lane` — TypeScript + C
     - Build one reusable portrait overlay with **3 tabs**: `BUILD` (active run or selected history snapshot, including **Active Elemental Combo Matrix** showing `LIVE` / `PARTIAL` / `OFF` pairings!), `HISTORY` (scrollable run archive), and `CAREER` (lifetime totals, per-Runner Heat crowns, element/maker usage bars, Field Codex % grid).
     - Wire entry points on: **Title Screen** (`STATS / HISTORY`), **Neon Garage** tab, **Post-Run Summary** (`VIEW FULL BUILD`), **Neon GPS Map** (`BUILD` pill), and **Pause Menu**.
 - **Acceptance Criteria:**
-  - [ ] Opening the Dossier mid-run accurately reflects live weapon, manufacturer, element, active Combo Matrix, augments, relics, and computed DPS/crit stats.
-  - [ ] Completing or losing a run archives a snapshot immediately visible between runs across page reloads.
-  - [ ] Tapping any entry in `HISTORY` renders that exact run's full final build snapshot cleanly inside `430×932` portrait bounds with smooth scrolling.
+  - [x] Opening the Dossier mid-run accurately reflects live weapon, manufacturer, element, active Combo Matrix, augments, relics, and computed DPS/crit stats.
+  - [x] Completing or losing a run archives a snapshot immediately visible between runs across page reloads.
+  - [x] Tapping any entry in `HISTORY` renders that exact run's full final build snapshot cleanly inside `430×932` portrait bounds with smooth scrolling.
 
 ---
 
@@ -162,9 +162,9 @@ Deepen the polished Phase 2 roguelite foundation (`Loot Lane` — TypeScript + C
   - **Biome Visuals (`src/game/renderer.ts`):**
     - Parameterize highway backdrop, horizon sun/planet/Dyson megastructure, grid lines, guardrail rails, and side props off active `ActConfig` (also tinting the Neon GPS map theme to match the current Act!).
 - **Acceptance Criteria:**
-  - [ ] Every generated Act map passes `validateSectorMap()` across 8 rows with guaranteed Row 4 and Row 7 pits and Row 8 Act Boss.
-  - [ ] Switching Acts visually transforms the highway skyway and Neon GPS map theme cleanly.
-  - [ ] Simulating 1,000 drops across all 5 bands matches the target rarity curves in [phase-3-systems.md](../design/phase-3-systems.md) §5.3.
+  - [x] Every generated Act map passes `validateSectorMap()` across 8 rows with guaranteed Row 4 and Row 7 pits and Row 8 Act Boss.
+  - [x] Switching Acts visually transforms the highway skyway and Neon GPS map theme cleanly.
+  - [x] Simulating 1,000 drops across all 5 bands matches the target rarity curves in [phase-3-systems.md](../design/phase-3-systems.md) §5.3.
 
 #### Story `P3-8`: Act 2 — *Orbital Causeway* Hazards & *Aegis Orbital Carrier* Boss
 **Objective:** Bring Act 2 to life with stratospheric orbital visuals, distinct tactical hazards, and a unique multi-part Act 2 Boss.
@@ -179,8 +179,8 @@ Deepen the polished Phase 2 roguelite foundation (`Loot Lane` — TypeScript + C
     - Custom multi-part carrier silhouette with **2 Shield Projector Pylons** (regenerate carrier barrier while alive), **Broadside Missile Pods**, and alternating dual-lane **Orbital Ion Beams**.
     - Defeating it triggers the Act 2 **Boss Relic** draft and launches **Act 3: The Solar Vault**.
 - **Acceptance Criteria:**
-  - [ ] Orbital Strike telegraphs are crisp and fair to dodge in portrait width; Shield Pylon Drones visibly tether shields to allies.
-  - [ ] *Aegis Orbital Carrier* looks and fights distinctly from the Act 1 *Outrun War-Rig Mk-IV* across all phases.
+  - [x] Orbital Strike telegraphs are crisp and fair to dodge in portrait width; Shield Pylon Drones visibly tether shields to allies.
+  - [x] *Aegis Orbital Carrier* looks and fights distinctly from the Act 1 *Outrun War-Rig Mk-IV* across all phases.
 
 #### Story `P3-9`: Act 3 — *The Solar Vault (Dyson Horizon)*, *HELIOS-ZERO* Boss & Campaign Victory Climax
 **Objective:** Deliver an unforgettable finale where players drive literally into the Synthwave Sunset Sun to face **HELIOS-ZERO**, cap the campaign, and optionally push into Endless Overdrive.
@@ -198,9 +198,9 @@ Deepen the polished Phase 2 roguelite foundation (`Loot Lane` — TypeScript + C
   - **Campaign Victory Flow (`src/main.ts`, `src/game/campaign.ts`):**
     - Dedicated **Campaign Victory** modal offering **Extract & Bank Victory** (logs `victory` in History, unlocks Overdrive Heat, awards Victory Synth-Core bonus) OR **Enter Endless Overdrive (Act 4+)** (grants Act 3 Boss Relic and cycles Biomes with Overdrive tint + `LV.25+` scaling).
 - **Acceptance Criteria:**
-  - [ ] Act 3 visually reads as driving into a living golden/ultraviolet Dyson-Vault sun megastructure without blinding foreground bullets/numbers.
-  - [ ] *HELIOS-ZERO* transitions cleanly through all 3 phases with clear visual/telegraph signifiers.
-  - [ ] Clearing Act 3 allows either clean Victory Extraction or seamless Endless Overdrive (Act 4+) progression.
+  - [x] Act 3 visually reads as driving into a living golden/ultraviolet Dyson-Vault sun megastructure without blinding foreground bullets/numbers.
+  - [x] *HELIOS-ZERO* transitions cleanly through all 3 phases with clear visual/telegraph signifiers.
+  - [x] Clearing Act 3 allows either clean Victory Extraction or seamless Endless Overdrive (Act 4+) progression.
 
 ---
 
@@ -218,8 +218,8 @@ Deepen the polished Phase 2 roguelite foundation (`Loot Lane` — TypeScript + C
   - **Garage UI Polish (`src/main.ts`, `src/style.css`):**
     - Reorganize Garage into clean portrait tabs: `RUNNERS`, `ARMORY`, `UPGRADES`, `CONTRACTS`, and `DOSSIER`.
 - **Acceptance Criteria:**
-  - [ ] All 6 Starting Runners launch accurately with their weapon, manufacturer, starting unit, innate stats, and `starter_elem_cap` behavior when unlocked.
-  - [ ] Every new Garage upgrade persists in `localStorage` and takes effect cleanly on the next run.
+  - [x] All 6 Starting Runners launch accurately with their weapon, manufacturer, starting unit, innate stats, and `starter_elem_cap` behavior when unlocked.
+  - [x] Every new Garage upgrade persists in `localStorage` and takes effect cleanly on the next run.
 
 #### Story `P3-11`: Overdrive Heat (`0→10`) Ascension Ladder & Milestone Contracts
 **Objective:** Give endgame players deep replayable challenge tiers and curated feat-driven unlock loops.
@@ -233,8 +233,8 @@ Deepen the polished Phase 2 roguelite foundation (`Loot Lane` — TypeScript + C
     - Track progress for all 18 Contracts across Elemental Mastery, Build & Combat, Glitched & Risk, and Campaign & Heat.
     - Award Synth-Cores and unlock gated Relics/Augments/Glitch blueprints (`Dyson Battery`, `Glitch Crown`, Glitched Augment Pack, etc.), displaying a non-blocking neon toast when a contract completes!
 - **Acceptance Criteria:**
-  - [ ] Toggling Heat `H1–H10` visibly applies enemy/shop/gate/boss/speed modifiers and scales end-of-run Synth-Core payouts accurately.
-  - [ ] Completing Contracts unlocks their gated pool items immediately for subsequent runs/drafts and persists across reloads.
+  - [x] Toggling Heat `H1–H10` visibly applies enemy/shop/gate/boss/speed modifiers and scales end-of-run Synth-Core payouts accurately.
+  - [x] Completing Contracts unlocks their gated pool items immediately for subsequent runs/drafts and persists across reloads.
 
 #### Story `P3-12`: Phase 3 `DEV` Drawer Suite, Economy Verification & Mobile Portrait Polish
 **Objective:** Equip rapid playtesting for every Phase 3 system and verify the complete 3-Act game cleanly at `430×932`.
@@ -248,8 +248,8 @@ Deepen the polished Phase 2 roguelite foundation (`Loot Lane` — TypeScript + C
     - Full `430×932` mobile-portrait browser check across Title → Dossier → Garage/Contracts/Runners/Heat → Act 1/2/3 Map & Combat → Bosses → Shop Infusion/Black-Market → Campaign Victory → Run History Snapshot.
     - Confirm `npm run build` and `npm run build:single` succeed with zero TypeScript errors, zero unused imports/vars, and zero console errors.
 - **Acceptance Criteria:**
-  - [ ] Every Phase 3 feature (Elements, Combos, Manufacturers, Glitched Quirks, Reactive Augments, Relics, Infusion, Dossier, Acts 1–3, Bosses, Heat 0–10, Contracts) is testable in seconds via `DEV` drawer.
-  - [ ] Clean portrait HUD clearance, responsive touch interactions, and zero console/bundle errors across the entire loop.
+  - [x] Every Phase 3 feature (Elements, Combos, Manufacturers, Glitched Quirks, Reactive Augments, Relics, Infusion, Dossier, Acts 1–3, Bosses, Heat 0–10, Contracts) is testable in seconds via `DEV` drawer.
+  - [x] Clean portrait HUD clearance, responsive touch interactions, and zero console/bundle errors across the entire loop.
 
 ---
 

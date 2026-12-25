@@ -1,8 +1,14 @@
 import { DRONE_CONFIGS, DRONE_IDS, WINGMAN_CONFIGS, WINGMAN_IDS } from './classes';
 import { BALANCE } from './balance';
 import { ELEMENT_META } from './elements';
+import { getHeatEffects } from './heat';
 import { MANUFACTURER_TABLE } from './weapons';
-import { generateWeapon, getActiveAugmentPool, RARITY_TABLE } from '../loot';
+import {
+  generateWeapon,
+  getActiveAugmentPool,
+  getActiveGlitchedAugmentPool,
+  RARITY_TABLE,
+} from '../loot';
 import type { CampaignRunState, DroneId, Rarity, Weapon, WingmanId } from '../types';
 
 export const SHOP_CONFIG = {
@@ -12,6 +18,7 @@ export const SHOP_CONFIG = {
     rare: 120,
     epic: 190,
     legendary: 280,
+    glitched: 240,
   } as Record<Rarity, number>,
   classRecruitPrice: 110,
   classUpgrade2Price: 145,
@@ -22,8 +29,10 @@ export const SHOP_CONFIG = {
     rare: 95,
     epic: 140,
     legendary: 200,
+    glitched: 165,
   } as Record<Rarity, number>,
   affixRerollCost: 65,
+  elementInfusionCost: 75,
   emergencyRepairCost: 50,
   emergencyRepairPct: 0.3,
   baseTrooperBaseCost: 90,
@@ -41,6 +50,8 @@ export interface ShopOffer {
   cost: number;
   stats: string[];
   sold: boolean;
+  isBlackMarket?: boolean;
+  hpCost?: number;
   weapon?: Weapon;
   wingmanId?: WingmanId;
   droneId?: DroneId;
@@ -53,18 +64,33 @@ function pickOne<T>(arr: readonly T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
 }
 
+/** Scales any base Chop Shop Scrap cost by Overdrive Heat H2 (Stingy Syndicate). */
+export function getShopPrice(baseCost: number, heatLevel = 0): number {
+  if (baseCost <= 0) return 0;
+  return Math.round(baseCost * getHeatEffects(heatLevel).shopPriceMult);
+}
+
 /** Escalating Scrap price for +1 Base Starting Trooper at the Chop Shop. */
 export function getBaseTrooperShopCost(campaign: CampaignRunState): number {
   const purchased = Math.max(0, campaign.baseStartingTroopers - BALANCE.startingTroopers);
-  return SHOP_CONFIG.baseTrooperBaseCost + purchased * SHOP_CONFIG.baseTrooperCostStep;
+  return getShopPrice(
+    SHOP_CONFIG.baseTrooperBaseCost + purchased * SHOP_CONFIG.baseTrooperCostStep,
+    campaign.heatLevel ?? 0
+  );
 }
 
-function makeWeaponOffer(campaign: CampaignRunState): ShopOffer {
+function makeWeaponOffer(
+  campaign: CampaignRunState,
+  forcedRarity?: Rarity,
+  isBlackMarket = false,
+  freeByCrown = false
+): ShopOffer {
   const luck = campaign.mods.lootLuckAdd + campaign.weapon.lootLuckBonus;
   const weapon = generateWeapon({
     depth: campaign.depth,
     sector: campaign.sector,
     source: campaign.depth >= 4 ? 'vault' : 'standard',
+    forcedRarity,
     lootLuckBonus: luck,
     lootGuard: campaign.lootGuard,
   });
@@ -75,21 +101,26 @@ function makeWeaponOffer(campaign: CampaignRunState): ShopOffer {
   const delta = weapon.dps - campaign.weapon.dps;
   const sign = delta >= 0 ? '+' : '';
   const stats: string[] = [`${weapon.dps} DPS (${sign}${delta})`, elemPill];
-  if (weapon.legendaryLabel) stats.push(weapon.legendaryLabel);
+  if (weapon.glitchQuirkLabel) stats.push(weapon.glitchQuirkLabel);
+  else if (weapon.legendaryLabel) stats.push(weapon.legendaryLabel);
   for (const a of weapon.affixes) {
     if (stats.length >= 4) break;
     stats.push(a.label);
   }
+  const baseCost = SHOP_CONFIG.weaponPriceByRarity[weapon.rarity];
   return {
     id: `shop-${shopOfferUid++}`,
     kind: 'weapon',
     title: weapon.name,
-    subtitle: `${RARITY_TABLE[weapon.rarity].label} ${weapon.shortName} · ${maker.code} · ${elemPill}`,
-    badge: `${maker.code} ${weapon.shortName}`,
+    subtitle: weapon.glitchQuirkName
+      ? `${maker.code} · ${elemPill} · ${weapon.glitchQuirkName}`
+      : `${RARITY_TABLE[weapon.rarity].label} ${weapon.shortName} · ${maker.code} · ${elemPill}`,
+    badge: isBlackMarket ? 'BLACK-MARKET' : `${maker.code} ${weapon.shortName}`,
     rarity: weapon.rarity,
-    cost: SHOP_CONFIG.weaponPriceByRarity[weapon.rarity],
+    cost: freeByCrown ? 0 : getShopPrice(baseCost, campaign.heatLevel ?? 0),
     stats,
     sold: false,
+    isBlackMarket,
     weapon,
   };
 }
@@ -119,7 +150,10 @@ function makeClassOffer(campaign: CampaignRunState): ShopOffer | null {
         subtitle: cfg.levelStats[nextLv].perkText,
         badge: nextLv === 3 ? 'OVERDRIVE' : 'UPGRADE',
         rarity: nextLv === 3 ? 'legendary' : 'epic',
-        cost: nextLv === 3 ? SHOP_CONFIG.classUpgrade3Price : SHOP_CONFIG.classUpgrade2Price,
+        cost: getShopPrice(
+          nextLv === 3 ? SHOP_CONFIG.classUpgrade3Price : SHOP_CONFIG.classUpgrade2Price,
+          campaign.heatLevel ?? 0
+        ),
         stats: [
           `LV.${slot.level} → LV.${nextLv}`,
           ...(elemChip ? [elemChip] : []),
@@ -141,7 +175,7 @@ function makeClassOffer(campaign: CampaignRunState): ShopOffer | null {
       subtitle: cfg.description,
       badge: 'WINGMAN',
       rarity: 'rare',
-      cost: SHOP_CONFIG.classRecruitPrice,
+      cost: getShopPrice(SHOP_CONFIG.classRecruitPrice, campaign.heatLevel ?? 0),
       stats: [cfg.levelStats[1].perkText, ...(elemChip ? [elemChip] : []), cfg.role.toUpperCase()],
       sold: false,
       wingmanId: id,
@@ -171,7 +205,10 @@ function makeClassOffer(campaign: CampaignRunState): ShopOffer | null {
       subtitle: cfg.levelStats[nextLv].perkText,
       badge: nextLv === 3 ? 'OVERDRIVE' : 'UPGRADE',
       rarity: nextLv === 3 ? 'legendary' : 'epic',
-      cost: nextLv === 3 ? SHOP_CONFIG.classUpgrade3Price : SHOP_CONFIG.classUpgrade2Price,
+      cost: getShopPrice(
+        nextLv === 3 ? SHOP_CONFIG.classUpgrade3Price : SHOP_CONFIG.classUpgrade2Price,
+        campaign.heatLevel ?? 0
+      ),
       stats: [
         `LV.${slot.level} → LV.${nextLv}`,
         ...(elemChip ? [elemChip] : []),
@@ -198,14 +235,14 @@ function makeClassOffer(campaign: CampaignRunState): ShopOffer | null {
     subtitle: cfg.description,
     badge: 'DRONE',
     rarity: 'rare',
-    cost: SHOP_CONFIG.classRecruitPrice,
+    cost: getShopPrice(SHOP_CONFIG.classRecruitPrice, campaign.heatLevel ?? 0),
     stats: [cfg.levelStats[1].perkText, ...(elemChip ? [elemChip] : []), cfg.role.toUpperCase()],
     sold: false,
     droneId: id,
   };
 }
 
-function makeAugmentOffer(usedIds: Set<string>): ShopOffer {
+function makeAugmentOffer(usedIds: Set<string>, heatLevel: number): ShopOffer {
   const augPool = getActiveAugmentPool();
   const pool = augPool.filter((a) => !usedIds.has(a.id));
   const aug = pickOne(pool.length > 0 ? pool : augPool);
@@ -217,30 +254,61 @@ function makeAugmentOffer(usedIds: Set<string>): ShopOffer {
     subtitle: aug.description,
     badge: 'AUGMENT',
     rarity: aug.rarity,
-    cost: SHOP_CONFIG.augmentPriceByRarity[aug.rarity],
+    cost: getShopPrice(SHOP_CONFIG.augmentPriceByRarity[aug.rarity], heatLevel),
     stats: [...aug.stats],
     sold: false,
     augmentId: aug.id,
   };
 }
 
-/** Generates 4 (+ extraSlots from Garage perk) purchasable Chop Shop neon offers. */
+function makeBlackMarketOffer(campaign: CampaignRunState, usedIds: Set<string>): ShopOffer {
+  const freeByCrown = campaign.relicIds.includes('glitch_crown');
+  const glitchAugs = getActiveGlitchedAugmentPool().filter((a) => !usedIds.has(a.id));
+  if (glitchAugs.length > 0 && Math.random() < 0.45) {
+    const aug = pickOne(glitchAugs);
+    usedIds.add(aug.id);
+    return {
+      id: `shop-${shopOfferUid++}`,
+      kind: 'augment',
+      title: aug.title,
+      subtitle: aug.description,
+      badge: 'BLACK-MARKET',
+      rarity: 'glitched',
+      cost: freeByCrown ? 0 : getShopPrice(SHOP_CONFIG.augmentPriceByRarity.glitched, campaign.heatLevel ?? 0),
+      stats: [...aug.stats],
+      sold: false,
+      isBlackMarket: true,
+      augmentId: aug.id,
+    };
+  }
+  return makeWeaponOffer(campaign, 'glitched', true, freeByCrown);
+}
+
+/** Generates 4 (+ extraSlots from Garage perk) purchasable Chop Shop neon offers + optional Black-Market Glitch slot. */
 export function generateChopShopInventory(
   campaign: CampaignRunState,
-  extraSlots = 0
+  extraSlots = 0,
+  options?: { blackMarketUnlocked?: boolean }
 ): ShopOffer[] {
   const offers: ShopOffer[] = [];
   const usedAugIds = new Set<string>(campaign.augmentIds);
+  const heatLevel = campaign.heatLevel ?? 0;
 
   offers.push(makeWeaponOffer(campaign));
   offers.push(makeWeaponOffer(campaign));
 
   const classOffer = makeClassOffer(campaign);
-  offers.push(classOffer ?? makeAugmentOffer(usedAugIds));
-  offers.push(makeAugmentOffer(usedAugIds));
+  offers.push(classOffer ?? makeAugmentOffer(usedAugIds, heatLevel));
+  offers.push(makeAugmentOffer(usedAugIds, heatLevel));
 
   for (let i = 0; i < extraSlots; i++) {
-    offers.push(Math.random() < 0.55 ? makeWeaponOffer(campaign) : makeAugmentOffer(usedAugIds));
+    offers.push(
+      Math.random() < 0.55 ? makeWeaponOffer(campaign) : makeAugmentOffer(usedAugIds, heatLevel)
+    );
+  }
+
+  if (options?.blackMarketUnlocked || campaign.relicIds.includes('glitch_crown')) {
+    offers.push(makeBlackMarketOffer(campaign, usedAugIds));
   }
 
   return offers;

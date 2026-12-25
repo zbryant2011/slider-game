@@ -150,7 +150,10 @@
         <!-- Floating Loot Notification Toast -->
         <div class="loot-toast hidden" id="loot-toast"></div>
 
-        <!-- Toggleable Playtest Tuning & Debug Drawer (P1-7) -->
+        <!-- Non-blocking Milestone Contract Complete Toast -->
+        <div class="contract-toast hidden" id="contract-toast" aria-live="polite"></div>
+
+        <!-- Toggleable Playtest Tuning & Debug Drawer (P1-7 / P3) -->
         <aside class="debug-panel hidden" id="debug-panel" aria-label="Playtest Tuning Panel">
           <div class="debug-header">
             <span class="debug-title">PLAYTEST TUNING // DEV</span>
@@ -168,6 +171,7 @@
                 <button type="button" class="rarity-pill is-active" data-rarity="rare">RARE</button>
                 <button type="button" class="rarity-pill" data-rarity="epic">EPIC</button>
                 <button type="button" class="rarity-pill" data-rarity="legendary">LEG</button>
+                <button type="button" class="rarity-pill rarity-pill-glitched" data-rarity="glitched">GLIT</button>
               </div>
               <div class="debug-element-bar" id="debug-element-bar" role="radiogroup" aria-label="Weapon element">
                 <button type="button" class="elem-pill is-active" data-element="auto">AUTO</button>
@@ -177,6 +181,12 @@
                 <button type="button" class="elem-pill" data-element="plasma">🔥</button>
                 <button type="button" class="elem-pill" data-element="corrosive">☣</button>
               </div>
+              <label class="debug-select-wrap">
+                <span>Glitch Quirk</span>
+                <select id="dbg-select-quirk" class="debug-select">
+                  <option value="auto" selected>Auto / Random</option>
+                </select>
+              </label>
               <div class="debug-btn-grid debug-grid-2">
                 <button type="button" class="debug-btn" data-spawn-weapon="pulse_repeater">Pulse</button>
                 <button type="button" class="debug-btn" data-spawn-weapon="prism_scattergun">Scatter</button>
@@ -191,6 +201,10 @@
               <div class="debug-btn-grid debug-grid-2">
                 <button type="button" class="debug-btn debug-btn-cyan" id="btn-dbg-infuse-gun">Infuse Active Gun</button>
                 <button type="button" class="debug-btn debug-btn-orange" id="btn-dbg-elem-barrel">Spawn Elem Barrel</button>
+              </div>
+              <div class="debug-inline-action">
+                <select id="dbg-select-glitch-aug" class="debug-select" aria-label="Glitched Augment"></select>
+                <button type="button" class="debug-btn debug-btn-crimson" id="btn-dbg-grant-glitch-aug">Grant Aug</button>
               </div>
               <label class="debug-check-row">
                 <input type="checkbox" id="dbg-check-unlock-weapons" />
@@ -297,7 +311,25 @@
             </div>
 
             <div class="debug-section">
-              <div class="debug-section-label">CAMPAIGN &amp; META GRANTS</div>
+              <div class="debug-section-label">CAMPAIGN, HEAT &amp; DOSSIER</div>
+              <label class="debug-slider-row">
+                <div class="debug-slider-meta">
+                  <span>Overdrive Heat</span>
+                  <strong id="dbg-val-heat">H0</strong>
+                </div>
+                <input
+                  type="range"
+                  id="dbg-slider-heat"
+                  min="0"
+                  max="10"
+                  step="1"
+                  value="0"
+                />
+              </label>
+              <div class="debug-btn-grid debug-grid-2">
+                <button type="button" class="debug-btn debug-btn-cyan" id="btn-dbg-dossier">Open Dossier</button>
+                <button type="button" class="debug-btn debug-btn-gold" id="btn-dbg-seed-history">Seed Sample History</button>
+              </div>
               <div class="debug-btn-grid debug-grid-3">
                 <button type="button" class="debug-btn debug-btn-orange" id="btn-dbg-grant-scrap">+500 Scrap</button>
                 <button type="button" class="debug-btn debug-btn-orange" id="btn-dbg-grant-cores">+500 Cores</button>
@@ -390,7 +422,7 @@
                   type="range"
                   id="dbg-slider-density"
                   min="0.5"
-                  max="2.0"
+                  max="2.5"
                   step="0.1"
                   value="1.0"
                 />
@@ -500,6 +532,8 @@
               </div>
             </div>
 
+            <div class="start-heat-strip" id="start-heat-strip" aria-label="Overdrive Heat selector"></div>
+
             <div class="btn-stack">
               <button id="btn-resume-run" class="primary-btn resume-btn hidden" type="button">
                 RESUME HIGHWAY RUN
@@ -508,10 +542,16 @@
               <button id="btn-start" class="primary-btn" type="button">
                 NEW HIGHWAY RUN
               </button>
-              <button id="btn-open-garage-start" class="secondary-btn garage-open-btn" type="button">
-                <span id="start-runner-label">STREET RUNNER</span>
-                <span class="garage-open-sub">NEON GARAGE (<span id="start-cores-val">⚡ 0</span>)</span>
-              </button>
+              <div class="start-sub-btn-row">
+                <button id="btn-open-garage-start" class="secondary-btn garage-open-btn" type="button">
+                  <span id="start-runner-label">STREET RUNNER</span>
+                  <span class="garage-open-sub">GARAGE (<span id="start-cores-val">⚡ 0</span>)</span>
+                </button>
+                <button id="btn-open-dossier-start" class="secondary-btn dossier-open-btn" type="button">
+                  <span>DOSSIER</span>
+                  <span class="garage-open-sub">HISTORY &amp; CODEX</span>
+                </button>
+              </div>
             </div>
 
             <div class="build-meta-row">
@@ -528,10 +568,14 @@
           <div class="map-shell">
             <header class="map-header">
               <div class="map-title-block">
-                <span class="map-kicker" id="map-sector-label">ACT 1 // NEON SKYWAY</span>
+                <div class="map-kicker-row">
+                  <span class="map-kicker" id="map-sector-label">ACT 1 // NEON SKYWAY</span>
+                  <span class="map-heat-badge hidden" id="map-heat-badge">H0</span>
+                </div>
                 <span class="map-sub" id="map-progress-label">SELECT ENTRY HIGHWAY · DEPTH 0/8</span>
               </div>
               <div class="hud-actions">
+                <button id="btn-map-build" class="icon-btn build-btn" type="button" aria-label="Inspect build" title="Inspect Build">BLD</button>
                 <button id="btn-map-mute" class="icon-btn" type="button" aria-label="Toggle sound">🔊</button>
                 <button id="btn-map-debug" class="icon-btn dev-btn" type="button" aria-label="Playtest panel">DEV</button>
                 <button id="btn-map-title" class="icon-btn" type="button" aria-label="Save and exit to title" title="Save &amp; Title">⌂</button>
@@ -665,7 +709,10 @@
             </div>
             <div class="stats-grid nc-stats-grid" id="nc-stats"></div>
             <div class="elite-draft-section hidden" id="nc-elite-draft">
-              <span class="draft-kicker">ELITE CONVOY REWARD // SELECT 1</span>
+              <div class="draft-header-row">
+                <span class="draft-kicker">ELITE CONVOY REWARD // SELECT 1</span>
+                <span class="draft-banish-pill hidden" id="nc-elite-banish-pill">BANISH ×0</span>
+              </div>
               <div class="draft-choices" id="nc-elite-choices"></div>
             </div>
             <button id="btn-nc-map" class="primary-btn" type="button">BACK TO HIGHWAY MAP</button>
@@ -704,7 +751,7 @@
             <div class="summary-header">
               <span class="summary-kicker cv-kicker">THE SOLAR VAULT CONQUERED</span>
               <h2 class="cv-title">CAMPAIGN VICTORY</h2>
-              <p class="draft-sub cv-sub">HELIOS-ZERO shattered — Endless Overdrive (Act 4+) unlocked!</p>
+              <p class="draft-sub cv-sub">HELIOS-ZERO shattered — Endless Overdrive (Act 4+) &amp; Heat unlocked!</p>
             </div>
             <div class="stats-grid cv-stats-grid" id="cv-stats"></div>
             <div class="btn-stack">
@@ -718,10 +765,13 @@
           </div>
         </section>
 
-        <!-- Synth-Terminal 3-Card Draft Overlay (P1-5) -->
+        <!-- Synth-Terminal 3/4-Card Draft Overlay (P1-5 / P3-5) -->
         <section class="overlay hidden" id="overlay-draft">
           <div class="overlay-card draft-card">
-            <span class="draft-kicker" id="draft-kicker">VAULT CRATE CRACKED // SYNTH-TERMINAL</span>
+            <div class="draft-header-row">
+              <span class="draft-kicker" id="draft-kicker">VAULT CRATE CRACKED // SYNTH-TERMINAL</span>
+              <span class="draft-banish-pill hidden" id="draft-banish-pill">BANISH ×0</span>
+            </div>
             <h2>SYNTH-TERMINAL</h2>
             <p class="draft-sub">Select 1 module to deploy — run resumes immediately</p>
             <div class="draft-choices" id="draft-choices"></div>
@@ -736,6 +786,7 @@
             <div class="pause-stats" id="pause-stats"></div>
             <div class="btn-stack">
               <button id="btn-resume" class="primary-btn" type="button">RESUME RUN</button>
+              <button id="btn-pause-build" class="secondary-btn" type="button">INSPECT BUILD</button>
               <button id="btn-restart-pause" class="secondary-btn" type="button">RESTART NODE</button>
               <button id="btn-pause-map" class="secondary-btn" type="button">ABORT TO MAP</button>
               <button id="btn-check-update-pause" class="secondary-btn" type="button">CHECK FOR UPDATE</button>
@@ -743,7 +794,7 @@
           </div>
         </section>
 
-        <!-- The Neon Garage Meta-Progression Overlay (P2-7) -->
+        <!-- The Neon Garage Meta-Progression Overlay (P2-7 / P3-10..12) -->
         <section class="overlay hidden" id="overlay-garage" aria-label="The Neon Garage">
           <div class="overlay-card garage-card">
             <div class="shop-header">
@@ -753,13 +804,40 @@
               </div>
               <div class="shop-scrap-badge">⚡ <strong id="garage-cores-val">0</strong></div>
             </div>
-            <div class="garage-tabs" role="tablist">
-              <button type="button" class="garage-tab-btn is-active" data-garage-tab="armory">ARMORY</button>
-              <button type="button" class="garage-tab-btn" data-garage-tab="runners">RUNNERS</button>
+            <div class="garage-tabs garage-tabs-5" role="tablist">
+              <button type="button" class="garage-tab-btn is-active" data-garage-tab="runners">RUNNERS</button>
+              <button type="button" class="garage-tab-btn" data-garage-tab="armory">ARMORY</button>
               <button type="button" class="garage-tab-btn" data-garage-tab="upgrades">UPGRADES</button>
+              <button type="button" class="garage-tab-btn" data-garage-tab="contracts">CONTRACTS</button>
+              <button type="button" class="garage-tab-btn" data-garage-tab="dossier">DOSSIER</button>
             </div>
             <div class="garage-scroll" id="garage-content"></div>
             <button id="btn-garage-close" class="primary-btn" type="button">BACK</button>
+          </div>
+        </section>
+
+        <!-- Unified Build & Career Dossier Overlay (P3-6) -->
+        <section class="overlay hidden" id="overlay-dossier" aria-label="Build and Career Dossier">
+          <div class="overlay-card dossier-card">
+            <div class="dossier-header">
+              <div class="dossier-title-block">
+                <div class="dossier-kicker-row">
+                  <span class="emblem-tag" style="color:#22d3ee">SYNTHWAVE DOSSIER</span>
+                  <span class="dossier-mode-pill" id="dossier-mode-pill">LIVE</span>
+                </div>
+                <h2 id="dossier-title">BUILD &amp; CAREER</h2>
+              </div>
+              <div class="dossier-header-actions">
+                <button id="btn-dossier-back-history" class="dossier-back-btn hidden" type="button">← HIST</button>
+                <button id="btn-dossier-close" class="debug-close-btn" type="button" aria-label="Close dossier">✕</button>
+              </div>
+            </div>
+            <div class="dossier-tabs" role="tablist">
+              <button type="button" class="dossier-tab-btn is-active" data-dossier-tab="build">BUILD</button>
+              <button type="button" class="dossier-tab-btn" data-dossier-tab="history">HISTORY</button>
+              <button type="button" class="dossier-tab-btn" data-dossier-tab="career">CAREER</button>
+            </div>
+            <div class="dossier-body" id="dossier-body"></div>
           </div>
         </section>
 
@@ -781,6 +859,7 @@
 
             <div class="btn-stack">
               <button id="btn-retry" class="primary-btn" type="button">NEW HIGHWAY RUN</button>
+              <button id="btn-summary-build" class="secondary-btn" type="button">INSPECT BUILD &amp; DOSSIER</button>
               <button id="btn-open-garage-summary" class="secondary-btn garage-open-btn" type="button">
                 OPEN NEON GARAGE
               </button>

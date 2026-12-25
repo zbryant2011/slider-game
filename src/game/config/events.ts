@@ -1,14 +1,17 @@
 import { DRONE_CONFIGS, DRONE_IDS, WINGMAN_CONFIGS, WINGMAN_IDS } from './classes';
+import { GLITCH_AUGMENTS } from './glitch';
+import { getHeatEffects } from './heat';
 import { applyPassiveAugmentStats } from '../campaign';
 import {
   bumpRarity,
+  corruptWeaponToGlitched,
   generateWeapon,
   getActiveAugmentPool,
   RARITY_TABLE,
   tuneUpWeapon,
   upgradeWeaponRarity,
 } from '../loot';
-import type { CampaignRunState } from '../types';
+import type { CampaignRunState, PassiveAugment } from '../types';
 
 export interface GlitchChoice {
   label: string;
@@ -26,6 +29,7 @@ export interface GlitchSignalEvent {
   category: string;
   title: string;
   description: string;
+  isGlitchedEvent?: boolean;
   choices: GlitchChoice[];
 }
 
@@ -365,10 +369,153 @@ export const GLITCH_SIGNAL_EVENTS: GlitchSignalEvent[] = [
       },
     ],
   },
+  // --- Phase 3 Glitched Crimson Signal Events (P3-4) ---
+  {
+    id: 'crimson_signal_spike',
+    icon: '▓',
+    accentColor: '#ff1e56',
+    category: 'GLITCH CRIMSON',
+    title: 'Crimson Signal Spike',
+    isGlitchedEvent: true,
+    description:
+      'Your weapon bus snaps with crimson-cyan static. A rogue protocol offers to rewrite your trigger firmware into an unstable prototype.',
+    choices: [
+      {
+        label: 'Corrupt Equipped Weapon',
+        gainText: 'GLITCHED + QUIRK +15% DPS',
+        costText: '-18% HP',
+        detail: 'Keeps your archetype & element while attaching a wild Glitched Quirk.',
+        riskTone: 'tradeoff',
+      },
+      {
+        label: 'Pull Random Glitched Drop',
+        gainText: 'NEW GLITCHED WEAPON',
+        costText: '-50 SCRAP',
+        detail: 'Downloads a fresh Glitch Crimson firearm directly into your hands.',
+        riskTone: 'gamble',
+        scrapCost: 50,
+      },
+      {
+        label: 'Quarantine & Bank Chips',
+        gainText: '+1 BANISH CHIP · +40 SCRAP',
+        costText: 'FREE',
+        detail: 'Purge the signal safely and keep spare draft utility.',
+        riskTone: 'safe',
+      },
+    ],
+  },
+  {
+    id: 'corrupted_armory_cache',
+    icon: '☠',
+    accentColor: '#ff1e56',
+    category: 'GLITCH CRIMSON',
+    title: 'Corrupted Armory Cache',
+    isGlitchedEvent: true,
+    description:
+      'A quarantined vault glows arterial red behind fractured glass. Inside sits a cursed passive module humming beside cyan static coils.',
+    choices: [
+      {
+        label: 'Install Glitched Augment',
+        gainText: 'GLITCHED AUGMENT',
+        costText: '-15 HP',
+        detail: 'Grants a build-warping Glitch Crimson passive augment immediately.',
+        riskTone: 'tradeoff',
+      },
+      {
+        label: 'Siphon Volatile Scrap',
+        gainText: '+95 SCRAP · +1 REROLL',
+        costText: 'FREE',
+        detail: 'Melt the vault casing and haul out clean credits.',
+        riskTone: 'upgrade',
+      },
+      {
+        label: 'Leave It Sealed',
+        gainText: '+15% MAX HP HEAL',
+        costText: 'FREE',
+        detail: 'Patch minor hull faults and cruise onward.',
+        riskTone: 'safe',
+      },
+    ],
+  },
+  {
+    id: 'black_ice_implant',
+    icon: '🧬',
+    accentColor: '#ff1e56',
+    category: 'GLITCH CRIMSON',
+    title: 'Black-Ice Implant',
+    isGlitchedEvent: true,
+    description:
+      'An illicit netrunner floats a crimson neural spline through the window. "One splice wakes your guns up — just ignore the flicker."',
+    choices: [
+      {
+        label: 'Splice Cursed Augment',
+        gainText: 'GLITCHED AUGMENT + 50 SCRAP',
+        costText: '-12 MAX HP',
+        detail: 'Installs a random unowned Glitched Augment with a bonus scrap kickback.',
+        riskTone: 'gamble',
+      },
+      {
+        label: 'Overclock Element Coils',
+        gainText: '+20% DMG · +10% CRIT',
+        costText: '-40 SCRAP',
+        detail: 'Cleanly bridges your capacitor array without glitch corruption.',
+        riskTone: 'upgrade',
+        scrapCost: 40,
+      },
+      {
+        label: 'Dump Telemetry',
+        gainText: '+1 BANISH · +1 REROLL',
+        costText: 'FREE',
+        detail: 'Walk away with full draft and shop control chips.',
+        riskTone: 'safe',
+      },
+    ],
+  },
+  {
+    id: 'glitch_market_broker',
+    icon: '◈',
+    accentColor: '#ff1e56',
+    category: 'GLITCH CRIMSON',
+    title: 'Glitch Market Broker',
+    isGlitchedEvent: true,
+    description:
+      'A hooded broker flickers across all three lanes at once. "Give me a little hull integrity and I hand you contraband no factory builds."',
+    choices: [
+      {
+        label: 'Buy Glitched Weapon',
+        gainText: 'GLITCHED WEAPON',
+        costText: '-65 SCRAP',
+        detail: 'Equips a high-roll Glitched gun with 2 affixes, 100% element & Quirk.',
+        riskTone: 'upgrade',
+        scrapCost: 65,
+      },
+      {
+        label: 'Corrupt Current Gun + Aug',
+        gainText: 'CORRUPT GUN + AUGMENT',
+        costText: '-24% HP',
+        detail: 'Maximum chaos: corrupts your active weapon AND installs a random Glitched Augment.',
+        riskTone: 'gamble',
+      },
+      {
+        label: 'Take Hush Money',
+        gainText: '+75 SCRAP',
+        costText: 'FREE',
+        detail: 'Forget you ever saw the crimson van.',
+        riskTone: 'safe',
+      },
+    ],
+  },
 ];
 
-export function pickGlitchEvent(seenIds?: string[]): GlitchSignalEvent {
+export function pickGlitchEvent(seenIds?: string[], heatLevel = 0): GlitchSignalEvent {
   const seen = new Set(seenIds ?? []);
+  const glitchChance = Math.min(0.65, 0.35 + getHeatEffects(heatLevel).glitchEventBonus);
+  const wantGlitched = Math.random() < glitchChance;
+  const typed = GLITCH_SIGNAL_EVENTS.filter((e) => Boolean(e.isGlitchedEvent) === wantGlitched);
+  const unseenTyped = typed.filter((e) => !seen.has(e.id));
+  if (unseenTyped.length > 0) {
+    return unseenTyped[Math.floor(Math.random() * unseenTyped.length)];
+  }
   const unseen = GLITCH_SIGNAL_EVENTS.filter((e) => !seen.has(e.id));
   const pool = unseen.length > 0 ? unseen : GLITCH_SIGNAL_EVENTS;
   return pool[Math.floor(Math.random() * pool.length)];
@@ -440,6 +587,19 @@ function grantRandomAugment(campaign: CampaignRunState): { title: string; color:
   if (healHp > 0) campaign.heroHp = Math.min(campaign.heroMaxHp, campaign.heroHp + healHp);
   if (!campaign.augmentIds.includes(aug.id)) campaign.augmentIds.push(aug.id);
   return { title: aug.title, color: RARITY_TABLE[aug.rarity].color };
+}
+
+function grantRandomGlitchedAugment(campaign: CampaignRunState): PassiveAugment {
+  const candidates = GLITCH_AUGMENTS.filter((a) => !campaign.augmentIds.includes(a.id));
+  const pool = candidates.length > 0 ? candidates : GLITCH_AUGMENTS;
+  const aug = pool[Math.floor(Math.random() * pool.length)];
+  const { healHp, baseTrooperAdd } = applyPassiveAugmentStats(campaign.mods, aug.id);
+  campaign.heroMaxHp = campaign.mods.heroMaxHp;
+  campaign.heroMaxShield = campaign.mods.heroMaxShield;
+  if (baseTrooperAdd > 0) campaign.baseStartingTroopers += baseTrooperAdd;
+  if (healHp > 0) campaign.heroHp = Math.min(campaign.heroMaxHp, campaign.heroHp + healHp);
+  if (!campaign.augmentIds.includes(aug.id)) campaign.augmentIds.push(aug.id);
+  return aug;
 }
 
 function boostWeaponDps(campaign: CampaignRunState, pct: number): { prevDps: number; nextDps: number } {
@@ -812,6 +972,172 @@ export function resolveGlitchChoice(
         outcomeText: 'Tuned scanners to prioritize high-rarity drops & salvage.',
         color: '#fbbf24',
         statChips: ['+12% LUCK', '+20% SCRAP GAIN'],
+      };
+
+    case 'crimson_signal_spike':
+      if (choiceIdx === 0) {
+        const loss = Math.max(1, Math.round(campaign.heroHp * 0.18));
+        campaign.heroHp = Math.max(1, campaign.heroHp - loss);
+        const prevDps = Math.round(campaign.weapon.dps);
+        campaign.weapon = corruptWeaponToGlitched(campaign.weapon);
+        return {
+          title: 'WEAPON CORRUPTED!',
+          icon: '▓',
+          outcomeText: `${campaign.weapon.name} gained Quirk: ${campaign.weapon.glitchQuirkName ?? 'GLITCHED'}.`,
+          color: '#ff1e56',
+          statChips: [
+            campaign.weapon.glitchQuirkName ?? 'GLITCHED',
+            `DPS ${prevDps} → ${Math.round(campaign.weapon.dps)}`,
+            `HP -${loss}`,
+          ],
+        };
+      }
+      if (choiceIdx === 1 && campaign.runScrap >= 50) {
+        campaign.runScrap -= 50;
+        const glitched = generateWeapon({
+          depth: campaign.depth,
+          sector: campaign.sector,
+          forcedRarity: 'glitched',
+          lootLuckBonus: campaign.mods.lootLuckAdd,
+        });
+        campaign.weapon = glitched;
+        campaign.totals.weaponsLooted += 1;
+        return {
+          title: 'GLITCHED DROP ONLINE!',
+          icon: '▓',
+          outcomeText: `Equipped ${glitched.name} (${glitched.glitchQuirkName ?? 'Glitched'}).`,
+          color: '#ff1e56',
+          statChips: ['GLITCHED', `${Math.round(glitched.dps)} DPS`, '-50 SCRAP'],
+        };
+      }
+      campaign.banishCharges = (campaign.banishCharges ?? 0) + 1;
+      campaign.runScrap += 40;
+      campaign.totals.scrapEarned += 40;
+      return {
+        title: 'SIGNAL QUARANTINED',
+        icon: '🛡',
+        outcomeText: 'Scrubbed the static and recovered a Draft Banish Chip + Scrap.',
+        color: '#22d3ee',
+        statChips: ['+1 BANISH CHIP', '+40 SCRAP'],
+      };
+
+    case 'corrupted_armory_cache':
+      if (choiceIdx === 0) {
+        const loss = Math.min(campaign.heroHp - 1, 15);
+        campaign.heroHp = Math.max(1, campaign.heroHp - loss);
+        const aug = grantRandomGlitchedAugment(campaign);
+        return {
+          title: 'CURSED AUGMENT INSTALLED',
+          icon: '☠',
+          outcomeText: `${aug.title}: ${aug.description}`,
+          color: '#ff1e56',
+          statChips: [aug.title, `HP -${loss}`],
+        };
+      }
+      if (choiceIdx === 1) {
+        campaign.runScrap += 95;
+        campaign.totals.scrapEarned += 95;
+        campaign.rerollCharges += 1;
+        return {
+          title: 'VAULT SIPHONED',
+          icon: '⚙',
+          outcomeText: 'Melted down the corrupted vault casing cleanly.',
+          color: '#fbbf24',
+          statChips: ['+95 SCRAP', '+1 REROLL CHIP'],
+        };
+      }
+      {
+        const heal = Math.round(campaign.heroMaxHp * 0.15);
+        campaign.heroHp = Math.min(campaign.heroMaxHp, campaign.heroHp + heal);
+        return {
+          title: 'LEFT SEALED',
+          icon: '💚',
+          outcomeText: 'Steered around the bio-hazard seal and repaired minor hull wear.',
+          color: '#22c55e',
+          statChips: [`+${heal} HP`],
+        };
+      }
+
+    case 'black_ice_implant':
+      if (choiceIdx === 0) {
+        const nextMax = Math.max(50, campaign.heroMaxHp - 12);
+        const lost = campaign.heroMaxHp - nextMax;
+        campaign.heroMaxHp = nextMax;
+        campaign.mods.heroMaxHp = nextMax;
+        campaign.heroHp = Math.min(campaign.heroHp, nextMax);
+        const aug = grantRandomGlitchedAugment(campaign);
+        campaign.runScrap += 50;
+        campaign.totals.scrapEarned += 50;
+        return {
+          title: 'BLACK-ICE SPLICED',
+          icon: '🧬',
+          outcomeText: `Installed ${aug.title} and pocketed a neural kickback.`,
+          color: '#ff1e56',
+          statChips: [aug.title, '+50 SCRAP', `-${lost} MAX HP`],
+        };
+      }
+      if (choiceIdx === 1 && campaign.runScrap >= 40) {
+        campaign.runScrap -= 40;
+        campaign.mods.damageMult = Number((campaign.mods.damageMult + 0.2).toFixed(2));
+        campaign.mods.critChanceAdd = Number((campaign.mods.critChanceAdd + 0.1).toFixed(2));
+        return {
+          title: 'COILS OVERCLOCKED',
+          icon: '⚡',
+          outcomeText: 'Cleanly boosted weapon output and optics without glitch risk.',
+          color: '#22d3ee',
+          statChips: ['+20% DMG', '+10% CRIT', '-40 SCRAP'],
+        };
+      }
+      campaign.banishCharges = (campaign.banishCharges ?? 0) + 1;
+      campaign.rerollCharges += 1;
+      return {
+        title: 'TELEMETRY DUMPED',
+        icon: '📡',
+        outcomeText: 'Extracted control firmware for future Drafts and Chop Shops.',
+        color: '#c084fc',
+        statChips: ['+1 BANISH CHIP', '+1 REROLL CHIP'],
+      };
+
+    case 'glitch_market_broker':
+      if (choiceIdx === 0 && campaign.runScrap >= 65) {
+        campaign.runScrap -= 65;
+        const glitched = generateWeapon({
+          depth: campaign.depth,
+          sector: campaign.sector,
+          forcedRarity: 'glitched',
+          lootLuckBonus: campaign.mods.lootLuckAdd,
+        });
+        campaign.weapon = glitched;
+        campaign.totals.weaponsLooted += 1;
+        return {
+          title: 'CONTRABAND ACQUIRED!',
+          icon: '◈',
+          outcomeText: `Equipped ${glitched.name} (${glitched.glitchQuirkName ?? 'Glitched'}).`,
+          color: '#ff1e56',
+          statChips: ['GLITCHED', glitched.glitchQuirkName ?? 'QUIRK', '-65 SCRAP'],
+        };
+      }
+      if (choiceIdx === 1) {
+        const loss = Math.max(1, Math.round(campaign.heroHp * 0.24));
+        campaign.heroHp = Math.max(1, campaign.heroHp - loss);
+        campaign.weapon = corruptWeaponToGlitched(campaign.weapon);
+        const aug = grantRandomGlitchedAugment(campaign);
+        return {
+          title: 'MAXIMUM GLITCH!',
+          icon: '◈',
+          outcomeText: `Corrupted ${campaign.weapon.shortName} AND installed ${aug.title}!`,
+          color: '#ff1e56',
+          statChips: [campaign.weapon.glitchQuirkName ?? 'QUIRK', aug.title, `HP -${loss}`],
+        };
+      }
+      campaign.runScrap += 75;
+      campaign.totals.scrapEarned += 75;
+      return {
+        title: 'HUSH MONEY TAKEN',
+        icon: '⚙',
+        outcomeText: 'Pocketed +75 Run Scrap and drove away cleanly.',
+        color: '#fbbf24',
+        statChips: ['+75 SCRAP'],
       };
 
     case 'outlaw_convoy_cache':
