@@ -2523,13 +2523,10 @@ export class LootLaneEngine {
           const dx = targetX - e.x;
           e.x += Math.sign(dx) * Math.min(Math.abs(dx), 85 * speedScale * dt);
         } else {
+          // Core enemies (swarm_runner, barrier_bruiser) hold their lane all the way down:
+          // no mid-field funnelling toward the squad, so the player must leave the
+          // power-up lane to intercept them. They only close laterally once engaged.
           e.x += e.vx * dt;
-          if (e.y >= BALANCE.enemyConvergeY) {
-            const dx = this.playerX - e.x;
-            const t = Math.min(1, (e.y - BALANCE.enemyConvergeY) / Math.max(1, engageLineY - BALANCE.enemyConvergeY));
-            const chaseSpeed = (e.kind === 'barrier_bruiser' ? 52 + 88 * t : 72 + 125 * t) * speedScale;
-            e.x += Math.sign(dx) * Math.min(Math.abs(dx), chaseSpeed * dt);
-          }
         }
         e.x = Math.max(ROAD_LEFT + e.radius, Math.min(ROAD_RIGHT - e.radius, e.x));
 
