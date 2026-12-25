@@ -2,7 +2,10 @@ import type {
   AffixId,
   DepthBand,
   DropSource,
+  ElementId,
   LegendaryHookId,
+  ManufacturerId,
+  ManufacturerMeta,
   Rarity,
   RarityMeta,
   WeaponArchetypeId,
@@ -73,8 +76,61 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
   },
 };
 
+export const MANUFACTURER_TABLE: Record<ManufacturerId, ManufacturerMeta> = {
+  kestrel: {
+    id: 'kestrel',
+    name: 'KESTREL',
+    code: 'KST',
+    color: '#22d3ee',
+    traitName: 'Overdrive Spool',
+    traitDesc: 'Sustained lane fire ramps up to +24% ROF over 2s',
+  },
+  redline: {
+    id: 'redline',
+    name: 'REDLINE',
+    code: 'RDL',
+    color: '#f472b6',
+    traitName: 'Point-Blank Flak',
+    traitDesc: 'Up to +30% damage vs targets in close half (y > 380)',
+  },
+  meridian: {
+    id: 'meridian',
+    name: 'MERIDIAN',
+    code: 'MRD',
+    color: '#38bdf8',
+    traitName: 'Smart-Lock Execution',
+    traitDesc: 'Consecutive hits stack +10% Crit DMG (max +30%)',
+  },
+  caldera: {
+    id: 'caldera',
+    name: 'CALDERA',
+    code: 'CLD',
+    color: '#fb923c',
+    traitName: 'Chain Detonator',
+    traitDesc: 'Blast kills trigger 40% micro-blast (46px) & +20% knockback',
+  },
+  parallax: {
+    id: 'parallax',
+    name: 'PARALLAX',
+    code: 'PLX',
+    color: '#00f0ff',
+    traitName: 'Kinetic Bank',
+    traitDesc: '+25% disc damage per guardrail bounce (up to 3x)',
+  },
+  faraday: {
+    id: 'faraday',
+    name: 'FARADAY',
+    code: 'FRD',
+    color: '#a855f7',
+    traitName: 'Elemental Conduit',
+    traitDesc: 'Innate Shock, +1 chain jump, +35% status & +20% Combo dmg',
+  },
+};
+
 export interface WeaponArchetypeConfig {
   id: WeaponArchetypeId;
+  manufacturer: ManufacturerId;
+  innateElement?: ElementId;
   displayName: string;
   shortName: string;
   roleTag: string;
@@ -103,10 +159,11 @@ export interface WeaponArchetypeConfig {
 export const WEAPON_ARCHETYPES: Record<WeaponArchetypeId, WeaponArchetypeConfig> = {
   pulse_repeater: {
     id: 'pulse_repeater',
+    manufacturer: 'kestrel',
     displayName: 'Pulse Repeater',
     shortName: 'PULSE',
     roleTag: 'Twin-Stream · Gate Flipper',
-    prefixes: ['Mali-Tech', 'Hyper-Wave', 'Neon-Pulse', 'Synth-Core'],
+    prefixes: ['Kestrel', 'Kestrel-X', 'KST-Evo', 'Kestrel Vector'],
     models: ['Pulse Repeater', 'Twin Repeater', 'Vector Pulse'],
     baseDamage: 10.5,
     fireRate: 5.4,
@@ -129,10 +186,11 @@ export const WEAPON_ARCHETYPES: Record<WeaponArchetypeId, WeaponArchetypeConfig>
   },
   prism_scattergun: {
     id: 'prism_scattergun',
+    manufacturer: 'redline',
     displayName: 'Prism Scattergun',
     shortName: 'SCATTER',
     roleTag: 'Wide Cone · Swarm Shredder',
-    prefixes: ['Vlado-Flux', 'Chroma', 'Outrun', 'Spectrum'],
+    prefixes: ['Redline', 'Redline GT', 'RDL-Flak', 'Redline Apex'],
     models: ['Prism Scattergun', 'Neon Flak', 'Refractor Shotgun'],
     baseDamage: 7.4,
     fireRate: 2.35,
@@ -155,10 +213,11 @@ export const WEAPON_ARCHETYPES: Record<WeaponArchetypeId, WeaponArchetypeConfig>
   },
   volt_rail_lance: {
     id: 'volt_rail_lance',
+    manufacturer: 'meridian',
     displayName: 'Volt Rail-Lance',
     shortName: 'RAIL-LANCE',
     roleTag: 'Shield-Piercing · High Crit',
-    prefixes: ['Atlas-Volt', 'Apex', 'Ion-Helix', 'Zero-Day'],
+    prefixes: ['Meridian', 'MRD-Gauss', 'Meridian Zero', 'Meridian Prime'],
     models: ['Volt Rail-Lance', 'Gauss Lance', 'Hyper-Rail'],
     baseDamage: 32,
     fireRate: 1.95,
@@ -181,10 +240,11 @@ export const WEAPON_ARCHETYPES: Record<WeaponArchetypeId, WeaponArchetypeConfig>
   },
   gyro_rocket_pod: {
     id: 'gyro_rocket_pod',
+    manufacturer: 'caldera',
     displayName: 'Gyro-Rocket Pod',
     shortName: 'ROCKET POD',
     roleTag: 'Heavy AoE · Vault Crusher',
-    prefixes: ['Torgue-Synth', 'Omega', 'Valkyrie', 'Nitro'],
+    prefixes: ['Caldera', 'CLD-Blast', 'Caldera Core', 'Caldera Fury'],
     models: ['Gyro-Rocket Pod', 'Micro-Salvo Pod', 'Blast Pod'],
     baseDamage: 38,
     fireRate: 1.95,
@@ -207,10 +267,11 @@ export const WEAPON_ARCHETYPES: Record<WeaponArchetypeId, WeaponArchetypeConfig>
   },
   ricochet_disc: {
     id: 'ricochet_disc',
+    manufacturer: 'parallax',
     displayName: 'Ricochet Disc Launcher',
     shortName: 'DISC',
     roleTag: 'Guardrail Ricochet · Cross-Lane',
-    prefixes: ['Tron-Wave', 'Vector', 'Neon-Arc', 'Prism'],
+    prefixes: ['Parallax', 'PLX-Arc', 'Parallax Drift', 'Parallax Prism'],
     models: ['Ricochet Disc', 'Gyro Disc', 'Banked Disc'],
     baseDamage: 25,
     fireRate: 2.95,
@@ -233,10 +294,12 @@ export const WEAPON_ARCHETYPES: Record<WeaponArchetypeId, WeaponArchetypeConfig>
   },
   arc_coil: {
     id: 'arc_coil',
+    manufacturer: 'faraday',
+    innateElement: 'shock',
     displayName: 'Arc Coil',
     shortName: 'ARC COIL',
     roleTag: 'Chain Lightning · Barrel Popper',
-    prefixes: ['Tesla-Sync', 'Voltaic', 'Storm-Grid', 'Hyper'],
+    prefixes: ['Faraday', 'FRD-Volt', 'Faraday Coil', 'Faraday Storm'],
     models: ['Arc Coil', 'Chain Emitter', 'Volt Arc'],
     baseDamage: 22,
     fireRate: 3.35,
@@ -384,30 +447,30 @@ export const AFFIX_POOL: AffixConfig[] = [
   },
 ];
 
-// ==================== DEPTH-SCALED RARITY ECONOMY (Phase 2 · P2-1) ====================
-// Replaces the Phase 1 flat BASE_RARITY_WEIGHTS + linear powerLevel ramp.
-// See docs/design/progression.md §3 for the target distribution.
+// ==================== DEPTH-SCALED RARITY ECONOMY (Phase 2 · P2-1 / Phase 3 · 3-Act) ====================
+// See docs/design/phase-3-systems.md §5.3 for the target 3-Act distribution.
 
-/** Map depth range within a Sector (Route Map rows). */
+/** Map depth range within an Act (Route Map rows). */
 export const MIN_MAP_DEPTH = 1;
-export const MAX_MAP_DEPTH = 10;
+export const MAX_MAP_DEPTH = 8;
 
 /**
- * Depth-band boundaries. Sector 2+ always uses the `overdrive` band regardless of depth.
- * Early = Depth 1..earlyMaxDepth, Mid = ..midMaxDepth, Late = the rest.
+ * Depth-band boundaries across the 3-Act campaign.
+ * Act 1 Rows 1..act1EarlyMaxDepth = `act1_early`, Act 1 Rows 4..8 = `act1_late`,
+ * Act 2 = `act2`, Act 3 = `act3`, Act endlessFromAct+ = `endless`.
  */
 export const DEPTH_BAND_BOUNDS = {
-  earlyMaxDepth: 3,
-  midMaxDepth: 7,
-  overdriveFromSector: 2,
+  act1EarlyMaxDepth: 3,
+  endlessFromAct: 4,
 } as const;
 
 /** Standard-drop rarity weights per depth band (each row sums to 100). */
 export const DEPTH_BAND_RARITY_WEIGHTS: Record<DepthBand, Record<Rarity, number>> = {
-  early: { common: 42, uncommon: 40, rare: 14.75, epic: 3.0, legendary: 0.25 },
-  mid: { common: 22, uncommon: 38, rare: 27.25, epic: 11.5, legendary: 1.25 },
-  late: { common: 8, uncommon: 24, rare: 38.0, epic: 26.0, legendary: 4.0 },
-  overdrive: { common: 4, uncommon: 16, rare: 37.0, epic: 36.0, legendary: 7.0 },
+  act1_early: { common: 44, uncommon: 40, rare: 13.75, epic: 2.0, legendary: 0.25 },
+  act1_late: { common: 24, uncommon: 39, rare: 27.0, epic: 9.0, legendary: 1.0 },
+  act2: { common: 10, uncommon: 25, rare: 38.0, epic: 22.5, legendary: 4.5 },
+  act3: { common: 3, uncommon: 14, rare: 34.0, epic: 38.0, legendary: 11.0 },
+  endless: { common: 1, uncommon: 9, rare: 30.0, epic: 42.0, legendary: 18.0 },
 };
 
 export interface DropSourceBandModifier {
@@ -418,40 +481,44 @@ export interface DropSourceBandModifier {
 }
 
 /**
- * Drop source modifiers. Vaults / Loot-Speeders boost Epic/Legendary weights (~2× Epic, ~5× Legendary)
- * without hard-forcing early Legendaries. Elite/Boss sources apply floors (Rare early/mid, Epic late)
- * with halved base Legendary weights (~1.5% early → ~5.3% mid → ~11.6% late → ~16.3% overdrive for Elite).
+ * Drop source modifiers across the 5 Phase 3 bands.
+ * Vaults boost Epic/Legendary weights without hard-forcing early Legendaries;
+ * Elites floor Rare (Act 1–2) / Epic (Act 3+); Bosses floor Rare (Act 1) / Epic (Act 2+).
  */
 export const DROP_SOURCE_MODIFIERS: Record<DropSource, Record<DepthBand, DropSourceBandModifier>> = {
   standard: {
-    early: { floor: 'common', weightMult: {} },
-    mid: { floor: 'common', weightMult: {} },
-    late: { floor: 'common', weightMult: {} },
-    overdrive: { floor: 'common', weightMult: {} },
+    act1_early: { floor: 'common', weightMult: {} },
+    act1_late: { floor: 'common', weightMult: {} },
+    act2: { floor: 'common', weightMult: {} },
+    act3: { floor: 'common', weightMult: {} },
+    endless: { floor: 'common', weightMult: {} },
   },
   vault: {
-    early: { floor: 'uncommon', weightMult: { uncommon: 0.9, rare: 1.3, epic: 2.2, legendary: 5.0 } },
-    mid: { floor: 'uncommon', weightMult: { uncommon: 0.85, rare: 1.2, epic: 1.8, legendary: 3.0 } },
-    late: { floor: 'rare', weightMult: { rare: 1.0, epic: 1.4, legendary: 2.0 } },
-    overdrive: { floor: 'rare', weightMult: { rare: 0.9, epic: 1.25, legendary: 1.6 } },
+    act1_early: { floor: 'uncommon', weightMult: { uncommon: 0.9, rare: 1.3, epic: 2.2, legendary: 5.0 } },
+    act1_late: { floor: 'uncommon', weightMult: { uncommon: 0.85, rare: 1.2, epic: 1.8, legendary: 3.0 } },
+    act2: { floor: 'rare', weightMult: { rare: 1.0, epic: 1.4, legendary: 2.0 } },
+    act3: { floor: 'rare', weightMult: { rare: 0.9, epic: 1.3, legendary: 1.75 } },
+    endless: { floor: 'rare', weightMult: { rare: 0.85, epic: 1.25, legendary: 1.6 } },
   },
   elite: {
-    early: { floor: 'rare', weightMult: { legendary: 1.1 } }, // ~1.5% Legendary
-    mid: { floor: 'rare', weightMult: { legendary: 1.75 } }, // ~5.3% Legendary
-    late: { floor: 'epic', weightMult: { legendary: 0.85 } }, // ~11.6% Legendary
-    overdrive: { floor: 'epic', weightMult: { legendary: 1.0 } }, // ~16.3% Legendary
+    act1_early: { floor: 'rare', weightMult: { legendary: 1.1 } },
+    act1_late: { floor: 'rare', weightMult: { legendary: 1.5 } },
+    act2: { floor: 'rare', weightMult: { epic: 1.2, legendary: 1.75 } },
+    act3: { floor: 'epic', weightMult: { legendary: 0.9 } },
+    endless: { floor: 'epic', weightMult: { legendary: 1.0 } },
   },
   boss: {
-    early: { floor: 'rare', weightMult: { epic: 1.3, legendary: 1.6 } },
-    mid: { floor: 'rare', weightMult: { epic: 1.2, legendary: 2.2 } },
-    late: { floor: 'epic', weightMult: { legendary: 1.1 } },
-    overdrive: { floor: 'epic', weightMult: { legendary: 1.3 } },
+    act1_early: { floor: 'rare', weightMult: { epic: 1.3, legendary: 1.6 } },
+    act1_late: { floor: 'rare', weightMult: { epic: 1.25, legendary: 2.0 } },
+    act2: { floor: 'epic', weightMult: { legendary: 1.15 } },
+    act3: { floor: 'epic', weightMult: { legendary: 1.2 } },
+    endless: { floor: 'epic', weightMult: { legendary: 1.3 } },
   },
 };
 
 /**
  * Loot Luck → rarity weight scaling. Each tier's weight is multiplied by (1 + luck × coef),
- * clamped to `minMult`. With +35% luck at Depth 1: Epic ~3% → ~5.8%, Legendary ~0.25% → ~0.6%.
+ * clamped to `minMult`.
  */
 export const LOOT_LUCK_RARITY_SCALING = {
   maxLuck: 1.5,
@@ -460,13 +527,12 @@ export const LOOT_LUCK_RARITY_SCALING = {
 };
 
 /**
- * Synth-Terminal curated weapon card floor by depth (`uncommon` 1–2 → `rare` 3–6 → `epic` 7+).
- * Sector 2+ always uses the deepest entry.
+ * Synth-Terminal curated weapon card floor for Act 1 (`uncommon` D1–2 → `rare` D3–8).
+ * Act 2 returns `rare`; Act 3 & Endless return `epic` (see `getCuratedCardFloor` in loot.ts).
  */
 export const CURATED_CARD_FLOOR_BY_DEPTH: Array<{ maxDepth: number; floor: Rarity }> = [
   { maxDepth: 2, floor: 'uncommon' },
-  { maxDepth: 6, floor: 'rare' },
-  { maxDepth: MAX_MAP_DEPTH, floor: 'epic' },
+  { maxDepth: MAX_MAP_DEPTH, floor: 'rare' },
 ];
 
 /**
@@ -475,10 +541,11 @@ export const CURATED_CARD_FLOOR_BY_DEPTH: Array<{ maxDepth: number; floor: Rarit
  * guaranteed Legendaries.
  */
 export const CURATED_UPGRADE_FLOOR_CAP: Record<DepthBand, Rarity> = {
-  early: 'rare',
-  mid: 'epic',
-  late: 'epic',
-  overdrive: 'epic',
+  act1_early: 'rare',
+  act1_late: 'epic',
+  act2: 'epic',
+  act3: 'epic',
+  endless: 'epic',
 };
 
 /**
@@ -486,10 +553,11 @@ export const CURATED_UPGRADE_FLOOR_CAP: Record<DepthBand, Rarity> = {
  * Timeline hints above this cap are clamped so Phase 1 pacing can't force early Epics.
  */
 export const ENCOUNTER_FLOOR_CAP: Record<DepthBand, Rarity> = {
-  early: 'uncommon',
-  mid: 'rare',
-  late: 'epic',
-  overdrive: 'epic',
+  act1_early: 'uncommon',
+  act1_late: 'rare',
+  act2: 'epic',
+  act3: 'epic',
+  endless: 'epic',
 };
 
 /** Soft early anti-drought guard (Depth 1..maxDepth in Sector 1 only). */

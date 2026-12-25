@@ -176,5 +176,6 @@ export const SYNTH_CORE_RATES = {
   perBoss: 35,
   per100Scrap: 3,
   extractionBonus: 15,
+  campaignVictoryBonus: 80,
   minAward: 5,
 };

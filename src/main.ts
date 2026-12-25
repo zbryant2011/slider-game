@@ -1,7 +1,14 @@
 import './style.css';
 import { LootLaneEngine } from './game/engine';
 import { initAutoUpdater } from './updater';
-import { RARITY_TABLE } from './game/config/weapons';
+import { MANUFACTURER_TABLE, RARITY_TABLE } from './game/config/weapons';
+import { getActConfig } from './game/config/acts';
+import {
+  createEmptyComboCounts,
+  ELEMENT_IDS,
+  ELEMENT_META,
+  KINETIC_DAMAGE_BONUS,
+} from './game/config/elements';
 import { BALANCE, DEFAULT_BALANCE_CONFIG } from './game/config/balance';
 import { BOSS_RELICS, DRONE_CONFIGS, WINGMAN_CONFIGS } from './game/config/classes';
 import { getEnemyLevel } from './game/config/encounters';
@@ -67,14 +74,19 @@ import type {
   CampaignRunState,
   CombatNodeKind,
   CombatNodeResult,
+  ComboId,
   DraftOption,
+  DroneId,
   DropSource,
+  ElementId,
+  EnemyKind,
   HudSnapshot,
   MapNode,
   Rarity,
   RunStats,
   Weapon,
   WeaponArchetypeId,
+  WingmanId,
 } from './game/types';
 
 const STORAGE_BEST_SCRAP = 'lootlane_p1_best_scrap';
@@ -206,6 +218,7 @@ function boot(): void {
   const mapBaseVal = getEl<HTMLElement>('map-base-val');
   const mapScrapVal = getEl<HTMLElement>('map-scrap-val');
   const mapWeaponChip = getEl<HTMLElement>('map-weapon-chip');
+  const mapWeaponTags = getEl<HTMLElement>('map-weapon-tags');
   const mapWeaponName = getEl<HTMLElement>('map-weapon-name');
   const mapWeaponDps = getEl<HTMLElement>('map-weapon-dps');
   const mapSlotsMini = getEl<HTMLElement>('map-slots-mini');
@@ -243,7 +256,7 @@ function boot(): void {
   const glitchOutcomeChips = getEl<HTMLElement>('glitch-outcome-chips');
   const btnGlitchContinue = getEl<HTMLButtonElement>('btn-glitch-continue');
 
-  // Node Clear & Boss Relic Overlays (P2-3)
+  // Node Clear, Boss Relic & Campaign Victory Overlays (P2-3 / P3-9)
   const overlayNodeClear = getEl<HTMLElement>('overlay-node-clear');
   const ncKicker = getEl<HTMLElement>('nc-kicker');
   const ncTitle = getEl<HTMLElement>('nc-title');
@@ -256,11 +269,17 @@ function boot(): void {
   const bcKicker = getEl<HTMLElement>('bc-kicker');
   const bcTitle = getEl<HTMLElement>('bc-title');
   const bcRelicPhase = getEl<HTMLElement>('bc-relic-phase');
+  const bcRelicSub = getEl<HTMLElement>('bc-relic-sub');
   const bcRelicChoices = getEl<HTMLElement>('bc-relic-choices');
   const bcDecisionPhase = getEl<HTMLElement>('bc-decision-phase');
   const bcRelicClaimedMsg = getEl<HTMLElement>('bc-relic-claimed-msg');
   const btnBcNextSector = getEl<HTMLButtonElement>('btn-bc-next-sector');
   const btnBcExtract = getEl<HTMLButtonElement>('btn-bc-extract');
+
+  const overlayCampaignVictory = getEl<HTMLElement>('overlay-campaign-victory');
+  const cvStats = getEl<HTMLElement>('cv-stats');
+  const btnCvExtract = getEl<HTMLButtonElement>('btn-cv-extract');
+  const btnCvEndless = getEl<HTMLButtonElement>('btn-cv-endless');
 
   const bestScrapVal = getEl<HTMLElement>('best-scrap-val');
   const bestCritVal = getEl<HTMLElement>('best-crit-val');
@@ -290,7 +309,16 @@ function boot(): void {
   const debugPanel = getEl<HTMLElement>('debug-panel');
   const btnDebugClose = getEl<HTMLButtonElement>('btn-debug-close');
   const debugRarityBar = getEl<HTMLElement>('debug-rarity-bar');
+  const debugElementBar = getEl<HTMLElement>('debug-element-bar');
   const btnDbgDropWeapon = getEl<HTMLButtonElement>('btn-dbg-drop-weapon');
+  const btnDbgInfuseGun = getEl<HTMLButtonElement>('btn-dbg-infuse-gun');
+  const btnDbgElemBarrel = getEl<HTMLButtonElement>('btn-dbg-elem-barrel');
+  const btnDbgBossAct1 = getEl<HTMLButtonElement>('btn-dbg-boss-act1');
+  const btnDbgBossAct2 = getEl<HTMLButtonElement>('btn-dbg-boss-act2');
+  const btnDbgHeliosP1 = getEl<HTMLButtonElement>('btn-dbg-helios-p1');
+  const btnDbgHeliosP2 = getEl<HTMLButtonElement>('btn-dbg-helios-p2');
+  const btnDbgHeliosP3 = getEl<HTMLButtonElement>('btn-dbg-helios-p3');
+  const btnDbgVictoryModal = getEl<HTMLButtonElement>('btn-dbg-victory-modal');
   const btnDbgDraft = getEl<HTMLButtonElement>('btn-dbg-draft');
   const btnDbgSpeeder = getEl<HTMLButtonElement>('btn-dbg-speeder');
   const btnDbgBoss = getEl<HTMLButtonElement>('btn-dbg-boss');
@@ -340,6 +368,7 @@ function boot(): void {
   let debugOpen = false;
   let devUnlockAllGear = false;
   let selectedDebugRarity: Rarity = 'rare';
+  let selectedDebugElement: ElementId | 'none' | 'auto' = 'auto';
   let lastEquippedWeaponDps = 0;
   let lastWeaponAffixKey = '';
   let lastSlotsKey = '';
@@ -355,6 +384,7 @@ function boot(): void {
   let garageReturnTo: 'title' | 'summary' = 'title';
   let lastAwardedRunId = '';
   let lastCoreBreakdown: SynthCoreBreakdown | null = null;
+  let lastBossResult: CombatNodeResult | null = null;
 
   function formatCompactDps(dps: number): string {
     const rounded = Math.max(0, Math.round(dps));
@@ -419,10 +449,84 @@ function boot(): void {
     checkAggregate.checked = cfg.aggregateTrooperDamageNumbers;
   }
 
+  function resolveElementGlyph(
+    el: ElementId | 'hero' | null | undefined,
+    heroElement: ElementId | null
+  ): { icon: string; color: string; shortLabel: string } | null {
+    const resolved = el === 'hero' ? heroElement : el;
+    if (!resolved) return null;
+    const meta = ELEMENT_META[resolved];
+    return { icon: meta.icon, color: meta.color, shortLabel: meta.shortLabel };
+  }
+
+  function renderMakerPillHtml(manufacturerId: Weapon['manufacturer'], compact = false): string {
+    const maker = MANUFACTURER_TABLE[manufacturerId];
+    return `<span class="${compact ? 'mini-maker-pill' : 'affix-chip maker-chip'}" style="color:${escapeHtml(maker.color)};border-color:${escapeHtml(maker.color)}66;background:${escapeHtml(maker.color)}1f">${escapeHtml(maker.code)}</span>`;
+  }
+
+  function renderElementPillHtml(
+    element: ElementId | null,
+    compact = false,
+    showKineticBonus = false
+  ): string {
+    if (!element) {
+      const label = showKineticBonus
+        ? `KIN +${Math.round(KINETIC_DAMAGE_BONUS * 100)}%`
+        : 'KIN';
+      return `<span class="${compact ? 'mini-elem-pill is-kinetic' : 'affix-chip elem-chip is-kinetic'}">${escapeHtml(label)}</span>`;
+    }
+    const meta = ELEMENT_META[element];
+    const label = compact ? meta.icon : `${meta.icon} ${meta.shortLabel}`;
+    return `<span class="${compact ? 'mini-elem-pill' : 'affix-chip elem-chip'}" style="color:${escapeHtml(meta.color)};border-color:${escapeHtml(meta.color)}66;background:${escapeHtml(meta.tintRgba)}">${escapeHtml(label)}</span>`;
+  }
+
+  function buildOptionMetaTagsHtml(
+    kind: DraftOption['kind'] | ShopOffer['kind'],
+    weapon: Weapon | undefined,
+    wingmanId: WingmanId | undefined,
+    droneId: DroneId | undefined,
+    heroElement: ElementId | null
+  ): string {
+    if (kind === 'weapon' && weapon) {
+      return `${renderMakerPillHtml(weapon.manufacturer, true)}${renderElementPillHtml(weapon.element, true)}`;
+    }
+    if (kind === 'wingman' && wingmanId) {
+      const el = WINGMAN_CONFIGS[wingmanId].innateElement;
+      if (el) {
+        const meta = ELEMENT_META[el];
+        return `<span class="mini-elem-pill" style="color:${escapeHtml(meta.color)};border-color:${escapeHtml(meta.color)}66;background:${escapeHtml(meta.tintRgba)}" title="${escapeHtml(meta.label)}">${meta.icon}</span>`;
+      }
+    }
+    if (kind === 'drone' && droneId) {
+      const el = DRONE_CONFIGS[droneId].innateElement;
+      const glyph = resolveElementGlyph(el, heroElement);
+      if (glyph) {
+        const prefix = el === 'hero' ? 'HERO ' : '';
+        return `<span class="mini-elem-pill" style="color:${escapeHtml(glyph.color)};border-color:${escapeHtml(glyph.color)}66;background:${escapeHtml(glyph.color)}24" title="${escapeHtml(prefix + glyph.shortLabel)}">${glyph.icon}</span>`;
+      }
+    }
+    return '';
+  }
+
+  function formatComboBreakdown(combosByType: Record<ComboId, number> | undefined): string {
+    if (!combosByType) return 'Trigger 2 elements';
+    const labels: Array<[ComboId, string]> = [
+      ['superconduct', 'SC'],
+      ['meltdown', 'MD'],
+      ['thermal_shatter', 'TS'],
+      ['acid_arc', 'AA'],
+    ];
+    const parts = labels
+      .filter(([id]) => (combosByType[id] ?? 0) > 0)
+      .map(([id, tag]) => `${tag}:${combosByType[id]}`);
+    return parts.length > 0 ? parts.join(' · ') : 'Trigger 2 elements';
+  }
+
   function renderClassSlot(
     el: HTMLElement,
     emptyTag: string,
-    unit: { name: string; level: 1 | 2 | 3; color: string } | undefined
+    unit: { name: string; level: 1 | 2 | 3; color: string; element: ElementId | 'hero' | null } | undefined,
+    heroElement: ElementId | null
   ): void {
     if (!unit) {
       el.classList.add('is-empty');
@@ -430,20 +534,24 @@ function boot(): void {
       el.innerHTML = `<span class="slot-kind">${escapeHtml(emptyTag)}</span><span class="slot-name">EMPTY</span>`;
       return;
     }
+    const glyph = resolveElementGlyph(unit.element, heroElement);
+    const elemHtml = glyph
+      ? `<span class="slot-elem" style="color:${escapeHtml(glyph.color)}" aria-label="${escapeHtml(glyph.shortLabel)}">${glyph.icon}</span>`
+      : '';
     el.classList.remove('is-empty');
     el.style.borderLeftColor = unit.color;
-    el.innerHTML = `<span class="slot-name" style="color:${escapeHtml(unit.color)}">${escapeHtml(unit.name)}</span><span class="slot-lvl">Lv.${unit.level}</span>`;
+    el.innerHTML = `<span class="slot-name" style="color:${escapeHtml(unit.color)}">${escapeHtml(unit.name)}${elemHtml}</span><span class="slot-lvl">Lv.${unit.level}</span>`;
   }
 
   function updateHud(hud: HudSnapshot): void {
     const meta = RARITY_TABLE[hud.weapon.rarity];
+    const actInfo = getActConfig(hud.act);
 
-    // Top bar: Phase, Timer, Progress / Boss HP, Scrap
-    const sectorTag = hud.sector >= 2 ? `S${hud.sector} OD` : `S${hud.sector}`;
+    // Top bar: Act/Boss, Timer, Progress / Boss HP, Scrap
     const nodeShort = MAP_NODE_META[hud.nodeKind].shortLabel;
     hudPhaseLabel.textContent = hud.bossActive
-      ? `${sectorTag} · BOSS LV.${hud.sector * 10}`
-      : `${sectorTag} D${hud.depth} · LV.${hud.enemyLevel} · ${nodeShort}`;
+      ? `${actInfo.shortTag} · ${actInfo.config.bossShortName}`
+      : `${actInfo.shortTag} D${hud.depth} · LV.${hud.enemyLevel} · ${nodeShort}`;
     hudTimerVal.textContent = formatTime(hud.elapsedSeconds);
     hudScrapVal.textContent = Math.floor(hud.runScrap).toLocaleString();
 
@@ -487,20 +595,29 @@ function boot(): void {
       hud.wingmen.find((w) => w !== leftWingman);
     const drone0 = hud.drones[0];
     const drone1 = hud.drones[1];
+    const heroEl = hud.weapon.element;
+
+    const slotKeyPart = (
+      u: { id: string; level: number; element: ElementId | 'hero' | null } | undefined
+    ): string => {
+      if (!u) return '-';
+      const resolvedEl = u.element === 'hero' ? heroEl ?? 'kin' : u.element ?? 'none';
+      return `${u.id}:${u.level}:${resolvedEl}`;
+    };
 
     const slotsKey = [
-      leftWingman ? `${leftWingman.id}:${leftWingman.level}` : '-',
-      rightWingman ? `${rightWingman.id}:${rightWingman.level}` : '-',
-      drone0 ? `${drone0.id}:${drone0.level}` : '-',
-      drone1 ? `${drone1.id}:${drone1.level}` : '-',
+      slotKeyPart(leftWingman),
+      slotKeyPart(rightWingman),
+      slotKeyPart(drone0),
+      slotKeyPart(drone1),
     ].join('|');
 
     if (slotsKey !== lastSlotsKey) {
       lastSlotsKey = slotsKey;
-      renderClassSlot(slotWingman0, 'WM-L', leftWingman);
-      renderClassSlot(slotWingman1, 'WM-R', rightWingman);
-      renderClassSlot(slotDrone0, 'DRN-1', drone0);
-      renderClassSlot(slotDrone1, 'DRN-2', drone1);
+      renderClassSlot(slotWingman0, 'WM-L', leftWingman, heroEl);
+      renderClassSlot(slotWingman1, 'WM-R', rightWingman, heroEl);
+      renderClassSlot(slotDrone0, 'DRN-1', drone0, heroEl);
+      renderClassSlot(slotDrone1, 'DRN-2', drone1, heroEl);
     }
 
     // Equipped Weapon Badge
@@ -521,18 +638,25 @@ function boot(): void {
     weaponTier.textContent = meta.label;
     weaponTier.style.color = meta.color;
 
-    const affixKey = `${hud.weapon.id}|${hud.weapon.legendaryHook ?? ''}|${hud.weapon.affixes.map((a) => a.badge).join(',')}`;
+    const spoolActive = hud.spoolRatio > 0.25 ? '1' : '0';
+    const affixKey = `${hud.weapon.id}|${hud.weapon.manufacturer}|${hud.weapon.element ?? 'kin'}|${spoolActive}|${hud.meridianLockStacks}|${hud.weapon.legendaryHook ?? ''}|${hud.weapon.affixes.map((a) => a.badge).join(',')}`;
     if (affixKey !== lastWeaponAffixKey) {
       lastWeaponAffixKey = affixKey;
-      const chips: string[] = [];
+      const chips: string[] = [
+        renderMakerPillHtml(hud.weapon.manufacturer),
+        renderElementPillHtml(hud.weapon.element),
+      ];
+      if (hud.spoolRatio > 0.25) {
+        chips.push('<span class="affix-chip trait-pip is-spool">SP</span>');
+      }
+      if (hud.meridianLockStacks > 0) {
+        chips.push(`<span class="affix-chip trait-pip is-lock">LK×${hud.meridianLockStacks}</span>`);
+      }
       if (hud.weapon.legendaryHook) {
         chips.push('<span class="affix-chip is-legendary">★ PERK</span>');
       }
       for (const affix of hud.weapon.affixes) {
         chips.push(`<span class="affix-chip">${escapeHtml(affix.badge)}</span>`);
-      }
-      if (chips.length === 0) {
-        chips.push(`<span class="affix-chip">${escapeHtml(hud.weapon.shortName)}</span>`);
       }
       weaponAffixes.innerHTML = chips.join('');
     }
@@ -572,6 +696,7 @@ function boot(): void {
       : `${upperSource} // SYNTH-TERMINAL`;
 
     draftChoices.innerHTML = '';
+    const heroEl = activeCampaign?.weapon.element ?? engine.getHudSnapshot().weapon.element;
 
     options.forEach((opt) => {
       const meta = RARITY_TABLE[opt.rarity];
@@ -582,13 +707,17 @@ function boot(): void {
       card.style.borderLeftColor = meta.color;
       card.style.boxShadow = `0 0 14px ${meta.bgTint}`;
 
+      const tagsHtml = buildOptionMetaTagsHtml(opt.kind, opt.weapon, opt.wingmanId, opt.droneId, heroEl);
       const statsHtml = opt.stats
         .map((s) => `<span class="draft-stat-chip">${escapeHtml(s)}</span>`)
         .join('');
 
       card.innerHTML = `
         <div class="draft-opt-head">
-          <span class="draft-opt-badge" style="color:${escapeHtml(meta.color)};background:${escapeHtml(meta.bgTint)}">${escapeHtml(opt.badge)}</span>
+          <div class="draft-opt-head-left">
+            <span class="draft-opt-badge" style="color:${escapeHtml(meta.color)};background:${escapeHtml(meta.bgTint)}">${escapeHtml(opt.badge)}</span>
+            ${tagsHtml}
+          </div>
           <span class="draft-opt-rarity" style="color:${escapeHtml(meta.color)}">${escapeHtml(meta.label)}</span>
         </div>
         <div class="draft-opt-title" style="color:${escapeHtml(meta.color)}">${escapeHtml(opt.title)}</div>
@@ -613,8 +742,9 @@ function boot(): void {
     drones: HudSnapshot['drones']
   ): void {
     const campaign = activeCampaign;
+    const isCampaignVictory = campaign?.status === 'victory';
     const isExtracted = campaign?.status === 'extracted';
-    const isWin = stats.victory || isExtracted;
+    const isWin = stats.victory || isExtracted || isCampaignVictory;
     const bestPayload: RunStats = campaign
       ? {
           ...stats,
@@ -627,17 +757,22 @@ function boot(): void {
     refreshBestStrip();
     setDebugOpen(false);
 
-    summaryCard.classList.toggle('is-victory', isWin);
+    summaryCard.classList.toggle('is-victory', isWin && !isCampaignVictory);
+    summaryCard.classList.toggle('is-campaign-victory', isCampaignVictory);
     summaryCard.classList.toggle('is-defeat', !isWin);
 
-    if (isExtracted) {
-      summaryKicker.textContent = `EXTRACTED // SECTOR ${campaign?.sector ?? 1} CLEARED`;
+    if (isCampaignVictory) {
+      summaryKicker.textContent = 'CAMPAIGN VICTORY // HELIOS-ZERO SHATTERED';
+      summaryTitle.textContent = 'SOVEREIGN SLAIN';
+    } else if (isExtracted) {
+      const actInfo = getActConfig(campaign?.sector ?? 1);
+      summaryKicker.textContent = `EXTRACTED // ${actInfo.displayTitle} CLEARED`;
       summaryTitle.textContent = 'RUN BANKED';
     } else if (stats.victory) {
       summaryKicker.textContent = 'ZONE CLEARED // OUTRUN WAR-RIG DESTROYED';
       summaryTitle.textContent = 'VICTORY';
     } else {
-      summaryKicker.textContent = `SIGNAL LOST // SECTOR ${campaign?.sector ?? 1} · DEPTH ${campaign?.depth ?? 1}`;
+      summaryKicker.textContent = `SIGNAL LOST // ACT ${campaign?.sector ?? 1} · DEPTH ${campaign?.depth ?? 1}`;
       summaryTitle.textContent = 'RUN OVER';
     }
 
@@ -645,6 +780,8 @@ function boot(): void {
     const bestCrit = campaign ? Math.max(campaign.totals.highestCrit, stats.highestCrit) : stats.highestCrit;
     const totalScrap = campaign ? campaign.totals.scrapEarned : stats.scrapCollected;
     const totalKills = campaign ? campaign.totals.kills : stats.kills;
+    const totalCombos = campaign ? campaign.totals.combosTriggered : stats.combosTriggered;
+    const combosByType = campaign ? campaign.totals.combosByType : stats.combosByType;
     const nodesCleared = campaign ? campaign.totals.nodesCleared : stats.victory ? 1 : 0;
     const sectorReached = campaign ? campaign.sector : 1;
     const depthReached = campaign ? campaign.depth : 1;
@@ -653,7 +790,7 @@ function boot(): void {
       <div class="stat-box">
         <span>NODES CLEARED</span>
         <strong style="color:#22d3ee">${nodesCleared}</strong>
-        <small>S${sectorReached} · D${depthReached}</small>
+        <small>A${sectorReached} · D${depthReached}</small>
       </div>
       <div class="stat-box">
         <span>TOTAL DAMAGE</span>
@@ -678,9 +815,17 @@ function boot(): void {
         <strong>${totalKills.toLocaleString()}</strong>
         <small>${formatTime(stats.elapsedSeconds)} last node</small>
       </div>
+      <div class="stat-box is-wide">
+        <div class="stat-box-wide-left">
+          <span>COMBOS TRIGGERED</span>
+          <strong style="color:#38e8ff">${totalCombos.toLocaleString()}</strong>
+        </div>
+        <small class="stat-box-wide-right">${escapeHtml(formatComboBreakdown(combosByType))}</small>
+      </div>
     `;
 
     const meta = RARITY_TABLE[weapon.rarity];
+    const maker = MANUFACTURER_TABLE[weapon.manufacturer];
     summaryWeapon.style.borderLeftColor = meta.color;
     summaryWeapon.style.borderColor = meta.bgTint;
     const affixChipsHtml =
@@ -696,6 +841,10 @@ function boot(): void {
     summaryWeapon.innerHTML = `
       <div class="summary-weapon-kicker" style="color:${escapeHtml(meta.color)}">EQUIPPED WEAPON • ${escapeHtml(meta.label)}</div>
       <div class="summary-weapon-name">${escapeHtml(weapon.name)}</div>
+      <div class="summary-weapon-trait-row">
+        <span class="maker-trait-tag" style="color:${escapeHtml(maker.color)}">${escapeHtml(maker.name)} · ${escapeHtml(maker.traitName)}</span>
+        ${renderElementPillHtml(weapon.element, false, true)}
+      </div>
       <div class="summary-weapon-meta">${Math.round(weapon.dps).toLocaleString()} Base DPS · ${Math.round(weapon.critChance * 100)}% Base Crit</div>
       <div class="summary-weapon-affixes">${affixChipsHtml}</div>
       ${perkHtml}
@@ -738,7 +887,7 @@ function boot(): void {
       ${relicStripHtml}
     `;
 
-    // Award persistent Synth-Cores once per finished run (P2-7)
+    // Award persistent Synth-Cores once per finished run (P2-7 / P3-9)
     if (campaign && campaign.runId !== lastAwardedRunId) {
       lastAwardedRunId = campaign.runId;
       lastCoreBreakdown = awardRunSynthCores(garageProfile, campaign);
@@ -752,6 +901,7 @@ function boot(): void {
         b.bossesDefeated > 0 ? `${b.bossesDefeated} bosses (+${b.bossesCores})` : '',
         b.scrapBonusCores > 0 ? `scrap (+${b.scrapBonusCores})` : '',
         b.extractionBonusCores > 0 ? `extract (+${b.extractionBonusCores})` : '',
+        b.victoryBonusCores > 0 ? `victory (+${b.victoryBonusCores})` : '',
         b.midRunSiphonedCores > 0 ? `siphoned (+${b.midRunSiphonedCores})` : '',
       ].filter(Boolean);
       summaryCores.innerHTML = `
@@ -940,12 +1090,12 @@ function boot(): void {
 
   function refreshResumeButton(): void {
     const saved = loadCampaignRun();
-    if (!saved || !saved.map) {
+    if (!saved || !saved.map || saved.status !== 'active') {
       btnResumeRun.classList.add('hidden');
       return;
     }
     const clearedCount = saved.map.visitedPath.length;
-    resumeRunMeta.textContent = `SECTOR ${saved.sector} · DEPTH ${clearedCount}/${saved.map.totalRows} · ${saved.weapon.shortName.toUpperCase()}`;
+    resumeRunMeta.textContent = `ACT ${saved.sector} · DEPTH ${clearedCount}/${saved.map.totalRows} · ${saved.weapon.shortName.toUpperCase()}`;
     btnResumeRun.classList.remove('hidden');
   }
 
@@ -957,6 +1107,7 @@ function boot(): void {
     overlayGlitchSignal.classList.add('hidden');
     overlayNodeClear.classList.add('hidden');
     overlayBossClear.classList.add('hidden');
+    overlayCampaignVictory.classList.add('hidden');
     overlayDraft.classList.add('hidden');
     overlayPause.classList.add('hidden');
     overlayGarage.classList.add('hidden');
@@ -976,6 +1127,7 @@ function boot(): void {
     const meta = RARITY_TABLE[campaign.weapon.rarity];
     mapWeaponChip.style.borderColor = meta.bgTint;
     mapWeaponChip.style.borderLeftColor = meta.color;
+    mapWeaponTags.innerHTML = `${renderMakerPillHtml(campaign.weapon.manufacturer, true)}${renderElementPillHtml(campaign.weapon.element, true)}`;
     mapWeaponName.textContent = campaign.weapon.name;
     mapWeaponName.style.color = meta.color;
     mapWeaponDps.textContent = `${Math.round(campaign.weapon.dps)} DPS`;
@@ -1058,6 +1210,7 @@ function boot(): void {
     const node = focusId ? getMapNode(map, focusId) : undefined;
     if (!node) return;
     const meta = MAP_NODE_META[node.type];
+    const actInfo = getActConfig(activeCampaign?.sector ?? 1);
     const isSelectable = selectable.has(node.id);
     const isInspectingLocked = inspectedMapNodeId !== null && !isSelectable;
 
@@ -1067,11 +1220,14 @@ function boot(): void {
     mapPreviewIcon.style.color = meta.color;
     mapPreviewTitle.textContent =
       node.type === 'boss_interchange'
-        ? `${meta.label.toUpperCase()} · FINALE`
+        ? `${actInfo.config.bossName} · FINALE`
         : `${meta.label.toUpperCase()} · D${node.row}`;
-    mapPreviewSub.textContent = meta.isCombat
-      ? `${meta.subtitle} · Hostiles Lv.${getEnemyLevel(node.row, activeCampaign?.sector ?? 1, node.type as CombatNodeKind)}`
-      : meta.subtitle;
+    mapPreviewSub.textContent =
+      node.type === 'boss_interchange'
+        ? `${actInfo.config.bossSubtitle} · Lv.${getEnemyLevel(node.row, activeCampaign?.sector ?? 1, 'boss_interchange')}`
+        : meta.isCombat
+          ? `${meta.subtitle} · Hostiles Lv.${getEnemyLevel(node.row, activeCampaign?.sector ?? 1, node.type as CombatNodeKind)}`
+          : meta.subtitle;
 
     if (isInspectingLocked) {
       mapPreviewTag.textContent = node.cleared ? 'CLEARED' : 'FUTURE STOP';
@@ -1090,9 +1246,13 @@ function boot(): void {
     const campaign = activeCampaign;
     if (!campaign || !campaign.map) return;
     const map = campaign.map;
-    const boardHeight = 940;
-    const topPad = 68;
-    const bottomPad = 68;
+    const actInfo = getActConfig(campaign.sector);
+    overlayMap.dataset.act = String(actInfo.biomeAct);
+    overlayMap.dataset.endless = String(actInfo.isEndless);
+
+    const boardHeight = 780;
+    const topPad = 60;
+    const bottomPad = 60;
     const svgW = 380;
     const rowY = (row: number): number => {
       const t = (row - 1) / Math.max(1, map.totalRows - 1);
@@ -1114,10 +1274,9 @@ function boot(): void {
       visitedPairs.add(`${map.visitedPath[i]}->${map.visitedPath[i + 1]}`);
     }
 
-    mapSectorLabel.textContent =
-      campaign.sector >= 2
-        ? `SECTOR ${String(campaign.sector).padStart(2, '0')} // OVERDRIVE GPS`
-        : `SECTOR ${String(campaign.sector).padStart(2, '0')} // NEON GPS`;
+    mapSectorLabel.textContent = actInfo.isEndless
+      ? `ENDLESS ACT ${actInfo.act} // ${actInfo.config.name.toUpperCase()}`
+      : `ACT ${actInfo.act} // ${actInfo.config.name.toUpperCase()}`;
     const clearedCount = map.visitedPath.length;
     mapProgressLabel.textContent =
       clearedCount === 0
@@ -1326,12 +1485,22 @@ function boot(): void {
       btn.disabled = offer.sold || !affordable;
       btn.style.borderLeftColor = meta.color;
       btn.style.borderColor = offer.sold ? 'rgba(148,163,255,0.2)' : meta.bgTint;
+      const tagsHtml = buildOptionMetaTagsHtml(
+        offer.kind,
+        offer.weapon,
+        offer.wingmanId,
+        offer.droneId,
+        campaign.weapon.element
+      );
       const statsHtml = offer.stats
         .map((s) => `<span class="draft-stat-chip">${escapeHtml(s)}</span>`)
         .join('');
       btn.innerHTML = `
         <div class="shop-item-top">
-          <span class="draft-opt-badge" style="color:${escapeHtml(meta.color)};background:${escapeHtml(meta.bgTint)}">${escapeHtml(offer.badge)}</span>
+          <div class="draft-opt-head-left">
+            <span class="draft-opt-badge" style="color:${escapeHtml(meta.color)};background:${escapeHtml(meta.bgTint)}">${escapeHtml(offer.badge)}</span>
+            ${tagsHtml}
+          </div>
           <span class="shop-item-cost">${offer.sold ? 'SOLD' : `⚙ ${offer.cost}`}</span>
         </div>
         <div class="draft-opt-title" style="color:${escapeHtml(meta.color)}">${escapeHtml(offer.title)}</div>
@@ -1474,7 +1643,7 @@ function boot(): void {
     const campaign = activeCampaign;
     if (!campaign) return;
     hideAllOverlays();
-    bayKicker.textContent = `DEPTH ${depthRow}/${campaign.map?.totalRows ?? 10} · SERVICE BAY`;
+    bayKicker.textContent = `DEPTH ${depthRow}/${campaign.map?.totalRows ?? 8} · SERVICE BAY`;
     bayChoices.innerHTML = '';
 
     const heal = Math.round(campaign.heroMaxHp * 0.4);
@@ -1679,7 +1848,7 @@ function boot(): void {
     hudTop.classList.add('hidden');
     hudBottom.classList.add('hidden');
 
-    ncKicker.textContent = `SECTOR ${result.sector} · DEPTH ${result.depth}/${campaign?.map?.totalRows ?? 10} CLEARED`;
+    ncKicker.textContent = `ACT ${result.sector} · DEPTH ${result.depth}/${campaign?.map?.totalRows ?? 8} CLEARED`;
     ncTitle.textContent = `${nodeMeta.label.toUpperCase()} CLEARED`;
     ncTitle.style.color = nodeMeta.color;
     btnNcMap.textContent =
@@ -1687,24 +1856,34 @@ function boot(): void {
 
     ncStats.innerHTML = `
       <div class="stat-box">
-        <span>SCRAP EARNED</span>
+        <span>SCRAP</span>
         <strong style="color:#fb923c">+⚙ ${Math.round(result.scrapEarned)}</strong>
-        <small>Bank: ⚙ ${Math.floor(result.runScrap)}</small>
+        <small>Bank: ${Math.floor(result.runScrap)}</small>
       </div>
       <div class="stat-box">
         <span>HERO HP</span>
         <strong style="color:#22c55e">${Math.ceil(result.heroHp)}/${Math.round(result.heroMaxHp)}</strong>
-        <small>Shield refills next node</small>
+        <small>SHD full next</small>
       </div>
       <div class="stat-box">
-        <span>HOSTILES SLAIN</span>
+        <span>SLAIN</span>
         <strong>${result.stats.kills}</strong>
-        <small>Peak pack: x${result.stats.maxTroopers}</small>
+        <small>Peak: x${result.stats.maxTroopers}</small>
       </div>
       <div class="stat-box">
-        <span>HIGHEST CRIT</span>
+        <span>COMBOS</span>
+        <strong style="color:#38e8ff">${result.stats.combosTriggered}</strong>
+        <small>Elem procs</small>
+      </div>
+      <div class="stat-box">
+        <span>BEST CRIT</span>
         <strong style="color:#fde047">${result.stats.highestCrit > 0 ? Math.round(result.stats.highestCrit).toLocaleString() : '—'}</strong>
-        <small>${formatTime(result.stats.elapsedSeconds)}</small>
+        <small>${result.stats.overcritCount > 0 ? `${result.stats.overcritCount} overcrit` : 'Standard'}</small>
+      </div>
+      <div class="stat-box">
+        <span>TIME</span>
+        <strong>${formatTime(result.stats.elapsedSeconds)}</strong>
+        <small>${result.stats.gatesFlipped} gates</small>
       </div>
     `;
 
@@ -1743,12 +1922,22 @@ function boot(): void {
         card.style.borderColor = meta.color;
         card.style.borderLeftColor = meta.color;
         card.style.boxShadow = `0 0 14px ${meta.bgTint}`;
+        const tagsHtml = buildOptionMetaTagsHtml(
+          opt.kind,
+          opt.weapon,
+          opt.wingmanId,
+          opt.droneId,
+          campaign.weapon.element
+        );
         const statsHtml = opt.stats
           .map((s) => `<span class="draft-stat-chip">${escapeHtml(s)}</span>`)
           .join('');
         card.innerHTML = `
           <div class="draft-opt-head">
-            <span class="draft-opt-badge" style="color:${escapeHtml(meta.color)};background:${escapeHtml(meta.bgTint)}">${escapeHtml(opt.badge)}</span>
+            <div class="draft-opt-head-left">
+              <span class="draft-opt-badge" style="color:${escapeHtml(meta.color)};background:${escapeHtml(meta.bgTint)}">${escapeHtml(opt.badge)}</span>
+              ${tagsHtml}
+            </div>
             <span class="draft-opt-rarity" style="color:${escapeHtml(meta.color)}">${escapeHtml(meta.label)}</span>
           </div>
           <div class="draft-opt-title" style="color:${escapeHtml(meta.color)}">${escapeHtml(opt.title)}</div>
@@ -1777,16 +1966,29 @@ function boot(): void {
     overlayNodeClear.classList.remove('hidden');
   }
 
+  function formatNextActButtonLabel(nextActNumber: number): string {
+    const nextInfo = getActConfig(nextActNumber);
+    if (nextActNumber === 2) return 'ADVANCE TO ACT 2: ORBITAL CAUSEWAY';
+    if (nextActNumber === 3) return 'ADVANCE TO ACT 3: THE SOLAR VAULT';
+    return `ADVANCE TO ACT ${nextInfo.act}: ${nextInfo.config.name.toUpperCase()} (OD)`;
+  }
+
   function showBossClearModal(result: CombatNodeResult): void {
     const campaign = activeCampaign;
     if (!campaign) return;
+    lastBossResult = result;
     lastBossStats = result.stats;
     hideAllOverlays();
     hudTop.classList.add('hidden');
     hudBottom.classList.add('hidden');
 
-    bcKicker.textContent = `SECTOR ${result.sector} BOSS DESTROYED`;
+    const nextAct = result.sector + 1;
+    const nextInfo = getActConfig(nextAct);
+    bcKicker.textContent = `ACT ${result.sector} BOSS DESTROYED`;
     bcTitle.textContent = 'CHOOSE A BOSS RELIC';
+    bcRelicSub.textContent = nextInfo.isEndless
+      ? `Run-defining Overdrive tech — persists into Endless Act ${nextInfo.act}`
+      : `Run-defining Overdrive tech — persists into Act ${nextInfo.act}: ${nextInfo.config.name}`;
     bcRelicPhase.classList.remove('hidden');
     bcDecisionPhase.classList.add('hidden');
     bcRelicChoices.innerHTML = '';
@@ -1818,16 +2020,97 @@ function boot(): void {
         saveCampaignRun(activeCampaign);
         engine.audio.playLootPickup('legendary');
         showToast(`RELIC INSTALLED: ${relic.title.toUpperCase()}`, '#ff7b00');
+        const targetAct = activeCampaign.sector + 1;
+        const targetInfo = getActConfig(targetAct);
         bcTitle.textContent = 'INTERCHANGE SECURED';
         bcRelicPhase.classList.add('hidden');
         bcDecisionPhase.classList.remove('hidden');
-        bcRelicClaimedMsg.textContent = `${relic.title} installed! Advance into Sector ${activeCampaign.sector + 1} (Overdrive) or Extract & bank your run.`;
-        btnBcNextSector.textContent = `ADVANCE TO SECTOR ${activeCampaign.sector + 1} (OVERDRIVE)`;
+        bcRelicClaimedMsg.textContent = `${relic.title} installed! Ready for ${targetInfo.displayTitle} or extract and bank your run.`;
+        btnBcNextSector.textContent = formatNextActButtonLabel(targetAct);
       });
       bcRelicChoices.appendChild(card);
     });
 
     overlayBossClear.classList.remove('hidden');
+  }
+
+  function showCampaignVictoryModal(result: CombatNodeResult): void {
+    const campaign = activeCampaign;
+    if (!campaign) return;
+    lastBossResult = result;
+    lastBossStats = result.stats;
+    setDebugOpen(false);
+    hideAllOverlays();
+    hudTop.classList.add('hidden');
+    hudBottom.classList.add('hidden');
+
+    const totalKills = Math.max(campaign.totals.kills, result.stats.kills);
+    const totalCombos = Math.max(campaign.totals.combosTriggered, result.stats.combosTriggered);
+    const bestCrit = Math.max(campaign.totals.highestCrit, result.stats.highestCrit);
+    const weapon = result.weapon;
+    const wMeta = RARITY_TABLE[weapon.rarity];
+    const maker = MANUFACTURER_TABLE[weapon.manufacturer];
+    const elemTag = weapon.element
+      ? `${ELEMENT_META[weapon.element].icon} ${ELEMENT_META[weapon.element].shortLabel}`
+      : 'KIN';
+
+    cvStats.innerHTML = `
+      <div class="stat-box">
+        <span>ACTS CLEARED</span>
+        <strong style="color:#fbbf24">3 / 3</strong>
+        <small>All Bosses Shattered</small>
+      </div>
+      <div class="stat-box">
+        <span>HOSTILES SLAIN</span>
+        <strong>${totalKills.toLocaleString()}</strong>
+        <small>${campaign.totals.elitesDefeated} elites · ${Math.max(1, campaign.totals.bossesDefeated)} bosses</small>
+      </div>
+      <div class="stat-box">
+        <span>COMBOS</span>
+        <strong style="color:#38e8ff">${totalCombos.toLocaleString()}</strong>
+        <small>${escapeHtml(formatComboBreakdown(campaign.totals.combosByType))}</small>
+      </div>
+      <div class="stat-box">
+        <span>HIGHEST CRIT</span>
+        <strong style="color:#fde047">${bestCrit > 0 ? Math.round(bestCrit).toLocaleString() : '—'}</strong>
+        <small>Scrap: ⚙ ${Math.floor(campaign.totals.scrapEarned).toLocaleString()}</small>
+      </div>
+      <div class="stat-box">
+        <span>FINAL WEAPON</span>
+        <strong class="cv-weapon-name" style="color:${escapeHtml(wMeta.color)}">${escapeHtml(weapon.shortName)}</strong>
+        <small>${escapeHtml(maker.code)} · ${escapeHtml(elemTag)} · ${Math.round(weapon.dps)} DPS</small>
+      </div>
+      <div class="stat-box cv-bonus-box">
+        <span>VICTORY BONUS</span>
+        <strong style="color:#fde047">+80 ⚡</strong>
+        <small>Synth-Cores on extract</small>
+      </div>
+    `;
+
+    overlayCampaignVictory.classList.remove('hidden');
+  }
+
+  function buildBossFallbackStats(campaign: CampaignRunState): RunStats {
+    return (
+      lastBossStats ?? {
+        victory: true,
+        elapsedSeconds: 0,
+        zoneProgress: 1,
+        totalDamage: campaign.totals.totalDamage,
+        highestCrit: campaign.totals.highestCrit,
+        overcritCount: 0,
+        maxTroopers: campaign.baseStartingTroopers,
+        kills: campaign.totals.kills,
+        cratesBroken: 0,
+        vaultsCracked: 0,
+        gatesFlipped: 0,
+        scrapCollected: campaign.totals.scrapEarned,
+        weaponsLooted: campaign.totals.weaponsLooted,
+        score: 0,
+        combosTriggered: campaign.totals.combosTriggered,
+        combosByType: { ...createEmptyComboCounts(), ...campaign.totals.combosByType },
+      }
+    );
   }
 
   function handleCombatNodeComplete(result: CombatNodeResult): void {
@@ -1849,13 +2132,18 @@ function boot(): void {
       pendingNodeId = null;
     }
     activeCampaign.depth = Math.min(
-      activeCampaign.map?.totalRows ?? 10,
+      activeCampaign.map?.totalRows ?? 8,
       result.depth + 1
     );
     saveCampaignRun(activeCampaign);
     refreshResumeButton();
 
     if (result.bossDefeated) {
+      lastBossResult = result;
+      if (result.sector === 3) {
+        showCampaignVictoryModal(result);
+        return;
+      }
       showBossClearModal(result);
       return;
     }
@@ -1865,6 +2153,22 @@ function boot(): void {
 
   btnNcMap.addEventListener('click', () => {
     openRouteMap();
+  });
+
+  btnCvExtract.addEventListener('click', () => {
+    if (!activeCampaign) return;
+    activeCampaign.status = 'victory';
+    clearCampaignRun();
+    refreshResumeButton();
+    const hud = engine.getHudSnapshot();
+    const stats = buildBossFallbackStats(activeCampaign);
+    showRunEnd(stats, lastBossResult?.weapon ?? activeCampaign.weapon, hud.wingmen, hud.drones);
+  });
+
+  btnCvEndless.addEventListener('click', () => {
+    if (!activeCampaign || !lastBossResult) return;
+    overlayCampaignVictory.classList.add('hidden');
+    showBossClearModal(lastBossResult);
   });
 
   btnBcNextSector.addEventListener('click', () => {
@@ -1881,7 +2185,8 @@ function boot(): void {
     inspectedMapNodeId = null;
     saveCampaignRun(activeCampaign);
     refreshResumeButton();
-    showToast(`SECTOR ${activeCampaign.sector} OVERDRIVE · +${heal} HP`, '#ff7b00');
+    const nextInfo = getActConfig(activeCampaign.sector);
+    showToast(`${nextInfo.displayTitle} · +${heal} HP`, nextInfo.config.palette.accent);
     const entry = activeCampaign.map.nodes.find((n) => n.row === 1);
     if (entry) {
       launchMapNode(entry);
@@ -1896,22 +2201,7 @@ function boot(): void {
     clearCampaignRun();
     refreshResumeButton();
     const hud = engine.getHudSnapshot();
-    const statsFallback: RunStats = lastBossStats ?? {
-      victory: true,
-      elapsedSeconds: 0,
-      zoneProgress: 1,
-      totalDamage: activeCampaign.totals.totalDamage,
-      highestCrit: activeCampaign.totals.highestCrit,
-      overcritCount: 0,
-      maxTroopers: activeCampaign.baseStartingTroopers,
-      kills: activeCampaign.totals.kills,
-      cratesBroken: 0,
-      vaultsCracked: 0,
-      gatesFlipped: 0,
-      scrapCollected: activeCampaign.totals.scrapEarned,
-      weaponsLooted: activeCampaign.totals.weaponsLooted,
-      score: 0,
-    };
+    const statsFallback = buildBossFallbackStats(activeCampaign);
     showRunEnd(statsFallback, activeCampaign.weapon, hud.wingmen, hud.drones);
   });
 
@@ -1934,6 +2224,9 @@ function boot(): void {
     selectedMapNodeId = null;
     inspectedMapNodeId = null;
     lastCoreBreakdown = null;
+    lastBossResult = null;
+    lastBossStats = null;
+    summaryCard.classList.remove('is-campaign-victory');
     saveCampaignRun(activeCampaign);
     refreshResumeButton();
     const entry = activeCampaign.map?.nodes.find((n) => n.row === 1);
@@ -1946,7 +2239,7 @@ function boot(): void {
 
   function resumeSavedCampaign(): void {
     const saved = loadCampaignRun();
-    if (!saved) {
+    if (!saved || saved.status !== 'active') {
       beginNewCampaign();
       return;
     }
@@ -1955,6 +2248,8 @@ function boot(): void {
     pendingNodeId = null;
     selectedMapNodeId = null;
     inspectedMapNodeId = null;
+    lastBossResult = null;
+    lastBossStats = null;
     openRouteMap();
   }
 
@@ -1995,11 +2290,11 @@ function boot(): void {
         ? `NODE GATES (THIS STOP): <strong>${escapeHtml(nodeParts.join(' · '))}</strong>`
         : 'NODE GATES: None yet (resets each stop)';
     pauseStats.innerHTML = `
-      <div>SECTOR ${hud.sector} · DEPTH ${hud.depth} — <strong>${escapeHtml(hud.phaseLabel)}</strong></div>
+      <div>ACT ${hud.act} · DEPTH ${hud.depth} — <strong>${escapeHtml(hud.phaseLabel)}</strong></div>
       <div>PACK: <strong>x${hud.trooperCount}</strong> (BASE x${hud.baseStartingTroopers})${hud.veteranCount > 0 ? ` · ★${hud.veteranCount} Vet${effPwr}` : ''}</div>
       <div>TEAM DPS: <strong>${Math.round(hud.effectiveDps).toLocaleString()}</strong> (PACK: <strong>+${Math.round(hud.packDps).toLocaleString()}</strong>)</div>
       <div>${nodeGateLine}</div>
-      <div>CRIT: <strong>${critPct}%</strong> &nbsp;|&nbsp; SCRAP: <strong>⚙ ${Math.floor(hud.runScrap)}</strong></div>
+      <div>CRIT: <strong>${critPct}%</strong> &nbsp;|&nbsp; COMBOS: <strong>${hud.combosTriggered}</strong> &nbsp;|&nbsp; SCRAP: <strong>⚙ ${Math.floor(hud.runScrap)}</strong></div>
       <div>SHD: <strong>${Math.ceil(hud.heroShield)}/${Math.round(hud.heroMaxShield)}</strong> &nbsp;|&nbsp; HP: <strong>${Math.ceil(hud.heroHp)}/${Math.round(hud.heroMaxHp)}</strong></div>
     `;
     overlayPause.classList.remove('hidden');
@@ -2152,6 +2447,36 @@ function boot(): void {
     });
   });
 
+  function ensureCombatVisibleForDev(): void {
+    if (engine.state !== 'playing' && engine.state !== 'paused') {
+      ensureActiveCampaign();
+      hideAllOverlays();
+      hudTop.classList.remove('hidden');
+      hudBottom.classList.remove('hidden');
+      lastWeaponAffixKey = '';
+      lastSlotsKey = '';
+    }
+  }
+
+  function getForcedDebugElement(): ElementId | 'none' | undefined {
+    return selectedDebugElement === 'auto' ? undefined : selectedDebugElement;
+  }
+
+  // Debug element selector
+  const elementPills = Array.from(
+    debugElementBar.querySelectorAll<HTMLButtonElement>('[data-element]')
+  );
+  elementPills.forEach((pill) => {
+    pill.addEventListener('click', () => {
+      const el = pill.dataset.element as ElementId | 'none' | 'auto' | undefined;
+      if (!el) return;
+      selectedDebugElement = el;
+      elementPills.forEach((btn) => {
+        btn.classList.toggle('is-active', btn === pill);
+      });
+    });
+  });
+
   // Debug weapon spawn buttons
   const spawnWeaponBtns = Array.from(
     debugPanel.querySelectorAll<HTMLButtonElement>('[data-spawn-weapon]')
@@ -2160,20 +2485,131 @@ function boot(): void {
     btn.addEventListener('click', () => {
       const archetype = btn.dataset.spawnWeapon as WeaponArchetypeId | undefined;
       if (!archetype) return;
-      engine.debugSpawnWeapon(archetype, selectedDebugRarity);
+      ensureCombatVisibleForDev();
+      engine.debugSpawnWeapon(archetype, selectedDebugRarity, getForcedDebugElement());
     });
   });
 
   btnDbgDropWeapon.addEventListener('click', () => {
-    const dropped = engine.debugDropWeapon(selectedDebugRarity);
+    ensureCombatVisibleForDev();
+    const dropped = engine.debugDropWeapon(selectedDebugRarity, undefined, getForcedDebugElement());
     if (!dropped) return;
     const isScrap = isAutoScrapWeapon(dropped.dps, lastEquippedWeaponDps);
     const meta = RARITY_TABLE[dropped.rarity];
+    const elTag = dropped.element
+      ? `${ELEMENT_META[dropped.element].icon} ${ELEMENT_META[dropped.element].shortLabel}`
+      : 'KIN';
     showToast(
-      `DROPPED [${meta.label}] ${dropped.name} · ${dropped.dps} DPS (${isScrap ? 'AUTO-SCRAP' : 'SWAPPABLE'})`,
+      `DROPPED [${meta.label}] ${elTag} ${dropped.name} · ${dropped.dps} DPS (${isScrap ? 'AUTO-SCRAP' : 'SWAPPABLE'})`,
       isScrap ? '#fde047' : meta.color
     );
   });
+
+  btnDbgInfuseGun.addEventListener('click', () => {
+    ensureCombatVisibleForDev();
+    let targetEl: ElementId | null;
+    if (selectedDebugElement === 'none') {
+      targetEl = null;
+    } else if (selectedDebugElement === 'auto') {
+      const cycle: Array<ElementId | null> = [null, ...ELEMENT_IDS];
+      const curr = engine.getHudSnapshot().weapon.element;
+      const idx = cycle.indexOf(curr);
+      targetEl = cycle[(idx + 1) % cycle.length];
+    } else {
+      targetEl = selectedDebugElement;
+    }
+    engine.debugSetWeaponElement(targetEl);
+  });
+
+  btnDbgElemBarrel.addEventListener('click', () => {
+    ensureCombatVisibleForDev();
+    const barrelEl =
+      selectedDebugElement === 'auto' || selectedDebugElement === 'none'
+        ? undefined
+        : selectedDebugElement;
+    engine.debugSpawnElementalBarrel(barrelEl);
+  });
+
+  // Phase 3 · 3-Act & Bosses DEV quick-jumps
+  Array.from(debugPanel.querySelectorAll<HTMLButtonElement>('[data-dbg-jump-act]')).forEach(
+    (btn) => {
+      btn.addEventListener('click', () => {
+        const act = Number(btn.dataset.dbgJumpAct) || 1;
+        selectSector.value = String(act);
+        const depth = Math.max(1, Math.min(8, Number(sliderDepth.value) || 1));
+        sliderDepth.value = String(depth);
+        valDepth.textContent = String(depth);
+        launchDevCombatNode('highway_clash');
+        const info = getActConfig(act);
+        showToast(`JUMPED: ${info.displayTitle} D${depth}`, info.config.palette.accent);
+      });
+    }
+  );
+
+  function jumpToDevActBoss(act: number, heliosPhase?: 1 | 2 | 3): void {
+    const campaign = ensureActiveCampaign();
+    campaign.sector = act;
+    campaign.depth = 8;
+    selectSector.value = String(act);
+    sliderDepth.value = '8';
+    valDepth.textContent = '8';
+    hideAllOverlays();
+    hudTop.classList.remove('hidden');
+    hudBottom.classList.remove('hidden');
+    lastWeaponAffixKey = '';
+    lastSlotsKey = '';
+    engine.audio.unlock();
+    engine.debugJumpToActBoss(act, heliosPhase);
+    const info = getActConfig(act);
+    const phaseLabel = heliosPhase ? ` P${heliosPhase}` : '';
+    showToast(`BOSS: ${info.config.bossShortName}${phaseLabel}`, info.config.palette.accent);
+  }
+
+  btnDbgBossAct1.addEventListener('click', () => jumpToDevActBoss(1));
+  btnDbgBossAct2.addEventListener('click', () => jumpToDevActBoss(2));
+  btnDbgHeliosP1.addEventListener('click', () => jumpToDevActBoss(3, 1));
+  btnDbgHeliosP2.addEventListener('click', () => jumpToDevActBoss(3, 2));
+  btnDbgHeliosP3.addEventListener('click', () => jumpToDevActBoss(3, 3));
+
+  btnDbgVictoryModal.addEventListener('click', () => {
+    const campaign = ensureActiveCampaign();
+    campaign.sector = Math.max(3, campaign.sector);
+    campaign.depth = 8;
+    const hud = engine.getHudSnapshot();
+    const previewResult: CombatNodeResult = lastBossResult ?? {
+      victory: true,
+      nodeKind: 'boss_interchange',
+      depth: 8,
+      sector: 3,
+      heroHp: campaign.heroHp,
+      heroMaxHp: campaign.heroMaxHp,
+      heroMaxShield: campaign.heroMaxShield,
+      weapon: hud.weapon ?? campaign.weapon,
+      wingmen: campaign.wingmen,
+      drones: campaign.drones,
+      augmentIds: campaign.augmentIds,
+      mods: campaign.mods,
+      runScrap: campaign.runScrap,
+      baseStartingTroopers: campaign.baseStartingTroopers,
+      scrapEarned: 180,
+      elitesDefeated: 0,
+      bossDefeated: true,
+      lootGuard: campaign.lootGuard,
+      stats: buildBossFallbackStats(campaign),
+    };
+    showCampaignVictoryModal(previewResult);
+  });
+
+  Array.from(debugPanel.querySelectorAll<HTMLButtonElement>('[data-dbg-biome-enemy]')).forEach(
+    (btn) => {
+      btn.addEventListener('click', () => {
+        const kind = btn.dataset.dbgBiomeEnemy as EnemyKind | 'orbital_strike' | undefined;
+        if (!kind) return;
+        ensureCombatVisibleForDev();
+        engine.debugSpawnBiomeEnemy(kind);
+      });
+    }
+  );
 
   // Debug encounter & trooper buttons
   btnDbgDraft.addEventListener('click', () => {
@@ -2182,10 +2618,12 @@ function boot(): void {
   });
 
   btnDbgSpeeder.addEventListener('click', () => {
+    ensureCombatVisibleForDev();
     engine.debugSpawnLootSpeeder();
   });
 
   btnDbgBoss.addEventListener('click', () => {
+    ensureCombatVisibleForDev();
     engine.debugJumpToBoss();
   });
 
@@ -2212,8 +2650,8 @@ function boot(): void {
 
   function launchDevCombatNode(nodeKind: CombatNodeKind): void {
     const campaign = ensureActiveCampaign();
-    const depth = Number(sliderDepth.value) || 1;
-    const sector = Number(selectSector.value) || 1;
+    const depth = Math.max(1, Math.min(8, Number(sliderDepth.value) || 1));
+    const sector = Math.max(1, Number(selectSector.value) || 1);
     campaign.depth = depth;
     campaign.sector = sector;
     pendingNodeId = null;
@@ -2298,54 +2736,74 @@ function boot(): void {
       });
       campaign.sector = 1;
       campaign.depth = 1;
-      label = 'PRESET: D1 START (LV.1)';
+      label = 'PRESET: A1 D1 (LV.1)';
     } else if (preset === 'd5') {
       campaign = createCampaignRun({
         runnerId: 'street_runner',
-        weapon: generateWeapon({ depth: 5, sector: 1, forcedRarity: 'rare' }),
-        wingmen: [{ id: 'vanguard_bruiser', level: 2 }],
-        drones: [{ id: 'tesla_sentinel', level: 1 }],
+        weapon: generateWeapon({
+          depth: 8,
+          sector: 1,
+          forcedRarity: 'rare',
+          forcedElement: 'cryo',
+        }),
+        wingmen: [
+          { id: 'vanguard_bruiser', level: 2 },
+          { id: 'breacher_mech', level: 1 },
+        ],
+        drones: [{ id: 'gate_hacker', level: 2 }],
         baseStartingTroopers: 4,
-        startingScrap: 150,
+        startingScrap: 220,
       });
-      installAugs(campaign, ['squad_overclock', 'aegis_hull']);
+      installAugs(campaign, ['squad_overclock', 'aegis_hull', 'vault_buster_core']);
       campaign.sector = 1;
-      campaign.depth = 5;
-      label = 'PRESET: D5 MID (LV.5)';
+      campaign.depth = 8;
+      nodeKind = 'boss_interchange';
+      label = 'PRESET: A1 BOSS (LV.8)';
     } else if (preset === 'd10_boss') {
       campaign = createCampaignRun({
         runnerId: 'street_runner',
-        weapon: generateWeapon({ depth: 10, sector: 1, forcedRarity: 'epic' }),
+        weapon: generateWeapon({
+          depth: 4,
+          sector: 2,
+          forcedArchetype: 'volt_rail_lance',
+          forcedRarity: 'epic',
+          forcedElement: 'cryo',
+        }),
         wingmen: [
           { id: 'vanguard_bruiser', level: 2 },
-          { id: 'breacher_mech', level: 2 },
+          { id: 'heavy_gunner', level: 2 },
         ],
         drones: [
-          { id: 'lockon_sniper', level: 2 },
+          { id: 'tesla_sentinel', level: 2 },
           { id: 'gate_hacker', level: 2 },
         ],
         baseStartingTroopers: 5,
-        startingScrap: 300,
+        startingScrap: 340,
       });
       installAugs(campaign, ['overcrit_optics', 'squad_overclock', 'vault_buster_core', 'aegis_hull']);
-      campaign.sector = 1;
-      campaign.depth = 10;
-      nodeKind = 'boss_interchange';
-      label = 'PRESET: D10 BOSS (LV.10)';
+      applyBossRelicToCampaign(campaign, 'aegis_reactor');
+      campaign.sector = 2;
+      campaign.depth = 4;
+      label = 'PRESET: A2 ORBIT (LV.12)';
     } else {
       campaign = createCampaignRun({
         runnerId: 'street_runner',
-        weapon: generateWeapon({ depth: 5, sector: 2, forcedRarity: 'legendary' }),
+        weapon: generateWeapon({
+          depth: 4,
+          sector: 3,
+          forcedArchetype: Math.random() < 0.5 ? 'arc_coil' : 'ricochet_disc',
+          forcedRarity: 'legendary',
+        }),
         wingmen: [
           { id: 'vanguard_bruiser', level: 3 },
-          { id: 'heavy_gunner', level: 3 },
+          { id: 'breacher_mech', level: 3 },
         ],
         drones: [
           { id: 'lockon_sniper', level: 3 },
-          { id: 'tesla_sentinel', level: 3 },
+          { id: 'magnet_scrap_bot', level: 3 },
         ],
         baseStartingTroopers: 5,
-        startingScrap: 500,
+        startingScrap: 520,
       });
       installAugs(campaign, [
         'overcrit_optics',
@@ -2355,9 +2813,10 @@ function boot(): void {
         'aegis_hull',
       ]);
       applyBossRelicToCampaign(campaign, 'barracks_uplink');
-      campaign.sector = 2;
-      campaign.depth = 5;
-      label = 'PRESET: S2 OVERDRIVE (LV.15)';
+      applyBossRelicToCampaign(campaign, 'overcrit_engine');
+      campaign.sector = 3;
+      campaign.depth = 4;
+      label = 'PRESET: A3 SOLAR (LV.20)';
     }
 
     activeCampaign = campaign;
@@ -2365,8 +2824,11 @@ function boot(): void {
     valDepth.textContent = String(campaign.depth);
     selectSector.value = String(campaign.sector);
     pendingNodeId = null;
+    lastBossResult = null;
+    lastBossStats = null;
     lastWeaponAffixKey = '';
     lastSlotsKey = '';
+    summaryCard.classList.remove('is-campaign-victory');
     saveCampaignRun(campaign);
     refreshResumeButton();
     engine.audio.unlock();
@@ -2382,7 +2844,7 @@ function boot(): void {
       depth: campaign.depth,
       sector: campaign.sector,
     });
-    showToast(label, '#22d3ee');
+    showToast(label, getActConfig(campaign.sector).config.palette.accent);
   }
 
   Array.from(debugPanel.querySelectorAll<HTMLButtonElement>('[data-balance-preset]')).forEach(
@@ -2405,12 +2867,15 @@ function boot(): void {
     const luck = (activeCampaign?.mods.lootLuckAdd ?? 0) + (activeCampaign?.weapon.lootLuckBonus ?? 0);
     const res = simulateRarityRolls(depth, sector, source, luck, 1000, true);
     dbgSimOutput.textContent = [
-      `S${res.sector} D${res.depth} [${res.band.toUpperCase()}] ${res.source.toUpperCase()} (luck ${luck >= 0 ? '+' : ''}${Math.round(luck * 100)}%)`,
+      `A${res.sector} D${res.depth} [${res.band.toUpperCase()}] ${res.source.toUpperCase()} (luck ${luck >= 0 ? '+' : ''}${Math.round(luck * 100)}%)`,
       `COM:  ${res.pct.common.toFixed(1).padStart(5)}% (${res.counts.common})`,
       `UNC:  ${res.pct.uncommon.toFixed(1).padStart(5)}% (${res.counts.uncommon})`,
       `RARE: ${res.pct.rare.toFixed(1).padStart(5)}% (${res.counts.rare})`,
       `EPIC: ${res.pct.epic.toFixed(1).padStart(5)}% (${res.counts.epic})`,
       `LEG:  ${res.pct.legendary.toFixed(1).padStart(5)}% (${res.counts.legendary})`,
+      `--- ELEMENTS ---`,
+      `KIN: ${res.elementPct.kinetic.toFixed(1).padStart(4)}%  ❄ ${res.elementPct.cryo.toFixed(1).padStart(4)}%  ⚡ ${res.elementPct.shock.toFixed(1).padStart(4)}%`,
+      `🔥 ${res.elementPct.plasma.toFixed(1).padStart(4)}%   ☣ ${res.elementPct.corrosive.toFixed(1).padStart(4)}%`,
       `maxCommonStreak: ${res.maxCommonStreak}`,
     ].join('\n');
   });
@@ -2459,8 +2924,11 @@ function boot(): void {
     clearCampaignRun();
     activeCampaign = null;
     pendingNodeId = null;
+    lastBossResult = null;
+    lastBossStats = null;
     lastAwardedRunId = '';
     lastCoreBreakdown = null;
+    summaryCard.classList.remove('is-campaign-victory');
     garageProfile = resetGarageProfile();
     devUnlockAllGear = false;
     checkUnlockWeapons.checked = false;

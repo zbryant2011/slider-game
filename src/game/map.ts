@@ -61,8 +61,8 @@ function hasEdge(edges: Array<[number, number]>, fromCol: number, toCol: number)
 }
 
 /**
- * Generates a seeded 10-row branching highway DAG with guaranteed forward connectivity,
- * zero crossing edges, zero dead ends, and balanced strategic node placement (P2-2).
+ * Generates a seeded 8-row branching highway DAG with guaranteed forward connectivity,
+ * zero crossing edges, zero dead ends, and balanced strategic node placement (P2-2 / P3-Act).
  */
 export function generateSectorMap(sector: number, seed: number): SectorMap {
   const rng = createSeededRng(seed + sector * 7919);
@@ -190,7 +190,7 @@ export function generateSectorMap(sector: number, seed: number): SectorMap {
     }
 
     const band: 'early' | 'mid' | 'late' =
-      rowNum <= 3 ? 'early' : rowNum <= 7 ? 'mid' : 'late';
+      rowNum <= 3 ? 'early' : rowNum <= 5 ? 'mid' : 'late';
 
     for (const n of rowNodes) {
       const forbidden = new Set<MapNodeType>();
@@ -231,24 +231,58 @@ export function generateSectorMap(sector: number, seed: number): SectorMap {
     const placed = rowNodes[chosenCol];
     for (const id of [...placed.prevIds, ...placed.nextIds]) {
       const neighbor = byId.get(id);
-      if (neighbor && neighbor.type === type && neighbor.row !== 5 && neighbor.row !== totalRows - 1) {
+      if (neighbor && neighbor.type === type && neighbor.row !== 4 && neighbor.row !== totalRows - 1) {
         neighbor.type = 'highway_clash';
       }
     }
     return chosenCol;
   };
 
-  // Row 5 (index 4): guaranteed Chop Shop & Service Bay
+  // Row 4 (index 3): guaranteed Chop Shop & Service Bay (Mid-Act Pit)
   const midProtected = new Set<number>();
-  const midShop = ensureTypeOnRow(4, 'chop_shop', midProtected);
+  const midShop = ensureTypeOnRow(3, 'chop_shop', midProtected);
   if (midShop >= 0) midProtected.add(midShop);
-  ensureTypeOnRow(4, 'service_bay', midProtected);
+  ensureTypeOnRow(3, 'service_bay', midProtected);
 
-  // Row 9 (index 8, Pre-Boss): guaranteed Service Bay & Chop Shop
+  // Row 7 (index 6, Pre-Boss): guaranteed Service Bay & Chop Shop (Pre-Boss Pit)
   const preProtected = new Set<number>();
   const preBay = ensureTypeOnRow(totalRows - 2, 'service_bay', preProtected);
   if (preBay >= 0) preProtected.add(preBay);
   ensureTypeOnRow(totalRows - 2, 'chop_shop', preProtected);
+
+  // Guarantee variety strictly across non-pit rows (indices 1, 2, 4, 5 — Rows 2, 3, 5, 6)
+  const nonPitIndices = [1, 2, 4, 5];
+  const nonPitNodes = nonPitIndices.flatMap((idx) => rows[idx] ?? []);
+  const hasType = (t: MapNodeType) => nonPitNodes.some((n) => n.type === t);
+  if (!hasType('vault_heist')) {
+    const targetIdx = rows[2].some((n) => n.type === 'highway_clash') ? 2 : 4;
+    const protectedCols = new Set(
+      rows[targetIdx]
+        .map((n, idx) => (n.type === 'glitch_signal' ? idx : -1))
+        .filter((idx) => idx >= 0)
+    );
+    ensureTypeOnRow(targetIdx, 'vault_heist', protectedCols);
+  }
+  if (!hasType('glitch_signal')) {
+    const targetIdx = rows[1].some((n) => n.type === 'highway_clash') ? 1 : 4;
+    const protectedCols = new Set(
+      rows[targetIdx]
+        .map((n, idx) => (n.type === 'vault_heist' ? idx : -1))
+        .filter((idx) => idx >= 0)
+    );
+    ensureTypeOnRow(targetIdx, 'glitch_signal', protectedCols);
+  }
+  let eliteCount = nonPitNodes.filter((n) => n.type === 'elite_convoy').length;
+  for (const rowIdx of [2, 4, 5]) {
+    if (eliteCount >= 2) break;
+    if (!rows[rowIdx].some((n) => n.type === 'elite_convoy')) {
+      const clashCol = rows[rowIdx].findIndex((n) => n.type === 'highway_clash');
+      if (clashCol >= 0) {
+        rows[rowIdx][clashCol].type = 'elite_convoy';
+        eliteCount++;
+      }
+    }
+  }
 
   // Final adjacency repair pass: guarantee zero identical adjacent non-combat nodes
   for (const node of allNodes) {
@@ -256,30 +290,9 @@ export function generateSectorMap(sector: number, seed: number): SectorMap {
     for (const nextId of node.nextIds) {
       const next = byId.get(nextId);
       if (next && next.type === node.type) {
-        // Prefer flipping whichever node is NOT on guaranteed rows 5 or 9
-        const target = next.row === 5 || next.row === totalRows - 1 ? node : next;
+        // Prefer flipping whichever node is NOT on guaranteed pit rows 4 or 7
+        const target = next.row === 4 || next.row === totalRows - 1 ? node : next;
         target.type = 'highway_clash';
-      }
-    }
-  }
-
-  // Guarantee variety across Rows 2..8 (indices 1..7)
-  const midBandNodes = rows.slice(1, totalRows - 2).flat();
-  const hasType = (t: MapNodeType) => midBandNodes.some((n) => n.type === t);
-  if (!hasType('vault_heist')) {
-    ensureTypeOnRow(2, 'vault_heist', new Set());
-  }
-  if (!hasType('glitch_signal')) {
-    ensureTypeOnRow(1, 'glitch_signal', new Set());
-  }
-  let eliteCount = midBandNodes.filter((n) => n.type === 'elite_convoy').length;
-  for (const rowIdx of [3, 5, 6]) {
-    if (eliteCount >= 2) break;
-    if (!rows[rowIdx].some((n) => n.type === 'elite_convoy')) {
-      const clashCol = rows[rowIdx].findIndex((n) => n.type === 'highway_clash');
-      if (clashCol >= 0) {
-        rows[rowIdx][clashCol].type = 'elite_convoy';
-        eliteCount++;
       }
     }
   }
@@ -349,7 +362,12 @@ export function validateSectorMap(map: SectorMap): { valid: boolean; errors: str
     rows.set(node.row, list);
   }
 
+  if (map.totalRows !== 8) {
+    errors.push(`Expected totalRows to be 8, got ${map.totalRows}`);
+  }
   const row1 = rows.get(1) ?? [];
+  const row4 = rows.get(4) ?? [];
+  const row7 = rows.get(7) ?? [];
   const bossRow = rows.get(map.totalRows) ?? [];
   if (row1.length === 0) errors.push('Row 1 has no nodes');
   if (row1.some((n) => n.type !== 'highway_clash')) {
@@ -434,9 +452,11 @@ export function validateSectorMap(map: SectorMap): { valid: boolean; errors: str
     }
   }
 
-  // Guaranteed Chop Shop + Service Bay
-  if (!map.nodes.some((n) => n.type === 'chop_shop')) errors.push('Missing chop_shop');
-  if (!map.nodes.some((n) => n.type === 'service_bay')) errors.push('Missing service_bay');
+  // Guaranteed Mid-Act Pit (Row 4) & Pre-Boss Pit (Row 7): both Chop Shop + Service Bay
+  if (!row4.some((n) => n.type === 'chop_shop')) errors.push('Row 4 missing chop_shop');
+  if (!row4.some((n) => n.type === 'service_bay')) errors.push('Row 4 missing service_bay');
+  if (!row7.some((n) => n.type === 'service_bay')) errors.push('Row 7 missing service_bay');
+  if (!row7.some((n) => n.type === 'chop_shop')) errors.push('Row 7 missing chop_shop');
 
   return { valid: errors.length === 0, errors };
 }

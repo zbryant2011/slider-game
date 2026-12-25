@@ -1,4 +1,5 @@
 import { bumpRarity, isAutoScrapWeapon } from './loot';
+import { getActConfig } from './config/acts';
 import {
   getLaneCenter,
   getLaneLeft,
@@ -13,14 +14,19 @@ import {
   WORLD_W,
 } from './config/balance';
 import { DRONE_CONFIGS, WINGMAN_CONFIGS } from './config/classes';
+import { ELEMENT_META } from './config/elements';
 import { ENEMY_CONFIGS } from './config/encounters';
-import { RARITY_TABLE, WEAPON_ARCHETYPES } from './config/weapons';
+import { MANUFACTURER_TABLE, RARITY_TABLE, WEAPON_ARCHETYPES } from './config/weapons';
 import type {
+  AcidPoolZone,
+  BiomeId,
+  BossLaserAttack,
   BossPart,
   Bullet,
   DamageNumber,
   DroneSlot,
   EffectRing,
+  ElementId,
   Enemy,
   ExplosiveBarrel,
   FlipGate,
@@ -28,11 +34,13 @@ import type {
   LaserZap,
   LootCrate,
   LootDrop,
+  OrbitalStrike,
   Particle,
   RenderState,
   SectorBoss,
   ShieldBarrier,
   SniperBeam,
+  SolarPrismRay,
   SquadDisplayUnit,
   Weapon,
   WeaponArchetypeId,
@@ -44,6 +52,13 @@ const FONT_MONO = '"JetBrains Mono", ui-monospace, monospace';
 const INK_DARK = '#070512';
 const SLIDER_Y = 662;
 const DEFENSE_LINE_Y = PLAYER_Y + 34;
+
+const DROP_ELEMENT_SHORT: Record<ElementId, string> = {
+  cryo: 'CRYO',
+  shock: 'SHK',
+  plasma: 'PLS',
+  corrosive: 'CORR',
+};
 
 export class SynthwaveRenderer {
   public render(ctx: CanvasRenderingContext2D, cw: number, ch: number, state: RenderState): void {
@@ -58,6 +73,7 @@ export class SynthwaveRenderer {
     ctx.translate(state.shakeOffsetX, state.shakeOffsetY);
 
     this.drawBackdrop(ctx, state);
+    this.drawAcidPools(ctx, state);
     this.drawLaneTelegraphs(ctx, state);
     this.drawGatesAndForks(ctx, state);
     if (state.finishGateY !== null) {
@@ -67,6 +83,7 @@ export class SynthwaveRenderer {
     this.drawBarrels(ctx, state);
     this.drawCrates(ctx, state);
     this.drawDrops(ctx, state);
+    this.drawShieldPylonTethers(ctx, state);
     this.drawEnemies(ctx, state);
     if (state.boss) {
       this.drawBoss(ctx, state.boss, state.time);
@@ -86,49 +103,67 @@ export class SynthwaveRenderer {
   }
 
   // =========================================================================
-  // 1. SYNTHWAVE SKYWAY BACKDROP (P1-1)
+  // 1. BIOME-DRIVEN SKYWAY BACKDROP (P1-1 / P3-7 / P3-8 / P3-9)
   // =========================================================================
 
   private drawBackdrop(ctx: CanvasRenderingContext2D, state: RenderState): void {
     const pad = 16;
+    const actInfo = getActConfig(state.act);
+    const pal = actInfo.config.palette;
+    const biomeId = actInfo.config.biomeId;
 
-    // Deep midnight indigo -> twilight violet outer space backdrop
+    // Biome-driven sky gradient
     const bgGrad = ctx.createLinearGradient(0, -pad, 0, WORLD_H + pad);
-    bgGrad.addColorStop(0, '#09071a');
-    bgGrad.addColorStop(0.28, '#100926');
-    bgGrad.addColorStop(0.75, '#150b2e');
-    bgGrad.addColorStop(1, '#0c061d');
+    bgGrad.addColorStop(0, pal.skyTop);
+    bgGrad.addColorStop(0.28, pal.skyMid);
+    bgGrad.addColorStop(0.75, pal.skyBot);
+    bgGrad.addColorStop(1, pal.deckBot);
     ctx.fillStyle = bgGrad;
     ctx.fillRect(-pad, -pad, WORLD_W + pad * 2, WORLD_H + pad * 2);
 
-    // Subtle dark retrowave sunset horizon glow band (y: 0..95), kept low-contrast
+    // Subtle upper horizon glow band (y: 0..96), kept low-contrast
     const pulse = 0.88 + 0.12 * Math.sin(state.horizonPulse * 1.4 + state.time * 1.1);
     const horizonGrad = ctx.createLinearGradient(0, 0, 0, 96);
-    horizonGrad.addColorStop(0, `rgba(255, 43, 214, ${0.14 * pulse})`);
-    horizonGrad.addColorStop(0.45, `rgba(124, 58, 237, ${0.15 * pulse})`);
-    horizonGrad.addColorStop(0.85, `rgba(255, 123, 0, ${0.07 * pulse})`);
+    horizonGrad.addColorStop(0, pal.horizonGlowA);
+    horizonGrad.addColorStop(0.5, pal.horizonGlowB);
     horizonGrad.addColorStop(1, 'rgba(9, 7, 26, 0)');
+    ctx.save();
+    ctx.globalAlpha = pulse;
     ctx.fillStyle = horizonGrad;
     ctx.fillRect(-pad, 0, WORLD_W + pad * 2, 96);
-
-    // Low-contrast sliced retrowave sun & distant synth mountain silhouette
-    this.drawHorizonSunAndMountains(ctx, pulse);
+    ctx.restore();
 
     // Flank scrolling perspective neon grids (0..ROAD_LEFT and ROAD_RIGHT..WORLD_W)
-    this.drawFlankGrids(ctx, state.roadScroll);
+    this.drawFlankGrids(ctx, state.roadScroll, biomeId);
 
-    // Dark carbon-indigo highway deck (ROAD_LEFT..ROAD_RIGHT)
+    // Dark obsidian/indigo highway deck (keeps foreground bullets & numbers razor-sharp)
     const deckGrad = ctx.createLinearGradient(0, 0, 0, WORLD_H);
-    deckGrad.addColorStop(0, '#0c091e');
-    deckGrad.addColorStop(0.18, '#100c26');
-    deckGrad.addColorStop(0.85, '#0d0a20');
-    deckGrad.addColorStop(1, '#080615');
+    deckGrad.addColorStop(0, pal.deckTop);
+    deckGrad.addColorStop(0.18, pal.deckMid);
+    deckGrad.addColorStop(0.85, pal.deckTop);
+    deckGrad.addColorStop(1, pal.deckBot);
     ctx.fillStyle = deckGrad;
     ctx.fillRect(ROAD_LEFT, -pad, ROAD_W, WORLD_H + pad * 2);
 
+    // Biome-specific horizon centerpiece (drawn over upper deck behind gridlines & entities so it stays visible)
+    if (biomeId === 'orbital_causeway') {
+      this.drawOrbitalHorizon(ctx, pulse, state.time, pal.sunPrimary, pal.sunSecondary, pal.railLeft);
+    } else if (biomeId === 'solar_vault') {
+      this.drawDysonVaultHorizon(
+        ctx,
+        pulse,
+        state.time,
+        pal.sunPrimary,
+        pal.sunSecondary,
+        pal.sunTertiary,
+      );
+    } else {
+      this.drawHorizonSunAndMountains(ctx, pulse);
+    }
+
     // Faint perspective lane grid lines on road deck
     ctx.save();
-    ctx.strokeStyle = 'rgba(139, 92, 246, 0.09)';
+    ctx.strokeStyle = pal.gridLine;
     ctx.lineWidth = 1;
     const subLane1 = ROAD_LEFT + ROAD_W * 0.25;
     const subLane3 = ROAD_LEFT + ROAD_W * 0.75;
@@ -142,7 +177,12 @@ export class SynthwaveRenderer {
     // Subtle horizontal road deck seams
     const seamStep = 64;
     const seamOffset = ((state.roadScroll % seamStep) + seamStep) % seamStep;
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.06)';
+    ctx.strokeStyle =
+      biomeId === 'solar_vault'
+        ? 'rgba(251, 191, 36, 0.06)'
+        : biomeId === 'orbital_causeway'
+          ? 'rgba(56, 189, 248, 0.08)'
+          : 'rgba(56, 189, 248, 0.06)';
     ctx.beginPath();
     for (let y = seamOffset - seamStep; y < WORLD_H + seamStep; y += seamStep) {
       ctx.moveTo(ROAD_LEFT + 2, y);
@@ -150,7 +190,7 @@ export class SynthwaveRenderer {
     }
     ctx.stroke();
 
-    // Subtle 3-lane role tinting (Horde lane crimson vs Power-Up lanes cyan/indigo)
+    // Subtle 3-lane role tinting (Horde lane crimson vs Power-Up lanes)
     if (state.hordeLane !== null && state.state === 'playing') {
       const hx = getLaneLeft(state.hordeLane);
       const hordeGrad = ctx.createLinearGradient(0, 68, 0, PLAYER_Y);
@@ -167,7 +207,7 @@ export class SynthwaveRenderer {
     for (let lane = 0; lane < LANE_COUNT; lane++) {
       const cx = getLaneCenter(lane as 0 | 1 | 2);
       const isHorde = state.hordeLane === lane && state.state === 'playing';
-      ctx.strokeStyle = isHorde ? 'rgba(255, 46, 99, 0.11)' : 'rgba(0, 240, 255, 0.065)';
+      ctx.strokeStyle = isHorde ? 'rgba(255, 46, 99, 0.11)' : pal.chevron;
       ctx.lineWidth = 2;
       ctx.beginPath();
       for (let y = chevOffset - chevStep; y < WORLD_H + chevStep; y += chevStep) {
@@ -179,7 +219,7 @@ export class SynthwaveRenderer {
     }
 
     // Crisp 3-lane dashed lane dividers (2 dividers separating Left / Center / Right)
-    ctx.strokeStyle = 'rgba(244, 114, 182, 0.32)';
+    ctx.strokeStyle = pal.laneDivider;
     ctx.lineWidth = 2.2;
     ctx.setLineDash([16, 20]);
     ctx.lineDashOffset = -(state.roadScroll % 36);
@@ -192,6 +232,30 @@ export class SynthwaveRenderer {
     ctx.stroke();
     ctx.setLineDash([]);
 
+    // Endless Overdrive subtle shoulder rim glow + faint telemetry stamp near y: 92
+    if (state.isEndless) {
+      const odPulse = 0.55 + 0.45 * Math.sin(state.time * 3.8);
+      const leftRim = ctx.createLinearGradient(ROAD_LEFT, 0, ROAD_LEFT + 34, 0);
+      leftRim.addColorStop(0, `rgba(244, 63, 94, ${0.14 * odPulse})`);
+      leftRim.addColorStop(0.45, `rgba(251, 191, 36, ${0.06 * odPulse})`);
+      leftRim.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = leftRim;
+      ctx.fillRect(ROAD_LEFT, 0, 34, WORLD_H);
+
+      const rightRim = ctx.createLinearGradient(ROAD_RIGHT, 0, ROAD_RIGHT - 34, 0);
+      rightRim.addColorStop(0, `rgba(244, 63, 94, ${0.14 * odPulse})`);
+      rightRim.addColorStop(0.45, `rgba(251, 191, 36, ${0.06 * odPulse})`);
+      rightRim.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = rightRim;
+      ctx.fillRect(ROAD_RIGHT - 34, 0, 34, WORLD_H);
+
+      ctx.font = `900 8px ${FONT_MONO}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = `rgba(251, 191, 36, ${0.26 + 0.1 * odPulse})`;
+      ctx.fillText(`OVERDRIVE ACT ${state.act}`, ROAD_CENTER, 92);
+    }
+
     // Subtle top lane-role telemetry tags below Top HUD (only when active non-boss wave)
     if (state.hordeLane !== null && state.state === 'playing' && !state.boss) {
       const tagY = 82;
@@ -201,14 +265,25 @@ export class SynthwaveRenderer {
       for (let lane = 0; lane < LANE_COUNT; lane++) {
         const cx = getLaneCenter(lane as 0 | 1 | 2);
         const isHorde = lane === state.hordeLane;
-        ctx.fillStyle = isHorde ? 'rgba(255, 46, 99, 0.72)' : 'rgba(34, 211, 238, 0.48)';
+        ctx.fillStyle = isHorde
+          ? 'rgba(255, 46, 99, 0.72)'
+          : this.hexToRgba(pal.accent, 0.52);
         ctx.fillText(isHorde ? '▼ HORDE' : '⚡ POWER', cx, tagY);
       }
     }
     ctx.restore();
 
-    // Glowing cyan/magenta highway guardrails + animated neon pylons
-    this.drawGuardrails(ctx, state.roadScroll, state.time);
+    // Glowing biome-themed highway guardrails + animated pylons
+    this.drawGuardrails(
+      ctx,
+      state.roadScroll,
+      state.time,
+      pal.railLeft,
+      pal.railRight,
+      pal.railLeftGlow,
+      pal.railRightGlow,
+      biomeId,
+    );
 
     // Subtle neon defense / danger line near PLAYER_Y + 34
     ctx.save();
@@ -230,7 +305,7 @@ export class SynthwaveRenderer {
     ctx.fillText('DEFENSE LINE', ROAD_RIGHT - 8, DEFENSE_LINE_Y - 3);
     ctx.restore();
 
-    // Tactile neon thumb slider rail near y = 700
+    // Tactile neon thumb slider rail near y = 662
     this.drawThumbSlider(ctx, state.playerX, state.dragging, state.time);
   }
 
@@ -301,13 +376,193 @@ export class SynthwaveRenderer {
     ctx.restore();
   }
 
-  private drawFlankGrids(ctx: CanvasRenderingContext2D, roadScroll: number): void {
+  private drawOrbitalHorizon(
+    ctx: CanvasRenderingContext2D,
+    pulse: number,
+    time: number,
+    sunPrimary: string,
+    sunSecondary: string,
+    tealColor: string,
+  ): void {
+    ctx.save();
+
+    // Deterministic twinkling stratospheric starfield in upper sky & flanks
+    for (let i = 0; i < 38; i++) {
+      const sx = ((i * 97 + 19) % WORLD_W);
+      const sy = i < 24 ? ((i * 31 + 7) % 88) : ((i * 53 + 11) % WORLD_H);
+      if (sy >= 96 && sx > ROAD_LEFT - 4 && sx < ROAD_RIGHT + 4) continue;
+      const twinkle = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(time * (1.2 + (i % 4) * 0.55) + i * 2.1));
+      const r = i % 5 === 0 ? 1.5 : 0.9;
+      ctx.fillStyle = i % 3 === 0 ? this.hexToRgba(sunPrimary, twinkle) : `rgba(224, 242, 254, ${twinkle})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Subtle cosmic teal nebula halo above planetary curve
+    const halo = ctx.createRadialGradient(ROAD_CENTER, 76, 20, ROAD_CENTER, 88, 220);
+    halo.addColorStop(0, this.hexToRgba(sunSecondary, 0.2 * pulse));
+    halo.addColorStop(0.55, this.hexToRgba(tealColor, 0.1 * pulse));
+    halo.addColorStop(1, 'rgba(4, 9, 27, 0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(-12, 0, WORLD_W + 24, 118);
+
+    // Curved chrome-teal planetary horizon limb arcing smoothly across y: 42..98
+    ctx.beginPath();
+    ctx.moveTo(-24, 108);
+    ctx.quadraticCurveTo(ROAD_CENTER, 42, WORLD_W + 24, 108);
+    ctx.lineTo(WORLD_W + 24, 118);
+    ctx.lineTo(-24, 118);
+    ctx.closePath();
+    const planetGrad = ctx.createLinearGradient(0, 46, 0, 108);
+    planetGrad.addColorStop(0, 'rgba(20, 184, 166, 0.22)');
+    planetGrad.addColorStop(0.35, 'rgba(14, 116, 144, 0.18)');
+    planetGrad.addColorStop(1, 'rgba(4, 11, 24, 0.95)');
+    ctx.fillStyle = planetGrad;
+    ctx.fill();
+
+    // Crisp atmospheric limb arc highlight
+    ctx.strokeStyle = this.hexToRgba(tealColor, 0.52 * pulse);
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(-24, 108);
+    ctx.quadraticCurveTo(ROAD_CENTER, 42, WORLD_W + 24, 108);
+    ctx.stroke();
+
+    // Inner bright electric-blue orbital station ring crest
+    ctx.strokeStyle = this.hexToRgba(sunSecondary, 0.34);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-24, 111);
+    ctx.quadraticCurveTo(ROAD_CENTER, 47, WORLD_W + 24, 111);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  private drawDysonVaultHorizon(
+    ctx: CanvasRenderingContext2D,
+    pulse: number,
+    time: number,
+    sunPrimary: string,
+    sunSecondary: string,
+    sunTertiary: string,
+  ): void {
+    ctx.save();
+    const sunX = ROAD_CENTER;
+    const sunY = 82;
+    const sunR = 42;
+
+    // Radiant ultraviolet-to-gold Dyson horizon aura (confined to upper sky so road deck stays high-contrast)
+    const halo = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 148);
+    halo.addColorStop(0, this.hexToRgba(sunPrimary, 0.28 * pulse));
+    halo.addColorStop(0.38, this.hexToRgba(sunSecondary, 0.16 * pulse));
+    halo.addColorStop(0.7, this.hexToRgba(sunTertiary, 0.11 * pulse));
+    halo.addColorStop(1, 'rgba(20, 7, 36, 0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(-16, 0, WORLD_W + 32, 150);
+
+    // Subtle horizontal vault conduit rays framing the Dyson core
+    ctx.strokeStyle = this.hexToRgba(sunSecondary, 0.22);
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < 3; i++) {
+      const ry = 56 + i * 24;
+      ctx.beginPath();
+      ctx.moveTo(0, ry);
+      ctx.lineTo(sunX - sunR - 18, ry + 3);
+      ctx.moveTo(WORLD_W, ry);
+      ctx.lineTo(sunX + sunR + 18, ry + 3);
+      ctx.stroke();
+    }
+
+    // Colossal glowing Dyson-Vault megastructure Sun core
+    ctx.save();
+    ctx.translate(sunX, sunY);
+    const coreGrad = ctx.createRadialGradient(0, 0, 5, 0, 0, sunR);
+    coreGrad.addColorStop(0, 'rgba(254, 240, 138, 0.56)');
+    coreGrad.addColorStop(0.5, this.hexToRgba(sunSecondary, 0.3));
+    coreGrad.addColorStop(0.88, this.hexToRgba(sunTertiary, 0.18));
+    coreGrad.addColorStop(1, 'rgba(20, 7, 36, 0)');
+    ctx.fillStyle = coreGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, sunR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Outer counter-rotating geometric segmented Dyson ring
+    ctx.save();
+    ctx.rotate(time * 0.22);
+    ctx.strokeStyle = this.hexToRgba(sunPrimary, 0.5);
+    ctx.lineWidth = 3.2;
+    for (let i = 0; i < 6; i++) {
+      const a0 = i * (Math.PI / 3) + 0.14;
+      const a1 = (i + 1) * (Math.PI / 3) - 0.14;
+      ctx.beginPath();
+      ctx.arc(0, 0, sunR + 10, a0, a1);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Inner counter-rotating ultraviolet segmented containment ring
+    ctx.save();
+    ctx.rotate(-time * 0.34);
+    ctx.strokeStyle = this.hexToRgba(sunTertiary, 0.58);
+    ctx.lineWidth = 2.4;
+    for (let i = 0; i < 4; i++) {
+      const a0 = i * (Math.PI / 2) + 0.2;
+      const a1 = (i + 1) * (Math.PI / 2) - 0.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, sunR + 2, a0, a1);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Horizontal solar vault shutter bar across lower sun
+    ctx.fillStyle = 'rgba(18, 8, 34, 0.72)';
+    ctx.fillRect(-sunR - 14, 14, (sunR + 14) * 2, 4);
+    ctx.fillRect(-sunR - 10, 23, (sunR + 10) * 2, 5);
+    ctx.restore();
+
+    // Dark obsidian horizon silhouette flanking the vault
+    ctx.fillStyle = 'rgba(16, 7, 30, 0.85)';
+    ctx.beginPath();
+    ctx.moveTo(-12, 96);
+    ctx.lineTo(-12, 70);
+    ctx.lineTo(54, 70);
+    ctx.lineTo(74, 84);
+    ctx.lineTo(116, 84);
+    ctx.lineTo(136, 92);
+    ctx.lineTo(WORLD_W - 136, 92);
+    ctx.lineTo(WORLD_W - 116, 84);
+    ctx.lineTo(WORLD_W - 74, 84);
+    ctx.lineTo(WORLD_W - 54, 70);
+    ctx.lineTo(WORLD_W + 12, 70);
+    ctx.lineTo(WORLD_W + 12, 96);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp gold-UV vault horizon datum line
+    ctx.strokeStyle = this.hexToRgba(sunPrimary, 0.28);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(0, 95);
+    ctx.lineTo(WORLD_W, 95);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  private drawFlankGrids(ctx: CanvasRenderingContext2D, roadScroll: number, biomeId: BiomeId): void {
     ctx.save();
     const step = 44;
     const offset = ((roadScroll % step) + step) % step;
 
     // Left flank (0..ROAD_LEFT) & Right flank (ROAD_RIGHT..WORLD_W)
-    ctx.strokeStyle = 'rgba(192, 132, 252, 0.17)';
+    ctx.strokeStyle =
+      biomeId === 'orbital_causeway'
+        ? 'rgba(56, 189, 248, 0.2)'
+        : biomeId === 'solar_vault'
+          ? 'rgba(251, 191, 36, 0.16)'
+          : 'rgba(192, 132, 252, 0.17)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     // Vertical perspective lines on flanks
@@ -324,27 +579,89 @@ export class SynthwaveRenderer {
       ctx.lineTo(WORLD_W, y + 10);
     }
     ctx.stroke();
+
+    // Orbital Causeway: passing translucent orbital ring arches on the flanks
+    if (biomeId === 'orbital_causeway') {
+      const archStep = 180;
+      const archOffset = ((roadScroll * 0.85) % archStep + archStep) % archStep;
+      for (let y = archOffset - archStep; y < WORLD_H + archStep; y += archStep) {
+        ctx.strokeStyle = 'rgba(20, 184, 166, 0.24)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(-4, y + 24);
+        ctx.quadraticCurveTo(ROAD_LEFT * 0.48, y - 16, ROAD_LEFT - 2, y);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.24)';
+        ctx.beginPath();
+        ctx.moveTo(ROAD_RIGHT + 2, y);
+        ctx.quadraticCurveTo(ROAD_RIGHT + (WORLD_W - ROAD_RIGHT) * 0.52, y - 16, WORLD_W + 4, y + 24);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(153, 246, 228, 0.35)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(-4, y + 24);
+        ctx.quadraticCurveTo(ROAD_LEFT * 0.48, y - 16, ROAD_LEFT - 2, y);
+        ctx.moveTo(ROAD_RIGHT + 2, y);
+        ctx.quadraticCurveTo(ROAD_RIGHT + (WORLD_W - ROAD_RIGHT) * 0.52, y - 16, WORLD_W + 4, y + 24);
+        ctx.stroke();
+      }
+    }
+
+    // Solar Vault: scrolling golden/UV vault conduit nodes along flanks
+    if (biomeId === 'solar_vault') {
+      const nodeStep = 140;
+      const nodeOffset = ((roadScroll % nodeStep) + nodeStep) % nodeStep;
+      for (let y = nodeOffset - nodeStep; y < WORLD_H + nodeStep; y += nodeStep) {
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.14)';
+        ctx.fillRect(4, y - 16, ROAD_LEFT - 12, 32);
+        ctx.strokeStyle = 'rgba(192, 132, 252, 0.25)';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(4, y - 16, ROAD_LEFT - 12, 32);
+
+        ctx.fillStyle = 'rgba(192, 132, 252, 0.13)';
+        ctx.fillRect(ROAD_RIGHT + 8, y - 16, WORLD_W - ROAD_RIGHT - 12, 32);
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.25)';
+        ctx.strokeRect(ROAD_RIGHT + 8, y - 16, WORLD_W - ROAD_RIGHT - 12, 32);
+      }
+    }
+
     ctx.restore();
   }
 
-  private drawGuardrails(ctx: CanvasRenderingContext2D, roadScroll: number, time: number): void {
+  private drawGuardrails(
+    ctx: CanvasRenderingContext2D,
+    roadScroll: number,
+    time: number,
+    railLeft: string,
+    railRight: string,
+    railLeftGlow: string,
+    railRightGlow: string,
+    biomeId: BiomeId,
+  ): void {
     ctx.save();
     const pad = 16;
 
     // Dark metallic guardrail shoulder strips
-    ctx.fillStyle = '#181136';
+    ctx.fillStyle =
+      biomeId === 'orbital_causeway'
+        ? '#0a1f36'
+        : biomeId === 'solar_vault'
+          ? '#1e1030'
+          : '#181136';
     ctx.fillRect(ROAD_LEFT - 7, -pad, 7, WORLD_H + pad * 2);
     ctx.fillRect(ROAD_RIGHT, -pad, 7, WORLD_H + pad * 2);
 
-    // Left rail: electric cyan neon strip; Right rail: synthwave magenta neon strip
-    ctx.fillStyle = 'rgba(0, 240, 255, 0.18)';
+    // Left rail & right rail biome-themed plasma strips
+    ctx.fillStyle = railLeftGlow;
     ctx.fillRect(ROAD_LEFT - 3, -pad, 6, WORLD_H + pad * 2);
-    ctx.fillStyle = '#00f0ff';
+    ctx.fillStyle = railLeft;
     ctx.fillRect(ROAD_LEFT - 1.5, -pad, 2.5, WORLD_H + pad * 2);
 
-    ctx.fillStyle = 'rgba(255, 43, 214, 0.18)';
+    ctx.fillStyle = railRightGlow;
     ctx.fillRect(ROAD_RIGHT - 3, -pad, 6, WORLD_H + pad * 2);
-    ctx.fillStyle = '#ff2bd6';
+    ctx.fillStyle = railRight;
     ctx.fillRect(ROAD_RIGHT - 1, -pad, 2.5, WORLD_H + pad * 2);
 
     // Scrolling neon highway pylons
@@ -353,26 +670,26 @@ export class SynthwaveRenderer {
     const glowPulse = 0.72 + 0.28 * Math.sin(time * 5);
 
     for (let y = pylonOffset - pylonStep; y < WORLD_H + pylonStep; y += pylonStep) {
-      // Left cyan pylon + road glow pool
-      ctx.fillStyle = `rgba(0, 240, 255, ${0.14 * glowPulse})`;
+      // Left pylon + road glow pool
+      ctx.fillStyle = this.hexToRgba(railLeft, 0.14 * glowPulse);
       ctx.beginPath();
       ctx.ellipse(ROAD_LEFT + 7, y, 12, 6, 0, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = '#0f172a';
       ctx.fillRect(ROAD_LEFT - 10, y - 5, 10, 10);
-      ctx.fillStyle = '#67e8f9';
+      ctx.fillStyle = railLeft;
       ctx.fillRect(ROAD_LEFT - 7, y - 3, 5, 6);
 
-      // Right magenta pylon + road glow pool
-      ctx.fillStyle = `rgba(255, 43, 214, ${0.14 * glowPulse})`;
+      // Right pylon + road glow pool
+      ctx.fillStyle = this.hexToRgba(railRight, 0.14 * glowPulse);
       ctx.beginPath();
       ctx.ellipse(ROAD_RIGHT - 7, y, 12, 6, 0, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = '#1e1035';
       ctx.fillRect(ROAD_RIGHT, y - 5, 10, 10);
-      ctx.fillStyle = '#f472b6';
+      ctx.fillStyle = railRight;
       ctx.fillRect(ROAD_RIGHT + 2, y - 3, 5, 6);
     }
     ctx.restore();
@@ -446,8 +763,73 @@ export class SynthwaveRenderer {
   }
 
   // =========================================================================
-  // 2. LANE TELEGRAPHS (UNDER ENTITIES)
+  // 2. ACID POOLS & LANE TELEGRAPHS (UNDER ENTITIES)
   // =========================================================================
+
+  private drawAcidPools(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    if (state.acidPools.length === 0) return;
+    for (const pool of state.acidPools) {
+      this.drawAcidPool(ctx, pool, state.time);
+    }
+  }
+
+  private drawAcidPool(ctx: CanvasRenderingContext2D, pool: AcidPoolZone, time: number): void {
+    const lifeRatio = Math.max(0, Math.min(1, pool.life / Math.max(0.001, pool.maxLife)));
+    const fade = lifeRatio < 0.25 ? lifeRatio / 0.25 : 1;
+    const pulse = 0.86 + 0.14 * Math.sin(time * 9 + pool.id * 1.7);
+
+    ctx.save();
+    ctx.globalAlpha = fade;
+
+    // Outer ambient lime-amber spill bloom
+    const glow = ctx.createRadialGradient(
+      pool.x,
+      pool.y,
+      pool.radius * 0.25,
+      pool.x,
+      pool.y,
+      pool.radius * 1.15,
+    );
+    glow.addColorStop(0, 'rgba(217, 255, 0, 0.22)');
+    glow.addColorStop(0.65, 'rgba(125, 255, 43, 0.18)');
+    glow.addColorStop(1, 'rgba(125, 255, 43, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(pool.x, pool.y, pool.radius * 1.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Translucent bubbling neon-lime acid puddle fill
+    ctx.fillStyle = 'rgba(125, 255, 43, 0.24)';
+    ctx.beginPath();
+    ctx.arc(pool.x, pool.y, pool.radius * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Pulsing #d9ff00 acidic rim
+    ctx.strokeStyle = '#d9ff00';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([12, 6]);
+    ctx.lineDashOffset = -time * 22;
+    ctx.beginPath();
+    ctx.arc(pool.x, pool.y, pool.radius * 0.96, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Animated rising bubbles
+    for (let i = 0; i < 6; i++) {
+      const phase = (time * 1.8 + pool.id * 0.73 + i * 0.31) % 1;
+      const angle = i * 1.08 + pool.id * 0.6;
+      const dist = pool.radius * (0.2 + ((i * 19) % 55) / 100);
+      const bx = pool.x + Math.cos(angle) * dist;
+      const by = pool.y + Math.sin(angle) * dist * 0.85 - phase * 6;
+      const br = Math.max(1.5, (2.2 + (i % 3) * 1.4) * Math.sin(phase * Math.PI));
+      ctx.fillStyle = i % 2 === 0 ? '#d9ff00' : '#bef264';
+      ctx.beginPath();
+      ctx.arc(bx, by, br, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
 
   private drawLaneTelegraphs(ctx: CanvasRenderingContext2D, state: RenderState): void {
     // Lane Sniper telegraphs
@@ -456,10 +838,135 @@ export class SynthwaveRenderer {
       this.drawSniperTelegraph(ctx, beam, state.time);
     }
 
-    // Sector Boss sweeping laser telegraph
-    if (state.boss && state.boss.laser.active && state.boss.laser.phase === 'telegraph') {
-      this.drawBossLaserTelegraph(ctx, state.boss, state.time);
+    // Orbital Strike telegraphs
+    for (const strike of state.orbitalStrikes) {
+      if (strike.phase !== 'telegraph') continue;
+      this.drawOrbitalStrikeTelegraph(ctx, strike, state.time);
     }
+
+    // Solar Prism Ray telegraphs
+    for (const ray of state.prismRays) {
+      if (ray.phase !== 'telegraph') continue;
+      this.drawPrismRayTelegraph(ctx, ray, state.time);
+    }
+
+    // Sector Boss sweeping/locked laser telegraphs (primary + secondary)
+    if (state.boss) {
+      if (state.boss.laser.active && state.boss.laser.phase === 'telegraph') {
+        this.drawBossLaserTelegraph(ctx, state.boss, state.boss.laser, state.time);
+      }
+      if (
+        state.boss.secondaryLaser &&
+        state.boss.secondaryLaser.active &&
+        state.boss.secondaryLaser.phase === 'telegraph'
+      ) {
+        this.drawBossLaserTelegraph(ctx, state.boss, state.boss.secondaryLaser, state.time);
+      }
+    }
+  }
+
+  private drawOrbitalStrikeTelegraph(
+    ctx: CanvasRenderingContext2D,
+    s: OrbitalStrike,
+    time: number,
+  ): void {
+    ctx.save();
+    const progress = Math.max(0, Math.min(1, 1 - s.timer / Math.max(0.01, s.duration)));
+    const pulse = 0.5 + 0.5 * Math.sin(time * (14 + progress * 22));
+    const ringColor = progress > 0.65 && pulse > 0.45 ? '#ff2e63' : '#38bdf8';
+
+    // Outer translucent warning floor tint
+    ctx.fillStyle = `rgba(56, 189, 248, ${0.08 + progress * 0.1})`;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Expanding fill disc growing from 0 -> radius over duration
+    ctx.fillStyle =
+      progress > 0.72
+        ? `rgba(255, 46, 99, ${0.18 + pulse * 0.16})`
+        : `rgba(56, 189, 248, ${0.16 + progress * 0.14})`;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, Math.max(2, s.radius * progress), 0, Math.PI * 2);
+    ctx.fill();
+
+    // Outer crisp warning ring
+    ctx.strokeStyle = ringColor;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Rotating crosshair ticks
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    ctx.rotate(time * (1.8 + progress * 3.5));
+    ctx.strokeStyle = ringColor;
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 4; i++) {
+      ctx.rotate(Math.PI / 2);
+      ctx.beginPath();
+      ctx.moveTo(s.radius * 0.58, 0);
+      ctx.lineTo(s.radius * 1.12, 0);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Small ⚠ ORBIT tag at center
+    ctx.fillStyle = 'rgba(8, 16, 36, 0.9)';
+    this.roundRect(ctx, s.x - 28, s.y - 9, 56, 18, 4);
+    ctx.fill();
+    ctx.strokeStyle = ringColor;
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+
+    ctx.fillStyle = progress > 0.7 && pulse > 0.5 ? '#fde047' : '#e0f2fe';
+    ctx.font = `900 8.5px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('⚠ ORBIT', s.x, s.y + 0.5);
+
+    ctx.restore();
+  }
+
+  private drawPrismRayTelegraph(
+    ctx: CanvasRenderingContext2D,
+    ray: SolarPrismRay,
+    time: number,
+  ): void {
+    ctx.save();
+    const urgency = Math.max(0, Math.min(1, ray.progress));
+    const pulse = 0.5 + 0.5 * Math.sin(time * 24);
+    const ex = ray.x + Math.sin(ray.angle) * ray.length;
+    const ey = ray.y + Math.cos(ray.angle) * ray.length;
+
+    // Subtle golden-amber corridor wash
+    ctx.strokeStyle = `rgba(251, 191, 36, ${0.14 + urgency * 0.16})`;
+    ctx.lineWidth = Math.max(6, ray.width * (0.9 + urgency * 0.2));
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(ray.x, ray.y);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+
+    // Angled dashed golden-amber guide line
+    ctx.strokeStyle = urgency > 0.7 && pulse > 0.5 ? '#fef08a' : '#f59e0b';
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([10, 8]);
+    ctx.lineDashOffset = -time * 48;
+    ctx.beginPath();
+    ctx.moveTo(ray.x, ray.y);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Emitter charge glint at prism origin
+    ctx.fillStyle = `rgba(254, 240, 138, ${0.5 + urgency * 0.45})`;
+    ctx.beginPath();
+    ctx.arc(ray.x, ray.y, 4 + urgency * 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
   }
 
   private drawSniperTelegraph(ctx: CanvasRenderingContext2D, beam: SniperBeam, time: number): void {
@@ -517,32 +1024,47 @@ export class SynthwaveRenderer {
     ctx.restore();
   }
 
-  private drawBossLaserTelegraph(ctx: CanvasRenderingContext2D, boss: SectorBoss, time: number): void {
-    const laser = boss.laser;
+  private getBossBeamColors(kind: SectorBoss['kind']): { outer: string; inner: string; label: string } {
+    if (kind === 'aegis_carrier') {
+      return { outer: '#0ea5e9', inner: '#38bdf8', label: 'ION BEAM' };
+    }
+    if (kind === 'helios_zero') {
+      return { outer: '#f59e0b', inner: '#fef08a', label: 'SOLAR BEAM' };
+    }
+    return { outer: '#ff2e63', inner: '#ff7b00', label: 'BOSS BEAM' };
+  }
+
+  private drawBossLaserTelegraph(
+    ctx: CanvasRenderingContext2D,
+    boss: SectorBoss,
+    laser: BossLaserAttack,
+    time: number,
+  ): void {
     ctx.save();
     const startY = boss.y + boss.h * 0.35;
     const halfW = laser.width / 2;
     const progress = laser.duration > 0 ? Math.min(1, laser.timer / laser.duration) : 0.5;
     const pulse = 0.5 + 0.5 * Math.sin(time * 24);
+    const theme = this.getBossBeamColors(boss.kind);
 
     // Sweeping corridor preview zone (subtle tint between startX and endX)
     const sweepMin = Math.min(laser.startX, laser.endX) - halfW * 0.6;
     const sweepMax = Math.max(laser.startX, laser.endX) + halfW * 0.6;
     if (sweepMax - sweepMin > laser.width + 6) {
-      ctx.fillStyle = 'rgba(255, 46, 99, 0.08)';
+      ctx.fillStyle = this.hexToRgba(theme.outer, 0.08);
       ctx.fillRect(sweepMin, startY, sweepMax - sweepMin, WORLD_H - startY);
     }
 
     // Active origin lane telegraph corridor
     const grad = ctx.createLinearGradient(laser.laneX - halfW, 0, laser.laneX + halfW, 0);
-    grad.addColorStop(0, 'rgba(255, 46, 99, 0.08)');
-    grad.addColorStop(0.5, `rgba(255, 46, 99, ${0.24 + progress * 0.25 + pulse * 0.1})`);
-    grad.addColorStop(1, 'rgba(255, 46, 99, 0.08)');
+    grad.addColorStop(0, this.hexToRgba(theme.outer, 0.08));
+    grad.addColorStop(0.5, this.hexToRgba(theme.outer, 0.24 + progress * 0.25 + pulse * 0.1));
+    grad.addColorStop(1, this.hexToRgba(theme.outer, 0.08));
     ctx.fillStyle = grad;
     ctx.fillRect(laser.laneX - halfW, startY, laser.width, WORLD_H - startY);
 
     // Outer hazard rails
-    ctx.strokeStyle = pulse > 0.5 ? '#fde047' : '#ff2e63';
+    ctx.strokeStyle = pulse > 0.5 ? '#fde047' : theme.inner;
     ctx.lineWidth = 2.5;
     ctx.setLineDash([12, 8]);
     ctx.beginPath();
@@ -559,13 +1081,18 @@ export class SynthwaveRenderer {
     ctx.fillStyle = 'rgba(20, 6, 22, 0.92)';
     this.roundRect(ctx, laser.laneX - 54, arrowY - 12, 108, 24, 6);
     ctx.fill();
-    ctx.strokeStyle = '#ff2e63';
+    ctx.strokeStyle = theme.outer;
     ctx.lineWidth = 1.8;
     ctx.stroke();
 
-    const sweepLabel = dir > 0 ? '⚠ LASER SWEEP ►' : dir < 0 ? '◄ LASER SWEEP ⚠' : '⚠ BOSS BEAM ⚠';
-    ctx.fillStyle = pulse > 0.5 ? '#ffffff' : '#fde047';
-    ctx.font = `900 10px ${FONT_MONO}`;
+    const sweepLabel =
+      dir > 0
+        ? `⚠ ${theme.label} ►`
+        : dir < 0
+          ? `◄ ${theme.label} ⚠`
+          : `⚠ ${theme.label} ⚠`;
+    ctx.fillStyle = pulse > 0.5 ? '#ffffff' : theme.inner;
+    ctx.font = `900 9.5px ${FONT_MONO}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(sweepLabel, laser.laneX, arrowY + 0.5);
@@ -1009,16 +1536,19 @@ export class SynthwaveRenderer {
     const damaged = barrel.hp < barrel.maxHp;
     const dmgRatio = 1 - Math.max(0, barrel.hp / Math.max(1, barrel.maxHp));
     const pulse = 0.5 + 0.5 * Math.sin(time * (damaged ? 16 : 6));
+    const elMeta = barrel.element ? ELEMENT_META[barrel.element] : null;
+    const blastColor = elMeta ? elMeta.color : '#ff4500';
+    const glowAccent = elMeta ? elMeta.glowColor : '#fde047';
 
     // Blast radius preview shimmer when damaged
     if (damaged) {
       ctx.save();
-      ctx.fillStyle = `rgba(249, 115, 22, ${0.06 + dmgRatio * 0.08 + pulse * 0.04})`;
+      ctx.fillStyle = this.hexToRgba(blastColor, 0.06 + dmgRatio * 0.08 + pulse * 0.04);
       ctx.beginPath();
       ctx.arc(barrel.x, barrel.y, barrel.blastRadius, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = `rgba(255, 69, 0, ${0.38 + pulse * 0.35})`;
+      ctx.strokeStyle = this.hexToRgba(blastColor, 0.42 + pulse * 0.35);
       ctx.lineWidth = 1.6;
       ctx.setLineDash([7, 6]);
       ctx.lineDashOffset = -time * 32;
@@ -1034,36 +1564,51 @@ export class SynthwaveRenderer {
     const h = r * 2.05;
 
     // Ground glow
-    ctx.fillStyle = `rgba(255, 69, 0, ${0.22 + pulse * 0.14})`;
+    ctx.fillStyle = this.hexToRgba(blastColor, 0.24 + pulse * 0.14);
     ctx.beginPath();
     ctx.ellipse(barrel.x, barrel.y + h * 0.35, w * 0.72, r * 0.55, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Canister body (cel-shaded hazard orange/crimson)
+    // Canister body (cel-shaded elemental or hazard orange/crimson)
     const bodyGrad = ctx.createLinearGradient(barrel.x - w / 2, barrel.y, barrel.x + w / 2, barrel.y);
-    bodyGrad.addColorStop(0, '#9a3412');
-    bodyGrad.addColorStop(0.35, '#f97316');
-    bodyGrad.addColorStop(0.7, '#ef4444');
-    bodyGrad.addColorStop(1, '#7f1d1d');
+    if (elMeta) {
+      bodyGrad.addColorStop(0, '#0f172a');
+      bodyGrad.addColorStop(0.32, elMeta.color);
+      bodyGrad.addColorStop(0.68, elMeta.glowColor);
+      bodyGrad.addColorStop(1, '#0c1220');
+    } else {
+      bodyGrad.addColorStop(0, '#9a3412');
+      bodyGrad.addColorStop(0.35, '#f97316');
+      bodyGrad.addColorStop(0.7, '#ef4444');
+      bodyGrad.addColorStop(1, '#7f1d1d');
+    }
     ctx.fillStyle = barrel.hitFlash > 0 ? '#ffffff' : bodyGrad;
     this.roundRect(ctx, barrel.x - w / 2, barrel.y - h / 2, w, h, 7);
     ctx.fill();
 
-    // Warning stripe band across middle
+    // Warning stripe band across middle (or clean dark elemental band)
     ctx.save();
     this.roundRect(ctx, barrel.x - w / 2, barrel.y - h / 2, w, h, 7);
     ctx.clip();
-    ctx.fillStyle = '#facc15';
-    ctx.fillRect(barrel.x - w / 2, barrel.y - 6, w, 12);
-    ctx.fillStyle = '#09071a';
-    for (let sx = -w; sx < w; sx += 9) {
-      ctx.beginPath();
-      ctx.moveTo(barrel.x + sx, barrel.y - 6);
-      ctx.lineTo(barrel.x + sx + 4.5, barrel.y - 6);
-      ctx.lineTo(barrel.x + sx - 1, barrel.y + 6);
-      ctx.lineTo(barrel.x + sx - 5.5, barrel.y + 6);
-      ctx.closePath();
-      ctx.fill();
+    if (elMeta) {
+      ctx.fillStyle = 'rgba(7, 5, 18, 0.8)';
+      ctx.fillRect(barrel.x - w / 2, barrel.y - 8, w, 16);
+      ctx.fillStyle = elMeta.color;
+      ctx.fillRect(barrel.x - w / 2, barrel.y - 8, w, 1.8);
+      ctx.fillRect(barrel.x - w / 2, barrel.y + 6.2, w, 1.8);
+    } else {
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(barrel.x - w / 2, barrel.y - 6, w, 12);
+      ctx.fillStyle = '#09071a';
+      for (let sx = -w; sx < w; sx += 9) {
+        ctx.beginPath();
+        ctx.moveTo(barrel.x + sx, barrel.y - 6);
+        ctx.lineTo(barrel.x + sx + 4.5, barrel.y - 6);
+        ctx.lineTo(barrel.x + sx - 1, barrel.y + 6);
+        ctx.lineTo(barrel.x + sx - 5.5, barrel.y + 6);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
     // Metallic caps
     ctx.fillStyle = '#27272a';
@@ -1077,8 +1622,30 @@ export class SynthwaveRenderer {
     this.roundRect(ctx, barrel.x - w / 2, barrel.y - h / 2, w, h, 7);
     ctx.stroke();
 
+    // Crisp colored rim + center badge glyph for elemental barrels
+    if (elMeta) {
+      ctx.strokeStyle = elMeta.color;
+      ctx.lineWidth = 1.4;
+      this.roundRect(ctx, barrel.x - w / 2 + 1, barrel.y - h / 2 + 1, w - 2, h - 2, 6);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(7, 5, 18, 0.94)';
+      ctx.strokeStyle = elMeta.glowColor;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(barrel.x, barrel.y, 9.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = elMeta.glowColor;
+      ctx.font = `900 11px ${FONT_DISPLAY}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(elMeta.icon, barrel.x, barrel.y + 0.5);
+    }
+
     // Pulsing warning icon dot on top cap
-    ctx.fillStyle = pulse > 0.4 ? '#fde047' : '#ff2e63';
+    ctx.fillStyle = pulse > 0.4 ? glowAccent : blastColor;
     ctx.beginPath();
     ctx.arc(barrel.x, barrel.y - h / 2 + 3, 3.2, 0, Math.PI * 2);
     ctx.fill();
@@ -1089,7 +1656,7 @@ export class SynthwaveRenderer {
       const bw = w + 6;
       ctx.fillStyle = 'rgba(7, 5, 18, 0.85)';
       ctx.fillRect(barrel.x - bw / 2, barrel.y - h / 2 - 9, bw, 5);
-      ctx.fillStyle = '#fb923c';
+      ctx.fillStyle = elMeta ? elMeta.color : '#fb923c';
       ctx.fillRect(barrel.x - bw / 2 + 1, barrel.y - h / 2 - 8, (bw - 2) * pct, 3);
     }
 
@@ -1646,9 +2213,8 @@ export class SynthwaveRenderer {
     this.drawWeaponMiniSilhouette(ctx, weapon.archetype, drop.x, drop.y, meta.color);
 
     // Compact dark floating loot info card clamped neatly inside highway
-    const cardW = 134;
-    const hasTags = weapon.tagBadges.length > 0;
-    const cardH = hasTags ? 56 : 44;
+    const cardW = 142;
+    const cardH = 58;
     const cardX = Math.max(
       ROAD_LEFT + 6,
       Math.min(ROAD_RIGHT - cardW - 6, drop.x - cardW / 2),
@@ -1656,7 +2222,7 @@ export class SynthwaveRenderer {
     const cardY = drop.y - cardH - 22;
 
     // Card background
-    ctx.fillStyle = 'rgba(9, 7, 24, 0.92)';
+    ctx.fillStyle = 'rgba(9, 7, 24, 0.93)';
     this.roundRect(ctx, cardX, cardY, cardW, cardH, 6);
     ctx.fill();
 
@@ -1668,26 +2234,65 @@ export class SynthwaveRenderer {
     ctx.fillStyle = meta.color;
     ctx.fillRect(cardX + 1, cardY + 1, 4, cardH - 2);
 
-    // Line 1: [RARITY] SHORTNAME
+    // Line 1: [RARITY] SHORT (left) + Manufacturer code pill (right)
     const rarityShort = meta.label.slice(0, 4);
+    const mfg = MANUFACTURER_TABLE[weapon.manufacturer];
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.font = `900 9.5px ${FONT_MONO}`;
+    ctx.font = `900 8.5px ${FONT_MONO}`;
     ctx.fillStyle = meta.color;
     ctx.fillText(`[${rarityShort}]`, cardX + 9, cardY + 5);
 
     ctx.fillStyle = '#f8fafc';
-    ctx.font = `800 10px ${FONT_DISPLAY}`;
-    ctx.fillText(weapon.shortName, cardX + 49, cardY + 4.5);
+    ctx.font = `800 9.5px ${FONT_DISPLAY}`;
+    ctx.fillText(weapon.shortName, cardX + 44, cardY + 4.5, 63);
 
-    // Line 2: 1-2 concise tagBadges (e.g. "+CRIT · PIERCE")
-    let nextY = cardY + 18;
-    if (hasTags) {
+    const mfgW = 24;
+    const mfgH = 11;
+    const mfgX = cardX + cardW - mfgW - 5;
+    const mfgY = cardY + 4;
+    ctx.fillStyle = this.hexToRgba(mfg.color, 0.16);
+    this.roundRect(ctx, mfgX, mfgY, mfgW, mfgH, 3);
+    ctx.fill();
+    ctx.strokeStyle = mfg.color;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `900 7px ${FONT_MONO}`;
+    ctx.fillStyle = mfg.color;
+    ctx.fillText(mfg.code, mfgX + mfgW / 2, mfgY + mfgH / 2 + 0.4);
+
+    // Line 2: Element pill (CRYO / SHK / PLS / CORR / KIN) + concise tag badge(s)
+    const elMeta = weapon.element ? ELEMENT_META[weapon.element] : null;
+    const elLabel = weapon.element && elMeta ? `${elMeta.icon} ${DROP_ELEMENT_SHORT[weapon.element]}` : 'KIN';
+    const elColor = elMeta ? elMeta.color : '#94a3b8';
+    const elW = weapon.element ? 40 : 25;
+    const elH = 11.5;
+    const elX = cardX + 9;
+    const elY = cardY + 18;
+
+    ctx.fillStyle = this.hexToRgba(elColor, elMeta ? 0.2 : 0.14);
+    this.roundRect(ctx, elX, elY, elW, elH, 3);
+    ctx.fill();
+    ctx.strokeStyle = elColor;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.font = `900 7px ${FONT_MONO}`;
+    ctx.fillStyle = elMeta ? elMeta.glowColor : '#cbd5e1';
+    ctx.fillText(elLabel, elX + elW / 2, elY + elH / 2 + 0.4);
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    if (weapon.tagBadges.length > 0) {
       const badgeLine = weapon.tagBadges.slice(0, 2).join(' · ');
-      ctx.font = `800 8.5px ${FONT_MONO}`;
+      const tagX = elX + elW + 5;
+      const maxTagW = Math.max(20, cardX + cardW - 6 - tagX);
+      ctx.font = `800 8px ${FONT_MONO}`;
       ctx.fillStyle = '#67e8f9';
-      ctx.fillText(badgeLine, cardX + 9, nextY);
-      nextY += 12;
+      ctx.fillText(badgeLine, tagX, elY + 2, maxTagW);
     }
 
     // Line 3: DPS comparison arrow with % delta (green upgrade, warm amber within-20% swap)
@@ -1695,14 +2300,14 @@ export class SynthwaveRenderer {
     const pct = equippedDps > 0 ? Math.round((diff / equippedDps) * 100) : 0;
     const isUpgrade = diff >= 0;
     const diffStr = isUpgrade ? `▲ +${diff} DPS (+${pct}%)` : `▼ ${diff} DPS (${pct}%)`;
-    ctx.font = `900 9px ${FONT_MONO}`;
+    ctx.font = `900 8.8px ${FONT_MONO}`;
     ctx.fillStyle = isUpgrade ? '#4ade80' : '#fb923c';
-    ctx.fillText(diffStr, cardX + 9, nextY);
+    ctx.fillText(diffStr, cardX + 9, cardY + 33, cardW - 14);
 
     // Line 4: subtle MISS = +XX SCRAP hint
     ctx.font = `700 8px ${FONT_MONO}`;
     ctx.fillStyle = 'rgba(252, 211, 77, 0.85)';
-    ctx.fillText(`MISS = +${effectiveScrap} SCRAP`, cardX + 9, nextY + 12);
+    ctx.fillText(`MISS = +${effectiveScrap} SCRAP`, cardX + 9, cardY + 45);
 
     ctx.restore();
   }
@@ -1804,17 +2409,79 @@ export class SynthwaveRenderer {
   }
 
   // =========================================================================
-  // 6. ALL 5 ENEMY SILHOUETTES + MINI-BOSS + MULTI-PART SECTOR BOSS (P1-6)
+  // 6. ALL ENEMY SILHOUETTES + TETHERS + 3 MULTI-PART ACT BOSSES (P1-6 / P3-8 / P3-9)
   // =========================================================================
+
+  private drawShieldPylonTethers(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    const aliveMap = new Map<number, Enemy>();
+    let hasPylon = false;
+    for (const enemy of state.enemies) {
+      if (enemy.dead) continue;
+      aliveMap.set(enemy.id, enemy);
+      if (enemy.kind === 'shield_pylon_drone' && enemy.pylonTargets && enemy.pylonTargets.length > 0) {
+        hasPylon = true;
+      }
+    }
+    if (!hasPylon) return;
+
+    ctx.save();
+    const pulse = 0.65 + 0.35 * Math.sin(state.time * 10);
+    for (const pylon of state.enemies) {
+      if (pylon.dead || pylon.kind !== 'shield_pylon_drone' || !pylon.pylonTargets) continue;
+      for (const targetId of pylon.pylonTargets) {
+        const target = aliveMap.get(targetId);
+        if (!target) continue;
+
+        // Soft pulsing aurora-teal outer tether beam
+        ctx.strokeStyle = `rgba(20, 184, 166, ${0.32 * pulse})`;
+        ctx.lineWidth = 5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(pylon.x, pylon.y);
+        ctx.lineTo(target.x, target.y);
+        ctx.stroke();
+
+        // Crisp flowing inner teal tether line
+        ctx.strokeStyle = '#5eead4';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([7, 6]);
+        ctx.lineDashOffset = -state.time * 42;
+        ctx.beginPath();
+        ctx.moveTo(pylon.x, pylon.y);
+        ctx.lineTo(target.x, target.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Subtle anchor pulse dot on target
+        ctx.fillStyle = 'rgba(94, 234, 212, 0.72)';
+        ctx.beginPath();
+        ctx.arc(target.x, target.y, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
 
   private drawEnemies(ctx: CanvasRenderingContext2D, state: RenderState): void {
     for (const enemy of state.enemies) {
       if (enemy.dead) continue;
-      this.drawEnemy(ctx, enemy, state.time);
+      this.drawEnemy(
+        ctx,
+        enemy,
+        state.time,
+        state.meridianLockTargetId,
+        state.meridianLockStacks,
+      );
     }
   }
 
-  private drawEnemy(ctx: CanvasRenderingContext2D, e: Enemy, time: number): void {
+  private drawEnemy(
+    ctx: CanvasRenderingContext2D,
+    e: Enemy,
+    time: number,
+    meridianLockTargetId: number | null,
+    meridianLockStacks: number,
+  ): void {
     ctx.save();
     const cfg = ENEMY_CONFIGS[e.kind];
     const flash = e.hitFlash > 0;
@@ -1840,13 +2507,32 @@ export class SynthwaveRenderer {
       ctx.restore();
     } else if (
       e.tier === 'armored' &&
-      (e.kind === 'barrier_bruiser' || e.kind === 'lane_sniper' || e.kind === 'mini_boss')
+      (e.kind === 'barrier_bruiser' ||
+        e.kind === 'lane_sniper' ||
+        e.kind === 'mini_boss' ||
+        e.kind === 'vault_guardian_mech')
     ) {
       ctx.save();
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
       ctx.lineWidth = 1.7;
       ctx.beginPath();
       ctx.arc(e.x, e.y, e.radius + 3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Translucent elemental status rim/ring tint (20-26%, never washes out threat tier silhouette)
+    if (e.status && e.status.recentElements.length > 0) {
+      const primaryEl = e.status.recentElements[0];
+      const elMeta = ELEMENT_META[primaryEl];
+      const heavyStack = e.status.plasmaStacks >= 3 || e.status.corrosiveStacks >= 2;
+      ctx.save();
+      ctx.fillStyle = elMeta.tintRgba;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.radius + (heavyStack ? 3 : 1.5), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = this.hexToRgba(elMeta.color, heavyStack ? 0.58 : 0.34);
+      ctx.lineWidth = heavyStack ? 2.6 : 1.6;
       ctx.stroke();
       ctx.restore();
     }
@@ -1885,11 +2571,70 @@ export class SynthwaveRenderer {
       case 'mini_boss':
         this.drawMiniBoss(ctx, e, cfg.primaryColor, cfg.accentColor, flash, time);
         break;
+      case 'shield_pylon_drone':
+        this.drawShieldPylonDrone(ctx, e, cfg.primaryColor, cfg.accentColor, flash, time);
+        break;
+      case 'solar_prism_turret':
+        this.drawSolarPrismTurret(ctx, e, cfg.primaryColor, cfg.accentColor, flash, time);
+        break;
+      case 'vault_guardian_mech':
+        this.drawVaultGuardianMech(ctx, e, cfg.primaryColor, cfg.accentColor, flash, time);
+        break;
     }
 
-    // Enemy HP & Shield bars
+    // Meridian Smart-Lock rotating corner bracket reticle + stack badge
+    if (e.id === meridianLockTargetId && meridianLockStacks > 0) {
+      this.drawMeridianLockReticle(ctx, e.x, e.y, e.radius, meridianLockStacks, time);
+    }
+
+    // Enemy HP, Shield bars & max 2 elemental status pips
     this.drawEnemyHealthBar(ctx, e, cfg.primaryColor);
 
+    ctx.restore();
+  }
+
+  private drawMeridianLockReticle(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    radius: number,
+    stacks: number,
+    time: number,
+  ): void {
+    const rr = radius + 8 + Math.sin(time * 12) * 1.4;
+    const arm = 7;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.save();
+    ctx.rotate(time * 1.4);
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 4; i++) {
+      ctx.rotate(Math.PI / 2);
+      ctx.beginPath();
+      ctx.moveTo(rr - arm, -rr);
+      ctx.lineTo(rr, -rr);
+      ctx.lineTo(rr, -rr + arm);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Compact ×N stack badge at lower-right corner of reticle
+    const bx = rr * 0.72;
+    const by = rr * 0.72;
+    ctx.fillStyle = 'rgba(7, 16, 36, 0.94)';
+    this.roundRect(ctx, bx - 10, by - 7, 20, 14, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#e0f2fe';
+    ctx.font = `900 8px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`×${stacks}`, bx, by + 0.5);
     ctx.restore();
   }
 
@@ -2294,38 +3039,331 @@ export class SynthwaveRenderer {
     ctx.restore();
   }
 
+  private drawShieldPylonDrone(
+    ctx: CanvasRenderingContext2D,
+    e: Enemy,
+    primary: string,
+    accent: string,
+    flash: boolean,
+    time: number,
+  ): void {
+    ctx.save();
+    ctx.translate(e.x, e.y);
+    const r = e.radius;
+    const pulse = 0.72 + 0.28 * Math.sin(time * 9 + e.id);
+
+    // Rotating translucent energy shield ring around drone
+    ctx.save();
+    ctx.rotate(time * 2.1 + e.id);
+    ctx.strokeStyle = this.hexToRgba(accent, 0.55 * pulse);
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.18, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Sleek hovering teal/blue hex-diamond projector pylon
+    ctx.fillStyle = flash ? '#ffffff' : '#082f49';
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 2.8;
+    this.hexPath(ctx, 0, 0, r * 0.88);
+    ctx.fill();
+    ctx.stroke();
+
+    if (!flash) {
+      // Inner faceted diamond shell
+      ctx.fillStyle = primary;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.86);
+      ctx.lineTo(r * 0.56, 0);
+      ctx.lineTo(0, r * 0.86);
+      ctx.lineTo(-r * 0.56, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = INK_DARK;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Side tether emitter fins
+      ctx.fillStyle = accent;
+      ctx.fillRect(-r * 0.96, -3, 5, 6);
+      ctx.fillRect(r * 0.96 - 5, -3, 5, 6);
+
+      // Bright core orb
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.16 * pulse + 0.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  private drawSolarPrismTurret(
+    ctx: CanvasRenderingContext2D,
+    e: Enemy,
+    primary: string,
+    accent: string,
+    flash: boolean,
+    time: number,
+  ): void {
+    ctx.save();
+    ctx.translate(e.x, e.y);
+    const r = e.radius;
+    const active = e.prismState === 'aiming' || e.prismState === 'sweeping';
+    const pulse = 0.65 + 0.35 * Math.sin(time * (active ? 22 : 8));
+
+    // Rotate turret slightly toward firing angle when aiming/sweeping
+    if (typeof e.prismAngle === 'number' && active) {
+      ctx.rotate(-e.prismAngle * 0.45);
+    }
+
+    // Golden/amber triangular prism turret base
+    ctx.fillStyle = flash ? '#ffffff' : '#2d1606';
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, r * 1.1);
+    ctx.lineTo(r * 1.02, -r * 0.56);
+    ctx.lineTo(0, -r * 0.96);
+    ctx.lineTo(-r * 1.02, -r * 0.56);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    if (!flash) {
+      // Faceted reflective crystal flanks
+      ctx.fillStyle = primary;
+      ctx.beginPath();
+      ctx.moveTo(0, r * 0.92);
+      ctx.lineTo(r * 0.8, -r * 0.46);
+      ctx.lineTo(0, -r * 0.12);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#b45309';
+      ctx.beginPath();
+      ctx.moveTo(0, r * 0.92);
+      ctx.lineTo(-r * 0.8, -r * 0.46);
+      ctx.lineTo(0, -r * 0.12);
+      ctx.closePath();
+      ctx.fill();
+
+      // UV-gold crown trim
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.65, -r * 0.42);
+      ctx.lineTo(0, -r * 0.78);
+      ctx.lineTo(r * 0.65, -r * 0.42);
+      ctx.stroke();
+
+      // Glowing reflective crystal lens core (brighter while aiming/sweeping)
+      if (active) {
+        ctx.fillStyle = `rgba(253, 224, 71, ${0.42 + pulse * 0.36})`;
+        ctx.beginPath();
+        ctx.arc(0, r * 0.18, r * 0.62, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = active ? '#ffffff' : accent;
+      ctx.strokeStyle = primary;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.18);
+      ctx.lineTo(r * 0.32, r * 0.22);
+      ctx.lineTo(0, r * 0.56);
+      ctx.lineTo(-r * 0.32, r * 0.22);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  private drawVaultGuardianMech(
+    ctx: CanvasRenderingContext2D,
+    e: Enemy,
+    primary: string,
+    accent: string,
+    flash: boolean,
+    time: number,
+  ): void {
+    ctx.save();
+    ctx.translate(e.x, e.y);
+    const r = e.radius;
+    const pulse = 0.75 + 0.25 * Math.sin(time * 9 + e.id);
+
+    // Gilded heavy bronze-gold & ultraviolet shouldered bruiser chassis
+    ctx.fillStyle = flash ? '#ffffff' : '#260b36';
+    this.chamferRect(ctx, -r * 0.98, -r * 0.78, r * 1.96, r * 1.46, 8);
+    ctx.fill();
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 3.4;
+    ctx.stroke();
+
+    if (!flash) {
+      // Heavy bronze-gold armored pauldrons
+      ctx.fillStyle = primary;
+      this.chamferRect(ctx, -r * 1.04, -r * 0.64, r * 0.62, r * 1.06, 5);
+      ctx.fill();
+      ctx.stroke();
+      this.chamferRect(ctx, r * 0.42, -r * 0.64, r * 0.62, r * 1.06, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      // Gold trim plates on shoulders
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(-r * 0.92, -r * 0.48, r * 0.38, 4);
+      ctx.fillRect(r * 0.54, -r * 0.48, r * 0.38, 4);
+
+      // Ultraviolet vault-crest chest diamond
+      ctx.fillStyle = '#581c87';
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.42);
+      ctx.lineTo(r * 0.36, -r * 0.02);
+      ctx.lineTo(0, r * 0.38);
+      ctx.lineTo(-r * 0.36, -r * 0.02);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Glowing magenta vault-crest visor
+      ctx.fillStyle = accent;
+      ctx.fillRect(-r * 0.36, -r * 0.08, r * 0.72, 5.5);
+      ctx.fillStyle = '#fdf4ff';
+      ctx.fillRect(-r * 0.2, -r * 0.06, r * 0.4, 2.2);
+    }
+
+    // Prominent curved ultraviolet/gold frontal shield arc whenever shieldHp > 0
+    if (e.shieldHp > 0) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(232, 121, 249, ${0.34 * pulse})`;
+      ctx.lineWidth = 10;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, r * 0.08, r * 1.12, Math.PI * 0.14, Math.PI * 0.86);
+      ctx.stroke();
+
+      ctx.strokeStyle = flash ? '#ffffff' : '#fbbf24';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, r * 0.08, r * 1.12, Math.PI * 0.14, Math.PI * 0.86);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#f5d0fe';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, r * 0.08, r * 1.12, Math.PI * 0.26, Math.PI * 0.74);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  private drawStatusPips(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    y: number,
+    status: Enemy['status'],
+    align: 'center' | 'left' = 'center',
+  ): void {
+    if (!status || status.recentElements.length === 0) return;
+    const shown = status.recentElements.slice(0, 2);
+    const pipR = 6.2;
+    const gap = 3.5;
+    const step = pipR * 2 + gap;
+    const totalW = shown.length * pipR * 2 + (shown.length - 1) * gap;
+    const startX = align === 'center' ? cx - totalW / 2 + pipR : cx + pipR;
+
+    ctx.save();
+    for (let i = 0; i < shown.length; i++) {
+      const el = shown[i];
+      const meta = ELEMENT_META[el];
+      const px = startX + i * step;
+
+      ctx.fillStyle = 'rgba(7, 5, 18, 0.94)';
+      ctx.beginPath();
+      ctx.arc(px, y, pipR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = meta.color;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      ctx.fillStyle = meta.glowColor;
+      ctx.font = `900 7.5px ${FONT_DISPLAY}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(meta.icon, px, y + 0.4);
+
+      // Subtle stack numeral (2..5) for plasma / corrosive stacks
+      const stack =
+        el === 'plasma' ? status.plasmaStacks : el === 'corrosive' ? status.corrosiveStacks : 0;
+      if (stack >= 2) {
+        ctx.fillStyle = '#070512';
+        ctx.beginPath();
+        ctx.arc(px + pipR * 0.72, y + pipR * 0.62, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = meta.glowColor;
+        ctx.font = `900 6.2px ${FONT_MONO}`;
+        ctx.fillText(`${stack}`, px + pipR * 0.72, y + pipR * 0.66);
+      }
+    }
+    ctx.restore();
+  }
+
   private drawEnemyHealthBar(ctx: CanvasRenderingContext2D, e: Enemy, primary: string): void {
     const isSpecial = e.kind === 'mini_boss' || e.kind === 'loot_speeder';
-    if (!isSpecial && e.hp >= e.maxHp && e.shieldHp >= e.maxShieldHp) return;
+    const hasBar = isSpecial || e.hp < e.maxHp || e.shieldHp < e.maxShieldHp;
+    const hasStatus = Boolean(e.status && e.status.recentElements.length > 0);
+    if (!hasBar && !hasStatus) return;
 
     const barW =
-      e.kind === 'mini_boss' ? 84 : e.kind === 'loot_speeder' ? 76 : Math.max(30, e.radius * 1.8);
+      e.kind === 'mini_boss'
+        ? 84
+        : e.kind === 'loot_speeder'
+          ? 76
+          : Math.max(30, e.radius * 1.8);
     const barH = isSpecial ? 6.5 : 4.5;
     const barY = e.y - e.radius - (isSpecial ? 15 : 10);
 
-    // HP bar
-    const hpPct = Math.max(0, Math.min(1, e.hp / Math.max(1, e.maxHp)));
-    ctx.fillStyle = 'rgba(7, 5, 18, 0.86)';
-    ctx.fillRect(e.x - barW / 2, barY, barW, barH);
-    ctx.fillStyle = e.kind === 'loot_speeder' ? '#fbbf24' : primary;
-    ctx.fillRect(e.x - barW / 2 + 1, barY + 1, (barW - 2) * hpPct, barH - 2);
-
-    // Optional frontal shield bar right above HP bar
-    if (e.maxShieldHp > 0 && e.shieldHp > 0) {
-      const shPct = Math.max(0, Math.min(1, e.shieldHp / e.maxShieldHp));
+    if (hasBar) {
+      // HP bar
+      const hpPct = Math.max(0, Math.min(1, e.hp / Math.max(1, e.maxHp)));
       ctx.fillStyle = 'rgba(7, 5, 18, 0.86)';
-      ctx.fillRect(e.x - barW / 2, barY - 5, barW, 4);
-      ctx.fillStyle = '#00f0ff';
-      ctx.fillRect(e.x - barW / 2 + 1, barY - 4, (barW - 2) * shPct, 2);
+      ctx.fillRect(e.x - barW / 2, barY, barW, barH);
+      ctx.fillStyle = e.kind === 'loot_speeder' ? '#fbbf24' : primary;
+      ctx.fillRect(e.x - barW / 2 + 1, barY + 1, (barW - 2) * hpPct, barH - 2);
+
+      // Optional frontal shield bar right above HP bar
+      if (e.maxShieldHp > 0 && e.shieldHp > 0) {
+        const shPct = Math.max(0, Math.min(1, e.shieldHp / e.maxShieldHp));
+        ctx.fillStyle = 'rgba(7, 5, 18, 0.86)';
+        ctx.fillRect(e.x - barW / 2, barY - 5, barW, 4);
+        ctx.fillStyle = '#00f0ff';
+        ctx.fillRect(e.x - barW / 2 + 1, barY - 4, (barW - 2) * shPct, 2);
+      }
     }
 
-    // Special callout header for Loot-Speeder, Mini-Boss, Elite Variants & Lv.4+ Bruisers
+    // Special callout header for Loot-Speeder, Mini-Boss, Elite Variants & Lv.4+ Bruisers/Guardians
+    const hasShieldBar = hasBar && e.maxShieldHp > 0 && e.shieldHp > 0;
     const showLevelTag =
       e.kind === 'mini_boss' ||
       Boolean(e.isEliteVariant) ||
-      (e.kind === 'barrier_bruiser' && e.level >= 4);
+      ((e.kind === 'barrier_bruiser' || e.kind === 'vault_guardian_mech') && e.level >= 4);
+    let topY = hasShieldBar ? barY - 7 : hasBar ? barY - 2 : e.y - e.radius - 4;
+
     if (e.kind === 'loot_speeder' || showLevelTag) {
-      const labelY = e.maxShieldHp > 0 && e.shieldHp > 0 ? barY - 8 : barY - 3;
+      const labelY = hasShieldBar ? barY - 8 : barY - 3;
       ctx.font = `900 9px ${FONT_MONO}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
@@ -2349,6 +3387,12 @@ export class SynthwaveRenderer {
               ? '#e879f9'
               : '#7dd3fc';
       ctx.fillText(text, e.x, labelY);
+      topY = labelY - 11;
+    }
+
+    // At most 2 crisp elemental status pips above the enemy bar/tag
+    if (hasStatus) {
+      this.drawStatusPips(ctx, e.x, topY - 6, e.status, 'center');
     }
   }
 
@@ -2362,9 +3406,44 @@ export class SynthwaveRenderer {
     if (boss.defeated) {
       const flicker = 0.55 + 0.35 * Math.sin(time * 42);
       ctx.globalAlpha = flicker;
-      ctx.translate((Math.sin(time * 61) * 4), (Math.cos(time * 53) * 3));
+      ctx.translate(Math.sin(time * 61) * 4, Math.cos(time * 53) * 3);
     }
 
+    if (boss.kind === 'aegis_carrier') {
+      this.drawAegisCarrierChassis(ctx, boss, bx, by, hw, hh, pulse, time);
+    } else if (boss.kind === 'helios_zero') {
+      this.drawHeliosZeroChassis(ctx, boss, bx, by, hw, hh, pulse, time);
+    } else {
+      this.drawWarRigChassis(ctx, boss, bx, by, hw, hh, pulse, time);
+    }
+
+    // Draw independent BossParts (chassis pods/pylons first, cores & orbiting mirrors on top)
+    const partOrder = (p: BossPart): number => {
+      if (p.kind === 'crit_core' || p.kind === 'carrier_core' || p.kind === 'sovereign_core') return 2;
+      if (p.kind === 'mirror_shield') return 3;
+      return 1;
+    };
+    const orderedParts = [...boss.parts].sort((a, b) => partOrder(a) - partOrder(b));
+    for (const part of orderedParts) {
+      this.drawBossPart(ctx, boss, part, time);
+    }
+
+    // Master Hull HP bar, optional Boss Shield bar & status pips above boss
+    this.drawBossHeaderBar(ctx, boss);
+
+    ctx.restore();
+  }
+
+  private drawWarRigChassis(
+    ctx: CanvasRenderingContext2D,
+    boss: SectorBoss,
+    bx: number,
+    by: number,
+    hw: number,
+    hh: number,
+    pulse: number,
+    time: number,
+  ): void {
     // Roaring hover-rig engine thrusters along rear (top) edge
     const engineXs = boss.defeated ? [] : [-hw * 0.68, -hw * 0.28, hw * 0.28, hw * 0.68];
     for (let i = 0; i < engineXs.length; i++) {
@@ -2427,19 +3506,275 @@ export class SynthwaveRenderer {
       ctx.lineTo(bx + hw * 0.72, by + hh * 0.42);
       ctx.stroke();
     }
+  }
 
-    // Draw independent BossParts (turrets & armor pod first, crit_core last for visibility)
-    const orderedParts = [...boss.parts].sort((a, b) =>
-      a.kind === 'crit_core' ? 1 : b.kind === 'crit_core' ? -1 : 0,
-    );
-    for (const part of orderedParts) {
-      this.drawBossPart(ctx, boss, part, time);
+  private drawAegisCarrierChassis(
+    ctx: CanvasRenderingContext2D,
+    boss: SectorBoss,
+    bx: number,
+    by: number,
+    hw: number,
+    hh: number,
+    pulse: number,
+    time: number,
+  ): void {
+    // Electric-blue rear thruster plumes
+    const engineXs = boss.defeated ? [] : [-hw * 0.76, -hw * 0.36, 0, hw * 0.36, hw * 0.76];
+    for (let i = 0; i < engineXs.length; i++) {
+      const ex = bx + engineXs[i];
+      const flameH = (i === 2 ? 26 : 18) + 9 * Math.sin(time * 26 + i * 1.4);
+      const eGrad = ctx.createLinearGradient(ex, by - hh * 0.75, ex, by - hh * 0.75 - flameH);
+      eGrad.addColorStop(0, '#e0f2fe');
+      eGrad.addColorStop(0.45, '#38bdf8');
+      eGrad.addColorStop(1, 'rgba(14, 165, 233, 0)');
+      ctx.fillStyle = eGrad;
+      ctx.beginPath();
+      ctx.moveTo(ex - 9, by - hh * 0.72);
+      ctx.lineTo(ex + 9, by - hh * 0.72);
+      ctx.lineTo(ex, by - hh * 0.72 - flameH);
+      ctx.closePath();
+      ctx.fill();
     }
 
-    // Master Hull HP bar & phase header above War-Rig
-    this.drawBossHeaderBar(ctx, boss);
+    // Aurora-teal hovering orbital glow pool
+    ctx.fillStyle = `rgba(20, 184, 166, ${0.22 * pulse})`;
+    ctx.beginPath();
+    ctx.ellipse(bx, by + 6, hw * 1.12, hh * 0.92, 0, 0, Math.PI * 2);
+    ctx.fill();
 
+    // Swept orbital dreadnought wings (white-chrome & aurora-teal)
+    ctx.beginPath();
+    ctx.moveTo(bx - hw * 1.04, by + hh * 0.08);
+    ctx.lineTo(bx - hw * 0.88, by - hh * 0.82);
+    ctx.lineTo(bx - hw * 0.36, by - hh * 0.96);
+    ctx.lineTo(bx + hw * 0.36, by - hh * 0.96);
+    ctx.lineTo(bx + hw * 0.88, by - hh * 0.82);
+    ctx.lineTo(bx + hw * 1.04, by + hh * 0.08);
+    ctx.lineTo(bx + hw * 0.76, by + hh * 0.76);
+    ctx.lineTo(bx + hw * 0.28, by + hh * 0.96);
+    ctx.lineTo(bx - hw * 0.28, by + hh * 0.96);
+    ctx.lineTo(bx - hw * 0.76, by + hh * 0.76);
+    ctx.closePath();
+
+    const hullGrad = ctx.createLinearGradient(bx, by - hh, bx, by + hh);
+    hullGrad.addColorStop(0, '#cbd5e1');
+    hullGrad.addColorStop(0.22, '#334155');
+    hullGrad.addColorStop(0.65, '#0f2942');
+    hullGrad.addColorStop(1, '#1e3a5f');
+    ctx.fillStyle = boss.hitFlash > 0 ? '#ffffff' : hullGrad;
+    ctx.fill();
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 4.4;
+    ctx.stroke();
+
+    if (boss.hitFlash <= 0) {
+      // Crisp white-chrome flight deck panels & teal trim ribs
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.22)';
+      ctx.beginPath();
+      ctx.moveTo(bx - hw * 0.65, by - hh * 0.56);
+      ctx.lineTo(bx + hw * 0.65, by - hh * 0.56);
+      ctx.lineTo(bx + hw * 0.42, by - hh * 0.14);
+      ctx.lineTo(bx - hw * 0.42, by - hh * 0.14);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = '#5eead4';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(bx - hw * 0.94, by + hh * 0.04);
+      ctx.lineTo(bx - hw * 0.26, by + hh * 0.72);
+      ctx.lineTo(bx + hw * 0.26, by + hh * 0.72);
+      ctx.lineTo(bx + hw * 0.94, by + hh * 0.04);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(bx - hw * 0.72, by - hh * 0.66);
+      ctx.lineTo(bx + hw * 0.72, by - hh * 0.66);
+      ctx.stroke();
+    }
+
+    // Glowing energy conduits from alive shield pylons into the carrier barrier
+    if (boss.shieldHp > 0 && !boss.defeated) {
+      for (const p of boss.parts) {
+        if ((p.kind === 'left_shield_pylon' || p.kind === 'right_shield_pylon') && !p.destroyed) {
+          const px = bx + p.offsetX;
+          const py = by + p.offsetY;
+          ctx.strokeStyle = `rgba(56, 189, 248, ${0.42 * pulse})`;
+          ctx.lineWidth = 6;
+          ctx.beginPath();
+          ctx.moveTo(px, py + 18);
+          ctx.quadraticCurveTo(px * 0.35 + bx * 0.65, by + hh * 1.15, bx, by + hh * 1.08);
+          ctx.stroke();
+
+          ctx.strokeStyle = '#99f6e4';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([8, 6]);
+          ctx.lineDashOffset = -time * 48;
+          ctx.beginPath();
+          ctx.moveTo(px, py + 18);
+          ctx.quadraticCurveTo(px * 0.35 + bx * 0.65, by + hh * 1.15, bx, by + hh * 1.08);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+
+      // Curved shimmering Carrier Barrier arc protecting the lower dreadnought
+      ctx.save();
+      ctx.strokeStyle = `rgba(56, 189, 248, ${0.32 * pulse})`;
+      ctx.lineWidth = 12;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.ellipse(bx, by + 6, hw * 1.12, hh * 1.06, 0, Math.PI * 0.08, Math.PI * 0.92);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#5eead4';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.ellipse(bx, by + 6, hw * 1.12, hh * 1.06, 0, Math.PI * 0.08, Math.PI * 0.92);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(bx, by + 6, hw * 1.12, hh * 1.06, 0, Math.PI * 0.16, Math.PI * 0.84);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawHeliosZeroChassis(
+    ctx: CanvasRenderingContext2D,
+    boss: SectorBoss,
+    bx: number,
+    by: number,
+    hw: number,
+    hh: number,
+    pulse: number,
+    time: number,
+  ): void {
+    // Phase 3 expanding concentric golden Singularity aura rings
+    if (boss.phase >= 3 && !boss.defeated) {
+      for (let i = 0; i < 2; i++) {
+        const ringPhase = (time * 0.72 + i * 0.5) % 1;
+        const rr = 48 + ringPhase * 126;
+        ctx.save();
+        ctx.strokeStyle =
+          i === 0
+            ? `rgba(251, 191, 36, ${(1 - ringPhase) * 0.45})`
+            : `rgba(192, 132, 252, ${(1 - ringPhase) * 0.42})`;
+        ctx.lineWidth = 3.2 - ringPhase * 1.8;
+        ctx.beginPath();
+        ctx.arc(bx, by, rr, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Slowly counter-rotating geometric Dyson halo rings behind chassis
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.rotate(time * 0.35);
+    ctx.strokeStyle = `rgba(251, 191, 36, ${0.42 * pulse})`;
+    ctx.lineWidth = 4;
+    for (let i = 0; i < 6; i++) {
+      const a0 = (i * Math.PI) / 3 + 0.12;
+      const a1 = ((i + 1) * Math.PI) / 3 - 0.12;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, hw * 0.92, hh * 1.24, 0, a0, a1);
+      ctx.stroke();
+    }
     ctx.restore();
+
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.rotate(-time * 0.48);
+    ctx.strokeStyle = `rgba(192, 132, 252, ${0.48 * pulse})`;
+    ctx.lineWidth = 2.6;
+    for (let i = 0; i < 4; i++) {
+      const a0 = (i * Math.PI) / 2 + 0.18;
+      const a1 = ((i + 1) * Math.PI) / 2 - 0.18;
+      ctx.beginPath();
+      ctx.arc(0, 0, hh * 1.05, a0, a1);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Flaring golden Corona Wings in Phase 2+
+    if (boss.phase >= 2 && !boss.defeated) {
+      const flare = 0.8 + 0.2 * Math.sin(time * 16);
+      const wingW = hw * (1.18 + (boss.phase >= 3 ? 0.12 : 0)) * flare;
+      const leftWing = ctx.createLinearGradient(bx - hw * 0.5, by, bx - wingW, by - 14);
+      leftWing.addColorStop(0, 'rgba(254, 240, 138, 0.72)');
+      leftWing.addColorStop(0.5, 'rgba(245, 158, 11, 0.45)');
+      leftWing.addColorStop(1, 'rgba(192, 132, 252, 0)');
+      ctx.fillStyle = leftWing;
+      ctx.beginPath();
+      ctx.moveTo(bx - hw * 0.48, by - 12);
+      ctx.lineTo(bx - wingW, by - hh * 0.65);
+      ctx.lineTo(bx - wingW * 0.92, by + hh * 0.3);
+      ctx.lineTo(bx - hw * 0.48, by + 22);
+      ctx.closePath();
+      ctx.fill();
+
+      const rightWing = ctx.createLinearGradient(bx + hw * 0.5, by, bx + wingW, by - 14);
+      rightWing.addColorStop(0, 'rgba(254, 240, 138, 0.72)');
+      rightWing.addColorStop(0.5, 'rgba(245, 158, 11, 0.45)');
+      rightWing.addColorStop(1, 'rgba(192, 132, 252, 0)');
+      ctx.fillStyle = rightWing;
+      ctx.beginPath();
+      ctx.moveTo(bx + hw * 0.48, by - 12);
+      ctx.lineTo(bx + wingW, by - hh * 0.65);
+      ctx.lineTo(bx + wingW * 0.92, by + hh * 0.3);
+      ctx.lineTo(bx + hw * 0.48, by + 22);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Main gilded ultraviolet Dyson Sovereign hull
+    ctx.beginPath();
+    ctx.moveTo(bx, by - hh * 1.04);
+    ctx.lineTo(bx + hw * 0.42, by - hh * 0.72);
+    ctx.lineTo(bx + hw * 0.96, by - hh * 0.16);
+    ctx.lineTo(bx + hw * 0.72, by + hh * 0.72);
+    ctx.lineTo(bx + hw * 0.32, by + hh * 0.98);
+    ctx.lineTo(bx - hw * 0.32, by + hh * 0.98);
+    ctx.lineTo(bx - hw * 0.72, by + hh * 0.72);
+    ctx.lineTo(bx - hw * 0.96, by - hh * 0.16);
+    ctx.lineTo(bx - hw * 0.42, by - hh * 0.72);
+    ctx.closePath();
+
+    const hullGrad = ctx.createLinearGradient(bx, by - hh, bx, by + hh);
+    hullGrad.addColorStop(0, '#4c1d95');
+    hullGrad.addColorStop(0.35, '#1f1037');
+    hullGrad.addColorStop(0.75, '#451a03');
+    hullGrad.addColorStop(1, '#2a0e3a');
+    ctx.fillStyle = boss.hitFlash > 0 ? '#ffffff' : hullGrad;
+    ctx.fill();
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 4.6;
+    ctx.stroke();
+
+    if (boss.hitFlash <= 0) {
+      // Gold solar vein plating & UV containment crest
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(bx - hw * 0.86, by - hh * 0.14);
+      ctx.lineTo(bx - hw * 0.38, by - hh * 0.62);
+      ctx.lineTo(bx + hw * 0.38, by - hh * 0.62);
+      ctx.lineTo(bx + hw * 0.86, by - hh * 0.14);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#c084fc';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(bx - hw * 0.64, by + hh * 0.56);
+      ctx.lineTo(bx, by + hh * 0.82);
+      ctx.lineTo(bx + hw * 0.64, by + hh * 0.56);
+      ctx.stroke();
+    }
   }
 
   private drawBossPart(
@@ -2535,27 +3870,162 @@ export class SynthwaveRenderer {
         break;
       }
 
-      case 'crit_core': {
+      case 'left_shield_pylon':
+      case 'right_shield_pylon': {
+        const pulse = 0.75 + 0.25 * Math.sin(time * 11 + part.id);
+        ctx.fillStyle = flash ? '#ffffff' : '#0b2a42';
+        this.chamferRect(ctx, px - hw, py - hh, part.w, part.h, 7);
+        ctx.fill();
+        ctx.strokeStyle = INK_DARK;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        if (!flash) {
+          ctx.strokeStyle = '#14b8a6';
+          ctx.lineWidth = 2;
+          this.chamferRect(ctx, px - hw + 3, py - hh + 3, part.w - 6, part.h - 6, 5);
+          ctx.stroke();
+
+          // Shield emitter coil
+          ctx.fillStyle = `rgba(56, 189, 248, ${0.35 * pulse})`;
+          ctx.beginPath();
+          ctx.arc(px, py, Math.min(hw, hh) * 0.78, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#5eead4';
+          ctx.beginPath();
+          ctx.arc(px, py, Math.min(hw, hh) * 0.44, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        const hasPartShield = (part.maxShieldHp ?? 0) > 0 && (part.shieldHp ?? 0) > 0;
+        if (hasPartShield) {
+          this.drawBossPartHpBar(
+            ctx,
+            px,
+            py - hh - 13,
+            part.w,
+            part.shieldHp ?? 0,
+            part.maxShieldHp ?? 1,
+            '#38bdf8',
+          );
+        }
+        this.drawBossPartHpBar(ctx, px, py - hh - 7, part.w, part.hp, part.maxHp, '#14b8a6');
+        break;
+      }
+
+      case 'left_missile_pod':
+      case 'right_missile_pod': {
+        ctx.fillStyle = flash ? '#ffffff' : '#1e293b';
+        this.chamferRect(ctx, px - hw, py - hh, part.w, part.h, 5);
+        ctx.fill();
+        ctx.strokeStyle = INK_DARK;
+        ctx.lineWidth = 2.8;
+        ctx.stroke();
+
+        if (!flash) {
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 1.6;
+          this.chamferRect(ctx, px - hw + 2, py - hh + 2, part.w - 4, part.h - 4, 4);
+          ctx.stroke();
+
+          // Armored missile bay cells (2x2)
+          for (const dx of [-8, 8]) {
+            for (const dy of [-6, 6]) {
+              ctx.fillStyle = '#090e1c';
+              ctx.beginPath();
+              ctx.arc(px + dx, py + dy, 4.6, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = dy > 0 ? '#fbbf24' : '#38bdf8';
+              ctx.beginPath();
+              ctx.arc(px + dx, py + dy, 2.5, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        }
+
+        this.drawBossPartHpBar(ctx, px, py + hh + 5, part.w, part.hp, part.maxHp, '#fbbf24');
+        break;
+      }
+
+      case 'mirror_shield': {
+        const deflect = Math.min(1, (part.deflectFlash ?? 0) * 4);
+        const radius = Math.min(hw, hh);
+        ctx.save();
+        ctx.translate(px, py);
+
+        // Deflect flash shock ring
+        if (deflect > 0) {
+          ctx.strokeStyle = `rgba(224, 242, 254, ${deflect})`;
+          ctx.lineWidth = 3.2;
+          this.strokeHexagon(ctx, 0, 0, radius * (1.2 + (1 - deflect) * 0.45));
+        }
+
+        // Hexagonal reflective mirror body
+        ctx.fillStyle = deflect > 0.2 ? '#e0f2fe' : flash ? '#ffffff' : '#1e1038';
+        this.fillHexagon(ctx, 0, 0, radius);
+        ctx.strokeStyle = INK_DARK;
+        ctx.lineWidth = 3;
+        this.strokeHexagon(ctx, 0, 0, radius);
+
+        if (!flash && deflect <= 0.2) {
+          // Faceted golden/cyan mirror sheen
+          ctx.fillStyle = 'rgba(251, 191, 36, 0.35)';
+          this.fillHexagon(ctx, 0, 0, radius * 0.78);
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = 2;
+          this.strokeHexagon(ctx, 0, 0, radius * 0.88);
+
+          // Specular diagonal glint stripe
+          ctx.strokeStyle = '#e0f2fe';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(-radius * 0.42, -radius * 0.32);
+          ctx.lineTo(radius * 0.32, radius * 0.42);
+          ctx.stroke();
+        } else {
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 2.4;
+          this.strokeHexagon(ctx, 0, 0, radius * 0.85);
+        }
+        ctx.restore();
+
+        this.drawBossPartHpBar(ctx, px, py - radius - 8, part.w, part.hp, part.maxHp, '#fde047');
+        break;
+      }
+
+      case 'crit_core':
+      case 'carrier_core':
+      case 'sovereign_core': {
         const pulse = 0.7 + 0.3 * Math.sin(time * 12);
         const radius = Math.min(hw, hh);
+        const isCarrier = part.kind === 'carrier_core';
+        const isSovereign = part.kind === 'sovereign_core';
+        const outerAura = isCarrier ? '#38bdf8' : isSovereign ? '#c084fc' : '#ff2bd6';
+        const coreColor = isCarrier ? '#5eead4' : isSovereign ? '#fde047' : '#fbbf24';
+        const lockColor = isCarrier ? '#14b8a6' : isSovereign ? '#fbbf24' : '#38bdf8';
+        const label = isCarrier ? 'CORE EXPOSED!' : isSovereign ? 'SOLAR CORE!' : 'CRIT CORE!';
 
         if (!part.exposed) {
-          // Shielded / dimmed reactor behind cyan lock bars
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
           ctx.beginPath();
           ctx.arc(px, py, radius, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
-          ctx.lineWidth = 2;
+          ctx.strokeStyle = this.hexToRgba(lockColor, 0.65);
+          ctx.lineWidth = 2.2;
           ctx.stroke();
 
-          ctx.fillStyle = 'rgba(251, 191, 36, 0.35)';
+          ctx.fillStyle = this.hexToRgba(coreColor, 0.32);
           ctx.beginPath();
           ctx.arc(px, py, radius * 0.55, 0, Math.PI * 2);
           ctx.fill();
 
-          // Lock bars
-          ctx.strokeStyle = '#38bdf8';
+          // Containment lock bars
+          ctx.strokeStyle = lockColor;
           ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.moveTo(px - radius * 0.8, py - 4);
@@ -2564,51 +4034,57 @@ export class SynthwaveRenderer {
           ctx.lineTo(px + radius * 0.8, py + 4);
           ctx.stroke();
         } else {
-          // EXPOSED CRIT CORE: Blazing solar-gold + magenta reactor with spinning reticle!
-          ctx.fillStyle = `rgba(255, 43, 214, ${0.4 * pulse})`;
+          ctx.fillStyle = this.hexToRgba(outerAura, 0.42 * pulse);
           ctx.beginPath();
-          ctx.arc(px, py, radius * 1.45, 0, Math.PI * 2);
+          ctx.arc(px, py, radius * (isSovereign ? 1.65 : 1.45), 0, Math.PI * 2);
           ctx.fill();
 
-          ctx.fillStyle = flash ? '#ffffff' : '#fbbf24';
+          ctx.fillStyle = flash ? '#ffffff' : coreColor;
           ctx.beginPath();
-          ctx.arc(px, py, radius * 0.92, 0, Math.PI * 2);
+          ctx.arc(px, py, radius * 0.94, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = '#ff2bd6';
-          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = outerAura;
+          ctx.lineWidth = 2.8;
           ctx.stroke();
 
           ctx.fillStyle = '#ffffff';
           ctx.beginPath();
-          ctx.arc(px, py, radius * 0.42 * pulse, 0, Math.PI * 2);
+          ctx.arc(px, py, radius * 0.44 * pulse, 0, Math.PI * 2);
           ctx.fill();
 
           // Rotating holographic targeting reticle
           ctx.save();
           ctx.translate(px, py);
-          ctx.rotate(time * 2.5);
+          ctx.rotate(time * (isSovereign ? -2.8 : 2.5));
           ctx.strokeStyle = '#fef08a';
           ctx.lineWidth = 1.8;
           for (let i = 0; i < 4; i++) {
             ctx.rotate(Math.PI / 2);
             ctx.beginPath();
             ctx.moveTo(radius * 1.05, 0);
-            ctx.lineTo(radius * 1.42, 0);
+            ctx.lineTo(radius * 1.44, 0);
             ctx.stroke();
           }
           ctx.restore();
 
-          // CRIT CORE! label + HP bar
           ctx.font = `900 9px ${FONT_MONO}`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'top';
           ctx.lineWidth = 3;
           ctx.strokeStyle = INK_DARK;
-          ctx.strokeText('CRIT CORE!', px, py + radius + 5);
-          ctx.fillStyle = '#fde047';
-          ctx.fillText('CRIT CORE!', px, py + radius + 5);
+          ctx.strokeText(label, px, py + radius + 5);
+          ctx.fillStyle = isCarrier ? '#99f6e4' : '#fde047';
+          ctx.fillText(label, px, py + radius + 5);
 
-          this.drawBossPartHpBar(ctx, px, py - radius - 8, part.w + 8, part.hp, part.maxHp, '#fbbf24');
+          this.drawBossPartHpBar(
+            ctx,
+            px,
+            py - radius - 8,
+            part.w + 8,
+            part.hp,
+            part.maxHp,
+            coreColor,
+          );
         }
         break;
       }
@@ -2640,32 +4116,72 @@ export class SynthwaveRenderer {
     const barY = Math.max(94, boss.y - boss.h / 2 - 24);
     const hpPct = Math.max(0, Math.min(1, boss.hp / Math.max(1, boss.maxHp)));
 
+    const borderColor =
+      boss.kind === 'aegis_carrier'
+        ? '#38bdf8'
+        : boss.kind === 'helios_zero'
+          ? '#fbbf24'
+          : '#ff2bd6';
+
     // Header text
-    ctx.font = `900 10px ${FONT_MONO}`;
+    ctx.font = `900 9.5px ${FONT_MONO}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
     ctx.lineWidth = 3.2;
     ctx.strokeStyle = INK_DARK;
     const header = `${boss.name} · PHASE ${boss.phase}`;
     ctx.strokeText(header, ROAD_CENTER, barY - 3);
-    ctx.fillStyle = '#fef08a';
+    ctx.fillStyle = boss.kind === 'aegis_carrier' ? '#e0f2fe' : '#fef08a';
     ctx.fillText(header, ROAD_CENTER, barY - 3);
 
     // Master hull HP bar
     ctx.fillStyle = 'rgba(7, 5, 18, 0.92)';
     this.roundRect(ctx, barX - 2, barY - 2, barW + 4, barH + 4, 4);
     ctx.fill();
-    ctx.strokeStyle = '#ff2bd6';
+    ctx.strokeStyle = borderColor;
     ctx.lineWidth = 1.4;
     ctx.stroke();
 
     const fillGrad = ctx.createLinearGradient(barX, barY, barX + barW, barY);
-    fillGrad.addColorStop(0, '#ff2e63');
-    fillGrad.addColorStop(0.65, '#ff7b00');
-    fillGrad.addColorStop(1, '#fbbf24');
+    if (boss.kind === 'aegis_carrier') {
+      fillGrad.addColorStop(0, '#0ea5e9');
+      fillGrad.addColorStop(0.55, '#14b8a6');
+      fillGrad.addColorStop(1, '#67e8f9');
+    } else if (boss.kind === 'helios_zero') {
+      fillGrad.addColorStop(0, '#c084fc');
+      fillGrad.addColorStop(0.5, '#f59e0b');
+      fillGrad.addColorStop(1, '#fef08a');
+    } else {
+      fillGrad.addColorStop(0, '#ff2e63');
+      fillGrad.addColorStop(0.65, '#ff7b00');
+      fillGrad.addColorStop(1, '#fbbf24');
+    }
     ctx.fillStyle = fillGrad;
     this.roundRect(ctx, barX, barY, Math.max(0, barW * hpPct), barH, 3);
     ctx.fill();
+
+    // Optional Boss Shield bar right beneath the HP bar
+    if (boss.maxShieldHp > 0 && boss.shieldHp > 0) {
+      const shPct = Math.max(0, Math.min(1, boss.shieldHp / boss.maxShieldHp));
+      const shY = barY + barH + 3;
+      const shH = 5.5;
+      ctx.fillStyle = 'rgba(7, 5, 18, 0.92)';
+      this.roundRect(ctx, barX - 1, shY - 1, barW + 2, shH + 2, 3);
+      ctx.fill();
+
+      const shGrad = ctx.createLinearGradient(barX, shY, barX + barW, shY);
+      shGrad.addColorStop(0, '#0284c7');
+      shGrad.addColorStop(0.6, '#38bdf8');
+      shGrad.addColorStop(1, '#99f6e4');
+      ctx.fillStyle = shGrad;
+      this.roundRect(ctx, barX, shY, Math.max(0, barW * shPct), shH, 2.5);
+      ctx.fill();
+    }
+
+    // Max 2 active boss status pips cleanly aligned at the right end of the boss bar
+    if (boss.status && boss.status.recentElements.length > 0) {
+      this.drawStatusPips(ctx, barX + barW + 7, barY + barH / 2, boss.status, 'left');
+    }
   }
 
   // =========================================================================
@@ -2990,6 +4506,28 @@ export class SynthwaveRenderer {
       ctx.lineWidth = 2.6;
       ctx.beginPath();
       ctx.arc(0, 0, 25, startA, endA);
+      ctx.stroke();
+    }
+
+    // KESTREL Overdrive Spool charge arc curving above Hero nose
+    if (state.spoolRatio > 0.08) {
+      const sp = Math.max(0, Math.min(1, state.spoolRatio));
+      const fullSpan = Math.PI * 0.56;
+      const fillSpan = fullSpan * sp;
+      const arcR = 34;
+      const pulse = 0.78 + 0.22 * Math.sin(state.time * (14 + sp * 10));
+
+      ctx.strokeStyle = 'rgba(8, 47, 73, 0.55)';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, arcR, -Math.PI / 2 - fullSpan / 2, -Math.PI / 2 + fullSpan / 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = sp >= 0.95 ? `rgba(165, 243, 252, ${0.95 * pulse})` : `rgba(34, 211, 238, ${0.72 * pulse})`;
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.arc(0, 0, arcR, -Math.PI / 2 - fillSpan / 2, -Math.PI / 2 + fillSpan / 2);
       ctx.stroke();
     }
 
@@ -3362,7 +4900,15 @@ export class SynthwaveRenderer {
       const isTrooper = b.source === 'trooper';
       const isVeteran = b.source === 'veteran';
       const isCrit = b.critTier >= 1;
-      const color = isVeteran ? '#fbbf24' : b.color;
+      const isElementalTinted =
+        b.element !== null &&
+        !isCrit &&
+        (b.source === 'hero' || b.source === 'wingman' || b.source === 'drone');
+      const color = isVeteran
+        ? '#fbbf24'
+        : isElementalTinted && b.element
+          ? ELEMENT_META[b.element].color
+          : b.color;
       const scale = isTrooper ? 0.82 : isVeteran ? 1.04 : 1;
       ctx.scale(scale, scale);
 
@@ -3486,15 +5032,35 @@ export class SynthwaveRenderer {
         }
 
         case 'ricochet_disc': {
-          // Spinning Outrun glowing Tron-style ring disc
+          // Extended bright glowing banked afterimage trail proportional to bounceStacks (1..3)
           const r = Math.max(6.5, b.width * 0.95);
+          const stacks = Math.min(3, Math.max(0, b.bounceStacks ?? 0));
+          if (stacks > 0) {
+            const trailLen = 14 + stacks * 15;
+            const trailGrad = ctx.createLinearGradient(0, 0, 0, trailLen);
+            trailGrad.addColorStop(0, this.hexToRgba(color, 0.55 + stacks * 0.1));
+            trailGrad.addColorStop(0.45, this.hexToRgba('#ffffff', 0.25 + stacks * 0.08));
+            trailGrad.addColorStop(1, this.hexToRgba(color, 0));
+            ctx.fillStyle = trailGrad;
+            ctx.fillRect(-r * (0.72 + stacks * 0.08), 0, r * (1.44 + stacks * 0.16), trailLen);
+
+            for (let t = 1; t <= stacks; t++) {
+              ctx.strokeStyle = this.hexToRgba(t === stacks ? '#fef08a' : color, 0.42 - t * 0.09);
+              ctx.lineWidth = 1.8;
+              ctx.beginPath();
+              ctx.arc(0, t * 11, r * (1 - t * 0.1), 0, Math.PI * 2);
+              ctx.stroke();
+            }
+          }
+
+          // Spinning Outrun glowing Tron-style ring disc
           ctx.rotate(time * 16 + b.x * 0.05);
-          ctx.fillStyle = this.hexToRgba(color, 0.28);
+          ctx.fillStyle = this.hexToRgba(color, 0.28 + stacks * 0.08);
           ctx.beginPath();
-          ctx.arc(0, 0, r * 1.45, 0, Math.PI * 2);
+          ctx.arc(0, 0, r * (1.45 + stacks * 0.15), 0, Math.PI * 2);
           ctx.fill();
 
-          ctx.strokeStyle = color;
+          ctx.strokeStyle = stacks >= 3 ? '#fef08a' : color;
           ctx.lineWidth = 3.2;
           ctx.beginPath();
           ctx.arc(0, 0, r, 0, Math.PI * 2);
@@ -3516,7 +5082,7 @@ export class SynthwaveRenderer {
         case 'arc_coil': {
           // High-velocity crackling voltaic orb with jagged electric tail
           const r = Math.max(4.2, b.width * 0.82);
-          ctx.strokeStyle = '#00f0ff';
+          ctx.strokeStyle = color;
           ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.moveTo(0, r * 0.4);
@@ -3561,19 +5127,138 @@ export class SynthwaveRenderer {
       this.drawBlazingBeam(ctx, beam.x, beam.y, beam.width, '#ff2bd6', '#fde047', state.time);
     }
 
-    // Active firing Sector Boss sweeping laser
-    if (state.boss && state.boss.laser.active && state.boss.laser.phase === 'firing') {
-      const startY = state.boss.y + state.boss.h * 0.35;
-      this.drawBlazingBeam(
-        ctx,
-        state.boss.laser.laneX,
-        startY,
-        state.boss.laser.width,
-        '#ff2e63',
-        '#ff7b00',
-        state.time,
-      );
+    // Blazing Orbital Strike ion columns on impact
+    for (const strike of state.orbitalStrikes) {
+      if (strike.phase !== 'impact') continue;
+      this.drawOrbitalStrikeImpact(ctx, strike, state.time);
     }
+
+    // Active firing angled Solar Prism Rays
+    for (const ray of state.prismRays) {
+      if (ray.phase !== 'fire') continue;
+      this.drawSolarPrismBeam(ctx, ray, state.time);
+    }
+
+    // Active firing Sector Boss sweeping/locked lasers (primary + secondary)
+    if (state.boss) {
+      const startY = state.boss.y + state.boss.h * 0.35;
+      const theme = this.getBossBeamColors(state.boss.kind);
+      if (state.boss.laser.active && state.boss.laser.phase === 'firing') {
+        this.drawBlazingBeam(
+          ctx,
+          state.boss.laser.laneX,
+          startY,
+          state.boss.laser.width,
+          theme.outer,
+          theme.inner,
+          state.time,
+        );
+      }
+      if (
+        state.boss.secondaryLaser &&
+        state.boss.secondaryLaser.active &&
+        state.boss.secondaryLaser.phase === 'firing'
+      ) {
+        this.drawBlazingBeam(
+          ctx,
+          state.boss.secondaryLaser.laneX,
+          startY,
+          state.boss.secondaryLaser.width,
+          theme.outer,
+          theme.inner,
+          state.time,
+        );
+      }
+    }
+  }
+
+  private drawOrbitalStrikeImpact(
+    ctx: CanvasRenderingContext2D,
+    s: OrbitalStrike,
+    time: number,
+  ): void {
+    ctx.save();
+    const fade = Math.max(0.15, Math.min(1, s.timer / Math.max(0.01, s.duration)));
+    const jitter = 0.92 + 0.16 * Math.sin(time * 60 + s.id);
+    const colW = s.radius * 1.15 * jitter;
+
+    ctx.globalAlpha = fade;
+
+    // Blazing vertical electric-cyan ion column plunging from top of skyway to s.y
+    const outerGrad = ctx.createLinearGradient(s.x - colW, 0, s.x + colW, 0);
+    outerGrad.addColorStop(0, 'rgba(14, 165, 233, 0)');
+    outerGrad.addColorStop(0.5, 'rgba(56, 189, 248, 0.78)');
+    outerGrad.addColorStop(1, 'rgba(14, 165, 233, 0)');
+    ctx.fillStyle = outerGrad;
+    ctx.fillRect(s.x - colW, 0, colW * 2, s.y + 8);
+
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(s.x - colW * 0.38, 0, colW * 0.76, s.y + 6);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(s.x - colW * 0.18, 0, colW * 0.36, s.y + 6);
+
+    // Bright impact dome bursting outward at s.x, s.y
+    const domeGrad = ctx.createRadialGradient(s.x, s.y, 4, s.x, s.y, s.radius * 1.18);
+    domeGrad.addColorStop(0, '#ffffff');
+    domeGrad.addColorStop(0.32, 'rgba(165, 243, 252, 0.92)');
+    domeGrad.addColorStop(0.68, 'rgba(14, 165, 233, 0.45)');
+    domeGrad.addColorStop(1, 'rgba(14, 165, 233, 0)');
+    ctx.fillStyle = domeGrad;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.radius * 1.18, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp outer shockwave ring
+    ctx.strokeStyle = '#e0f2fe';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  private drawSolarPrismBeam(
+    ctx: CanvasRenderingContext2D,
+    ray: SolarPrismRay,
+    time: number,
+  ): void {
+    const jitter = 0.9 + 0.18 * Math.sin(time * 54 + ray.id);
+    const w = Math.max(8, ray.width) * jitter;
+
+    ctx.save();
+    ctx.translate(ray.x, ray.y);
+    // Straight down (+Y) is angle = 0; positive angle tilts along (+sin(angle), +cos(angle))
+    ctx.rotate(-ray.angle);
+
+    // Golden-amber outer bloom
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.36)';
+    ctx.fillRect(-w * 0.85, 0, w * 1.7, ray.length);
+
+    // Amber beam body
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(-w * 0.5, 0, w, ray.length);
+
+    // Bright gold inner plasma
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(-w * 0.3, 0, w * 0.6, ray.length);
+
+    // Blinding white core
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-w * 0.14, 0, w * 0.28, ray.length);
+
+    // Emitter muzzle flare
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(0, 0, w * 0.55, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, 0, w * 0.28, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
   }
 
   private drawBlazingBeam(
@@ -3961,21 +5646,22 @@ export class SynthwaveRenderer {
     ctx.stroke();
 
     // Title
+    const maxTextW = WORLD_W - 44;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = `900 18px ${FONT_DISPLAY}`;
     ctx.lineWidth = 4;
     ctx.strokeStyle = INK_DARK;
     const titleY = subtext ? bannerY - 8 : bannerY;
-    ctx.strokeText(title, ROAD_CENTER, titleY);
+    ctx.strokeText(title, ROAD_CENTER, titleY, maxTextW);
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(title, ROAD_CENTER, titleY);
+    ctx.fillText(title, ROAD_CENTER, titleY, maxTextW);
 
     // Subtext
     if (subtext) {
       ctx.font = `800 9.5px ${FONT_MONO}`;
       ctx.fillStyle = accentColor;
-      ctx.fillText(subtext, ROAD_CENTER, bannerY + 13);
+      ctx.fillText(subtext, ROAD_CENTER, bannerY + 13, maxTextW);
     }
 
     ctx.restore();

@@ -1,5 +1,7 @@
 import { DRONE_CONFIGS, DRONE_IDS, WINGMAN_CONFIGS, WINGMAN_IDS } from './classes';
 import { BALANCE } from './balance';
+import { ELEMENT_META } from './elements';
+import { MANUFACTURER_TABLE } from './weapons';
 import { generateWeapon, getActiveAugmentPool, RARITY_TABLE } from '../loot';
 import type { CampaignRunState, DroneId, Rarity, Weapon, WingmanId } from '../types';
 
@@ -66,20 +68,24 @@ function makeWeaponOffer(campaign: CampaignRunState): ShopOffer {
     lootLuckBonus: luck,
     lootGuard: campaign.lootGuard,
   });
+  const maker = MANUFACTURER_TABLE[weapon.manufacturer];
+  const elemPill = weapon.element
+    ? `${ELEMENT_META[weapon.element].icon} ${ELEMENT_META[weapon.element].shortLabel}`
+    : 'KINETIC';
   const delta = weapon.dps - campaign.weapon.dps;
   const sign = delta >= 0 ? '+' : '';
-  const stats: string[] = [`${weapon.dps} DPS (${sign}${delta})`];
+  const stats: string[] = [`${weapon.dps} DPS (${sign}${delta})`, elemPill];
   if (weapon.legendaryLabel) stats.push(weapon.legendaryLabel);
   for (const a of weapon.affixes) {
-    if (stats.length >= 3) break;
+    if (stats.length >= 4) break;
     stats.push(a.label);
   }
   return {
     id: `shop-${shopOfferUid++}`,
     kind: 'weapon',
     title: weapon.name,
-    subtitle: `${RARITY_TABLE[weapon.rarity].label} ${weapon.shortName}`,
-    badge: `${weapon.shortName}`,
+    subtitle: `${RARITY_TABLE[weapon.rarity].label} ${weapon.shortName} · ${maker.code} · ${elemPill}`,
+    badge: `${maker.code} ${weapon.shortName}`,
     rarity: weapon.rarity,
     cost: SHOP_CONFIG.weaponPriceByRarity[weapon.rarity],
     stats,
@@ -103,6 +109,9 @@ function makeClassOffer(campaign: CampaignRunState): ShopOffer | null {
       const slot = pickOne(upgradable);
       const cfg = WINGMAN_CONFIGS[slot.id];
       const nextLv = (slot.level + 1) as 2 | 3;
+      const elemChip = cfg.innateElement
+        ? `${ELEMENT_META[cfg.innateElement].icon} ${ELEMENT_META[cfg.innateElement].shortLabel}`
+        : null;
       return {
         id: `shop-${shopOfferUid++}`,
         kind: 'wingman',
@@ -111,13 +120,20 @@ function makeClassOffer(campaign: CampaignRunState): ShopOffer | null {
         badge: nextLv === 3 ? 'OVERDRIVE' : 'UPGRADE',
         rarity: nextLv === 3 ? 'legendary' : 'epic',
         cost: nextLv === 3 ? SHOP_CONFIG.classUpgrade3Price : SHOP_CONFIG.classUpgrade2Price,
-        stats: [`LV.${slot.level} → LV.${nextLv}`, cfg.role.toUpperCase()],
+        stats: [
+          `LV.${slot.level} → LV.${nextLv}`,
+          ...(elemChip ? [elemChip] : []),
+          cfg.role.toUpperCase(),
+        ],
         sold: false,
         wingmanId: slot.id,
       };
     }
     const id = pickOne(recruitable);
     const cfg = WINGMAN_CONFIGS[id];
+    const elemChip = cfg.innateElement
+      ? `${ELEMENT_META[cfg.innateElement].icon} ${ELEMENT_META[cfg.innateElement].shortLabel}`
+      : null;
     return {
       id: `shop-${shopOfferUid++}`,
       kind: 'wingman',
@@ -126,7 +142,7 @@ function makeClassOffer(campaign: CampaignRunState): ShopOffer | null {
       badge: 'WINGMAN',
       rarity: 'rare',
       cost: SHOP_CONFIG.classRecruitPrice,
-      stats: [cfg.levelStats[1].perkText, cfg.role.toUpperCase()],
+      stats: [cfg.levelStats[1].perkText, ...(elemChip ? [elemChip] : []), cfg.role.toUpperCase()],
       sold: false,
       wingmanId: id,
     };
@@ -140,6 +156,14 @@ function makeClassOffer(campaign: CampaignRunState): ShopOffer | null {
     const slot = pickOne(upgradable);
     const cfg = DRONE_CONFIGS[slot.id];
     const nextLv = (slot.level + 1) as 2 | 3;
+    const elemChip =
+      cfg.innateElement === 'hero'
+        ? nextLv >= 2
+          ? 'HERO + ⚡'
+          : 'HERO ELEM'
+        : cfg.innateElement
+          ? `${ELEMENT_META[cfg.innateElement].icon} ${ELEMENT_META[cfg.innateElement].shortLabel}`
+          : null;
     return {
       id: `shop-${shopOfferUid++}`,
       kind: 'drone',
@@ -148,13 +172,25 @@ function makeClassOffer(campaign: CampaignRunState): ShopOffer | null {
       badge: nextLv === 3 ? 'OVERDRIVE' : 'UPGRADE',
       rarity: nextLv === 3 ? 'legendary' : 'epic',
       cost: nextLv === 3 ? SHOP_CONFIG.classUpgrade3Price : SHOP_CONFIG.classUpgrade2Price,
-      stats: [`LV.${slot.level} → LV.${nextLv}`, cfg.role.toUpperCase()],
+      stats: [
+        `LV.${slot.level} → LV.${nextLv}`,
+        ...(elemChip ? [elemChip] : []),
+        cfg.role.toUpperCase(),
+      ],
       sold: false,
       droneId: slot.id,
     };
   }
   const id = pickOne(recruitable);
   const cfg = DRONE_CONFIGS[id];
+  const elemChip =
+    cfg.innateElement === 'hero'
+      ? 'HERO ELEM'
+      : cfg.innateElement === 'corrosive' && id === 'magnet_scrap_bot'
+        ? '☣ CORR LV.2+'
+        : cfg.innateElement
+          ? `${ELEMENT_META[cfg.innateElement].icon} ${ELEMENT_META[cfg.innateElement].shortLabel}`
+          : null;
   return {
     id: `shop-${shopOfferUid++}`,
     kind: 'drone',
@@ -163,7 +199,7 @@ function makeClassOffer(campaign: CampaignRunState): ShopOffer | null {
     badge: 'DRONE',
     rarity: 'rare',
     cost: SHOP_CONFIG.classRecruitPrice,
-    stats: [cfg.levelStats[1].perkText, cfg.role.toUpperCase()],
+    stats: [cfg.levelStats[1].perkText, ...(elemChip ? [elemChip] : []), cfg.role.toUpperCase()],
     sold: false,
     droneId: id,
   };

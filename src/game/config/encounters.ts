@@ -1,3 +1,4 @@
+import { getActConfig } from './acts';
 import type { CombatNodeKind, EnemyKind, EnemyTier, GateKind, Rarity } from '../types';
 
 export interface EnemyArchetypeConfig {
@@ -99,6 +100,48 @@ export const ENEMY_CONFIGS: Record<EnemyKind, EnemyArchetypeConfig> = {
     score: 420,
     primaryColor: '#e11d48',
     accentColor: '#fbbf24',
+  },
+  shield_pylon_drone: {
+    kind: 'shield_pylon_drone',
+    name: 'Shield Pylon Drone',
+    baseHp: 62,
+    baseShieldHp: 45,
+    speedY: 46,
+    radius: 20,
+    trooperDamage: 1,
+    heroDamage: 14,
+    scrapReward: 18,
+    score: 140,
+    primaryColor: '#0ea5e9',
+    accentColor: '#5eead4',
+  },
+  solar_prism_turret: {
+    kind: 'solar_prism_turret',
+    name: 'Solar Prism Turret',
+    baseHp: 112,
+    baseShieldHp: 35,
+    speedY: 64,
+    radius: 22,
+    trooperDamage: 2,
+    heroDamage: 24,
+    scrapReward: 22,
+    score: 165,
+    primaryColor: '#f59e0b',
+    accentColor: '#fde047',
+  },
+  vault_guardian_mech: {
+    kind: 'vault_guardian_mech',
+    name: 'Vault Guardian Mech',
+    baseHp: 185,
+    baseShieldHp: 120,
+    speedY: 48,
+    radius: 30,
+    trooperDamage: 3,
+    heroDamage: 26,
+    scrapReward: 34,
+    score: 240,
+    primaryColor: '#d97706',
+    accentColor: '#e879f9',
   },
 };
 
@@ -357,11 +400,11 @@ export interface NodeEncounterProfile {
   timeline: ZoneTimelineEvent[];
 }
 
-/** Smooth enemy HP / pressure scaling across Depth 1..10 and Overdrive Sectors 2+. */
+/** Smooth enemy HP / pressure scaling across Depth 1..8 and Acts 2+ / Endless. */
 export function getDepthDifficultyScale(depth: number, sector: number): number {
-  const d = Math.max(1, Math.min(10, Math.round(depth)));
+  const d = Math.max(1, Math.min(8, Math.round(depth)));
   const s = Math.max(1, Math.round(sector));
-  return Number(((0.82 + (d - 1) * 0.16) * Math.pow(1.65, s - 1)).toFixed(2));
+  return Number(((0.82 + (d - 1) * 0.16) * Math.pow(1.42, s - 1)).toFixed(2));
 }
 
 /** Builds a node-tailored encounter timeline for Highway Clash, Elite Convoy, Vault Heist, or Boss Interchange. */
@@ -370,17 +413,18 @@ export function buildNodeEncounter(
   depth: number,
   sector: number
 ): NodeEncounterProfile {
-  const d = Math.max(1, Math.min(10, Math.round(depth)));
+  const d = Math.max(1, Math.min(8, Math.round(depth)));
   const s = Math.max(1, Math.round(sector));
+  const actInfo = getActConfig(s);
+  const actTag = actInfo.shortTag;
   const diff = getDepthDifficultyScale(d, s);
-  const sectorTag = s >= 2 ? `S${s} OD` : `S${s}`;
 
   switch (kind) {
     case 'elite_convoy':
       return {
         kind,
-        title: `${sectorTag} D${d} · ELITE CONVOY`,
-        durationSeconds: 78,
+        title: `${actTag} D${d} · ELITE CONVOY`,
+        durationSeconds: 64,
         hasBoss: false,
         hasMiniBoss: true,
         difficultyMult: Number((diff * 1.18).toFixed(2)),
@@ -390,50 +434,50 @@ export function buildNodeEncounter(
           {
             atSeconds: 1.0,
             type: 'opening_gate_crate',
-            phaseLabel: `${sectorTag} D${d} · ELITE CONVOY`,
+            phaseLabel: `${actTag} D${d} · ELITE CONVOY`,
             bannerText: '☠ ELITE CONVOY',
             bannerSubtext: 'ARMORED ESCORTS · MINI-BOSS INBOUND',
             minRarity: 'uncommon',
             difficultyScale: diff * 1.05,
           },
           {
-            atSeconds: 11.0,
+            atSeconds: 10.0,
             type: 'shielded_crate',
-            phaseLabel: `${sectorTag} D${d} · ELITE CONVOY`,
+            phaseLabel: `${actTag} D${d} · ELITE CONVOY`,
             minRarity: 'rare',
             difficultyScale: diff * 1.12,
           },
           {
-            atSeconds: 22.0,
+            atSeconds: 19.0,
             type: 'sniper_lane_pressure',
-            phaseLabel: `${sectorTag} D${d} · ELITE CONVOY`,
+            phaseLabel: `${actTag} D${d} · ELITE CONVOY`,
             difficultyScale: diff * 1.18,
           },
           {
-            atSeconds: 32.0,
+            atSeconds: 28.0,
             type: 'barrel_ambush',
-            phaseLabel: `${sectorTag} D${d} · ELITE CONVOY`,
+            phaseLabel: `${actTag} D${d} · ELITE CONVOY`,
             difficultyScale: diff * 1.22,
           },
           {
-            atSeconds: 42.0,
+            atSeconds: 36.0,
             type: 'escalation_gauntlet',
-            phaseLabel: `${sectorTag} D${d} · ELITE CONVOY`,
+            phaseLabel: `${actTag} D${d} · ELITE CONVOY`,
             minRarity: 'rare',
             difficultyScale: diff * 1.26,
           },
           {
-            atSeconds: 52.0,
+            atSeconds: 45.0,
             type: 'mini_boss_wave',
-            phaseLabel: `${sectorTag} D${d} · ENFORCER INTERCEPT`,
+            phaseLabel: `${actTag} D${d} · ENFORCER INTERCEPT`,
             bannerText: '⚠ ENFORCER DREADNOUGHT',
             bannerSubtext: 'DESTROY FOR ELITE REWARD DRAFT',
             difficultyScale: diff * 1.32,
           },
           {
-            atSeconds: 66.0,
+            atSeconds: 56.0,
             type: 'swarm_and_gate',
-            phaseLabel: `${sectorTag} D${d} · FINAL ESCORT`,
+            phaseLabel: `${actTag} D${d} · FINAL ESCORT`,
             difficultyScale: diff * 1.25,
           },
         ],
@@ -442,8 +486,8 @@ export function buildNodeEncounter(
     case 'vault_heist':
       return {
         kind,
-        title: `${sectorTag} D${d} · VAULT HEIST`,
-        durationSeconds: 46,
+        title: `${actTag} D${d} · VAULT HEIST`,
+        durationSeconds: 40,
         hasBoss: false,
         hasMiniBoss: false,
         difficultyMult: Number((diff * 0.85).toFixed(2)),
@@ -453,45 +497,45 @@ export function buildNodeEncounter(
           {
             atSeconds: 1.0,
             type: 'opening_gate_crate',
-            phaseLabel: `${sectorTag} D${d} · VAULT HEIST`,
+            phaseLabel: `${actTag} D${d} · VAULT HEIST`,
             bannerText: '💎 VAULT HEIST',
             bannerSubtext: 'CRACK VAULTS · MELT THE LOOT-SPEEDER!',
             minRarity: 'uncommon',
             difficultyScale: diff * 0.82,
           },
           {
-            atSeconds: 9.0,
+            atSeconds: 8.0,
             type: 'shielded_crate',
-            phaseLabel: `${sectorTag} D${d} · VAULT HEIST`,
+            phaseLabel: `${actTag} D${d} · VAULT HEIST`,
             minRarity: 'rare',
             difficultyScale: diff * 0.88,
           },
           {
-            atSeconds: 17.0,
+            atSeconds: 15.0,
             type: 'vault_heist',
-            phaseLabel: `${sectorTag} D${d} · VAULT HEIST`,
+            phaseLabel: `${actTag} D${d} · VAULT HEIST`,
             minRarity: 'rare',
             difficultyScale: diff * 0.9,
           },
           {
-            atSeconds: 25.0,
+            atSeconds: 22.0,
             type: 'loot_speeder',
-            phaseLabel: `${sectorTag} D${d} · LOOT-SPEEDER!`,
+            phaseLabel: `${actTag} D${d} · LOOT-SPEEDER!`,
             bannerText: '⚡ OUTRUN LOOT-SPEEDER!',
             bannerSubtext: 'MELT IT BEFORE EXIT FOR A LOOT FOUNTAIN',
             difficultyScale: diff * 0.92,
           },
           {
-            atSeconds: 34.0,
+            atSeconds: 30.0,
             type: 'shielded_crate',
-            phaseLabel: `${sectorTag} D${d} · VAULT HEIST`,
+            phaseLabel: `${actTag} D${d} · VAULT HEIST`,
             minRarity: 'rare',
             difficultyScale: diff * 0.95,
           },
           {
-            atSeconds: 40.0,
+            atSeconds: 35.0,
             type: 'vault_heist',
-            phaseLabel: `${sectorTag} D${d} · FINAL VAULT`,
+            phaseLabel: `${actTag} D${d} · FINAL VAULT`,
             minRarity: 'rare',
             difficultyScale: diff * 0.95,
           },
@@ -501,8 +545,8 @@ export function buildNodeEncounter(
     case 'boss_interchange':
       return {
         kind,
-        title: `${sectorTag} · BOSS INTERCHANGE`,
-        durationSeconds: 20,
+        title: `${actTag} · BOSS INTERCHANGE`,
+        durationSeconds: 16,
         hasBoss: true,
         hasMiniBoss: false,
         difficultyMult: Number((diff * 1.15).toFixed(2)),
@@ -512,24 +556,24 @@ export function buildNodeEncounter(
           {
             atSeconds: 1.0,
             type: 'opening_gate_crate',
-            phaseLabel: `${sectorTag} · BOSS APPROACH`,
-            bannerText: `⚠ SECTOR ${s} INTERCHANGE`,
-            bannerSubtext: 'POWER UP — WAR-RIG INBOUND IN 18S',
+            phaseLabel: `${actTag} · BOSS APPROACH`,
+            bannerText: `⚠ ACT ${s} INTERCHANGE`,
+            bannerSubtext: `POWER UP — ${actInfo.config.bossShortName} INBOUND IN 14S`,
             minRarity: 'rare',
             difficultyScale: diff * 0.95,
           },
           {
-            atSeconds: 9.0,
+            atSeconds: 8.0,
             type: 'fork_choice',
-            phaseLabel: `${sectorTag} · BOSS APPROACH`,
+            phaseLabel: `${actTag} · BOSS APPROACH`,
             difficultyScale: diff * 1.0,
           },
           {
-            atSeconds: 18.0,
+            atSeconds: 15.0,
             type: 'sector_boss',
-            phaseLabel: `${sectorTag} · OUTRUN WAR-RIG`,
-            bannerText: s >= 2 ? `⚠ OVERDRIVE WAR-RIG MK-${s + 3}` : '⚠ SECTOR BOSS: OUTRUN WAR-RIG',
-            bannerSubtext: 'BREAK TURRETS & ARMOR PODS TO EXPOSE CRIT CORES',
+            phaseLabel: `${actTag} · ${actInfo.config.bossShortName}`,
+            bannerText: `⚠ ACT ${s} BOSS: ${actInfo.config.bossShortName}`,
+            bannerSubtext: actInfo.config.bossSubtitle,
             difficultyScale: diff * 1.25,
           },
         ],
@@ -539,8 +583,8 @@ export function buildNodeEncounter(
     default:
       return {
         kind: 'highway_clash',
-        title: `${sectorTag} D${d} · HIGHWAY CLASH`,
-        durationSeconds: 64,
+        title: `${actTag} D${d} · HIGHWAY CLASH`,
+        durationSeconds: 56,
         hasBoss: false,
         hasMiniBoss: false,
         difficultyMult: diff,
@@ -550,47 +594,47 @@ export function buildNodeEncounter(
           {
             atSeconds: 1.0,
             type: 'opening_gate_crate',
-            phaseLabel: `${sectorTag} D${d} · HIGHWAY CLASH`,
-            bannerText: `SECTOR ${String(s).padStart(2, '0')} · DEPTH ${d}`,
+            phaseLabel: `${actTag} D${d} · HIGHWAY CLASH`,
+            bannerText: `ACT ${s} · ${actInfo.config.name.toUpperCase()}`,
             bannerSubtext: 'SLIDE · FLIP RED GATES GREEN · CRACK CRATES',
             minRarity: 'uncommon',
             difficultyScale: diff * 0.9,
           },
           {
-            atSeconds: 10.0,
+            atSeconds: 9.0,
             type: 'swarm_and_gate',
-            phaseLabel: `${sectorTag} D${d} · HIGHWAY CLASH`,
+            phaseLabel: `${actTag} D${d} · HIGHWAY CLASH`,
             difficultyScale: diff * 0.95,
           },
           {
-            atSeconds: 19.0,
+            atSeconds: 17.0,
             type: 'barrel_ambush',
-            phaseLabel: `${sectorTag} D${d} · HIGHWAY CLASH`,
+            phaseLabel: `${actTag} D${d} · HIGHWAY CLASH`,
             difficultyScale: diff * 1.0,
           },
           {
-            atSeconds: 29.0,
+            atSeconds: 25.0,
             type: 'fork_choice',
-            phaseLabel: `${sectorTag} D${d} · HIGHWAY CLASH`,
+            phaseLabel: `${actTag} D${d} · HIGHWAY CLASH`,
             difficultyScale: diff * 1.04,
           },
           {
-            atSeconds: 38.0,
+            atSeconds: 33.0,
             type: 'shielded_crate',
-            phaseLabel: `${sectorTag} D${d} · HIGHWAY CLASH`,
+            phaseLabel: `${actTag} D${d} · HIGHWAY CLASH`,
             minRarity: 'rare',
             difficultyScale: diff * 1.08,
           },
           {
-            atSeconds: 48.0,
+            atSeconds: 42.0,
             type: d >= 4 ? 'multiplier_gamble' : 'sniper_lane_pressure',
-            phaseLabel: `${sectorTag} D${d} · HIGHWAY CLASH`,
+            phaseLabel: `${actTag} D${d} · HIGHWAY CLASH`,
             difficultyScale: diff * 1.12,
           },
           {
-            atSeconds: 56.0,
+            atSeconds: 49.0,
             type: 'vault_heist',
-            phaseLabel: `${sectorTag} D${d} · FINAL STRETCH`,
+            phaseLabel: `${actTag} D${d} · FINAL STRETCH`,
             difficultyScale: diff * 1.15,
           },
         ],
@@ -643,7 +687,7 @@ export interface WaveDensityProfile {
   overchargedChance: number;
 }
 
-/** Explicit Enemy Level derived from sector, depth, node kind, and optional wave offset. */
+/** Explicit Enemy Level derived from act/sector, depth (1..8), node kind, and optional wave offset. */
 export function getEnemyLevel(
   depth: number,
   sector: number,
@@ -651,8 +695,8 @@ export function getEnemyLevel(
   offset = 0
 ): number {
   const s = Math.max(1, Math.round(sector));
-  const d = Math.max(1, Math.min(10, Math.round(depth)));
-  const base = (s - 1) * 10 + d;
+  const d = Math.max(1, Math.min(8, Math.round(depth)));
+  const base = (s - 1) * 8 + d;
   const nodeOffset =
     nodeKind === 'vault_heist'
       ? -1
@@ -664,23 +708,32 @@ export function getEnemyLevel(
 
 /** Visual silhouette/threat tier from Enemy Level. */
 export function getEnemyTier(level: number): EnemyTier {
-  if (level <= 3) return 'standard';
-  if (level <= 7) return 'armored';
-  if (level <= 12) return 'overcharged';
+  if (level <= 4) return 'standard';
+  if (level <= 10) return 'armored';
+  if (level <= 17) return 'overcharged';
   return 'apex';
 }
 
-/** Smooth 3-phase level multiplier (faster S1 D1–5 ramp, smooth S1 D6–10 taper, steady S2+ OD taper). */
+/**
+ * Smooth 4-phase level multiplier across the 3-Act Campaign + Endless:
+ * - Lv.1–4 (earlySteps): rateS1
+ * - Lv.5–8 (lateSteps): (rateS1 + rateS2) / 2
+ * - Lv.9–16 (act2Steps): rateS2
+ * - Lv.17+ (act3PlusSteps): min(rateS2, 1.085) so Act 3 & Endless never turn spongy
+ */
 export function getEnemyLevelHpMult(level: number, rateS1: number, rateS2: number): number {
   const lv = Math.max(1, level);
-  const earlySteps = Math.min(4, Math.max(0, lv - 1));
-  const lateS1Steps = Math.min(5, Math.max(0, lv - 5));
-  const odSteps = Math.max(0, lv - 10);
+  const earlySteps = Math.min(3, Math.max(0, lv - 1));
+  const lateSteps = Math.min(4, Math.max(0, lv - 4));
+  const act2Steps = Math.min(8, Math.max(0, lv - 8));
+  const act3PlusSteps = Math.max(0, lv - 16);
   const midRate = (rateS1 + rateS2) / 2;
+  const act3Rate = Math.min(rateS2, 1.085);
   return (
     Math.pow(rateS1, earlySteps) *
-    Math.pow(midRate, lateS1Steps) *
-    Math.pow(rateS2, odSteps)
+    Math.pow(midRate, lateSteps) *
+    Math.pow(rateS2, act2Steps) *
+    Math.pow(act3Rate, act3PlusSteps)
   );
 }
 
@@ -719,6 +772,24 @@ export function getEnemyStatsForLevel(
       hpRateS1 = 1.48;
       hpRateS2 = 1.13;
       break;
+    case 'shield_pylon_drone':
+      hpBase = 62;
+      shieldBase = 45;
+      hpRateS1 = 1.38;
+      hpRateS2 = 1.13;
+      break;
+    case 'solar_prism_turret':
+      hpBase = 112;
+      shieldBase = 35;
+      hpRateS1 = 1.42;
+      hpRateS2 = 1.13;
+      break;
+    case 'vault_guardian_mech':
+      hpBase = 185;
+      shieldBase = 120;
+      hpRateS1 = 1.46;
+      hpRateS2 = 1.13;
+      break;
     case 'mini_boss':
       hpBase = 1350;
       shieldBase = 420;
@@ -752,35 +823,45 @@ export function getEnemyStatsForLevel(
 /** Smooth target DPS baseline for hybrid Gate/Crate scaling and Boss HP tuning. */
 export function getExpectedDepthDps(depth: number, sector: number): number {
   const s = Math.max(1, Math.round(sector));
-  const d = Math.max(1, Math.min(10, Math.round(depth)));
-  const lv = (s - 1) * 10 + d;
+  const d = Math.max(1, Math.min(8, Math.round(depth)));
+  const lv = (s - 1) * 8 + d;
   return Math.round(240 * getEnemyLevelHpMult(lv, 1.54, 1.13));
 }
 
-/** Deterministic Sector Boss HP split targeting ~19-24s for an average Depth 10 build. */
+/** Deterministic Act Boss HP/shield split targeting ~19-24s for an average Depth 8 build. */
 export function getSectorBossHpForSector(sector: number): {
   totalHp: number;
   hullHp: number;
   turretHp: number;
   armorHp: number;
   coreHp: number;
+  shieldHp: number;
   laserDamage: number;
   level: number;
 } {
   const s = Math.max(1, Math.round(sector));
-  const totalHp = Math.round(getExpectedDepthDps(10, s) * 19);
+  const actInfo = getActConfig(s);
+  const mult =
+    actInfo.config.bossKind === 'helios_zero'
+      ? 24
+      : actInfo.config.bossKind === 'aegis_carrier'
+        ? 21
+        : 19;
+  const totalHp = Math.round(getExpectedDepthDps(8, s) * mult);
   const hullHp = Math.round(totalHp * 0.38);
   const turretHp = Math.round(totalHp * 0.12);
   const armorHp = Math.round(totalHp * 0.16);
   const coreHp = Math.max(1, totalHp - hullHp - turretHp * 2 - armorHp);
+  const shieldHp = actInfo.config.bossKind === 'aegis_carrier' ? Math.round(totalHp * 0.24) : 0;
   return {
     totalHp,
     hullHp,
     turretHp,
     armorHp,
     coreHp,
-    laserDamage: Math.round(24 * (1 + (s - 1) * 0.35)),
-    level: s * 10,
+    shieldHp,
+    laserDamage: Math.round(24 * (1 + (s - 1) * 0.28)),
+    level: s * 8,
   };
 }
 

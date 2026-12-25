@@ -169,6 +169,14 @@
                 <button type="button" class="rarity-pill" data-rarity="epic">EPIC</button>
                 <button type="button" class="rarity-pill" data-rarity="legendary">LEG</button>
               </div>
+              <div class="debug-element-bar" id="debug-element-bar" role="radiogroup" aria-label="Weapon element">
+                <button type="button" class="elem-pill is-active" data-element="auto">AUTO</button>
+                <button type="button" class="elem-pill" data-element="none">KIN</button>
+                <button type="button" class="elem-pill" data-element="cryo">❄</button>
+                <button type="button" class="elem-pill" data-element="shock">⚡</button>
+                <button type="button" class="elem-pill" data-element="plasma">🔥</button>
+                <button type="button" class="elem-pill" data-element="corrosive">☣</button>
+              </div>
               <div class="debug-btn-grid debug-grid-2">
                 <button type="button" class="debug-btn" data-spawn-weapon="pulse_repeater">Pulse</button>
                 <button type="button" class="debug-btn" data-spawn-weapon="prism_scattergun">Scatter</button>
@@ -180,10 +188,38 @@
               <button type="button" class="debug-btn debug-btn-orange" id="btn-dbg-drop-weapon">
                 Drop Selected on Lane
               </button>
+              <div class="debug-btn-grid debug-grid-2">
+                <button type="button" class="debug-btn debug-btn-cyan" id="btn-dbg-infuse-gun">Infuse Active Gun</button>
+                <button type="button" class="debug-btn debug-btn-orange" id="btn-dbg-elem-barrel">Spawn Elem Barrel</button>
+              </div>
               <label class="debug-check-row">
                 <input type="checkbox" id="dbg-check-unlock-weapons" />
                 <span>DEV: Unlock All Expansion Gear</span>
               </label>
+            </div>
+
+            <div class="debug-section">
+              <div class="debug-section-label">PHASE 3 · 3-ACT &amp; BOSSES</div>
+              <div class="debug-btn-grid debug-grid-4">
+                <button type="button" class="debug-btn debug-btn-cyan" data-dbg-jump-act="1">Act 1</button>
+                <button type="button" class="debug-btn debug-btn-teal" data-dbg-jump-act="2">Act 2</button>
+                <button type="button" class="debug-btn debug-btn-gold" data-dbg-jump-act="3">Act 3</button>
+                <button type="button" class="debug-btn debug-btn-magenta" data-dbg-jump-act="4">Act 4 OD</button>
+              </div>
+              <div class="debug-btn-grid debug-grid-3">
+                <button type="button" class="debug-btn debug-btn-magenta" id="btn-dbg-boss-act1">War-Rig</button>
+                <button type="button" class="debug-btn debug-btn-teal" id="btn-dbg-boss-act2">Aegis Carrier</button>
+                <button type="button" class="debug-btn debug-btn-gold" id="btn-dbg-helios-p1">HELIOS P1</button>
+                <button type="button" class="debug-btn debug-btn-gold" id="btn-dbg-helios-p2">HELIOS P2</button>
+                <button type="button" class="debug-btn debug-btn-gold" id="btn-dbg-helios-p3">HELIOS P3</button>
+                <button type="button" class="debug-btn debug-btn-orange" id="btn-dbg-victory-modal">Victory Modal</button>
+              </div>
+              <div class="debug-btn-grid debug-grid-2">
+                <button type="button" class="debug-btn debug-btn-teal" data-dbg-biome-enemy="shield_pylon_drone">Pylon Drone</button>
+                <button type="button" class="debug-btn debug-btn-gold" data-dbg-biome-enemy="solar_prism_turret">Prism Turret</button>
+                <button type="button" class="debug-btn debug-btn-gold" data-dbg-biome-enemy="vault_guardian_mech">Vault Mech</button>
+                <button type="button" class="debug-btn debug-btn-cyan" data-dbg-biome-enemy="orbital_strike">Orbit Strike</button>
+              </div>
             </div>
 
             <div class="debug-section">
@@ -211,10 +247,10 @@
             <div class="debug-section">
               <div class="debug-section-label">BALANCE PLAYTEST PRESETS</div>
               <div class="debug-btn-grid debug-grid-2">
-                <button type="button" class="debug-btn debug-btn-cyan" data-balance-preset="d1">D1 Start (Lv.1)</button>
-                <button type="button" class="debug-btn" data-balance-preset="d5">D5 Mid (Lv.5)</button>
-                <button type="button" class="debug-btn debug-btn-orange" data-balance-preset="d10_boss">D10 Boss (Lv.10)</button>
-                <button type="button" class="debug-btn debug-btn-magenta" data-balance-preset="s2_d5">S2 OD (Lv.15)</button>
+                <button type="button" class="debug-btn debug-btn-cyan" data-balance-preset="d1">A1 D1 (Lv.1)</button>
+                <button type="button" class="debug-btn debug-btn-magenta" data-balance-preset="d5">A1 Boss (Lv.8)</button>
+                <button type="button" class="debug-btn debug-btn-teal" data-balance-preset="d10_boss">A2 Orbit (Lv.12)</button>
+                <button type="button" class="debug-btn debug-btn-gold" data-balance-preset="s2_d5">A3 Solar (Lv.20)</button>
               </div>
             </div>
 
@@ -229,18 +265,19 @@
                   type="range"
                   id="dbg-slider-depth"
                   min="1"
-                  max="10"
+                  max="8"
                   step="1"
                   value="1"
                 />
               </label>
               <div class="debug-select-row">
                 <label class="debug-select-wrap">
-                  <span>Sector</span>
+                  <span>Act</span>
                   <select id="dbg-select-sector" class="debug-select">
-                    <option value="1" selected>Sector 1</option>
-                    <option value="2">Sector 2</option>
-                    <option value="3">Sector 3</option>
+                    <option value="1" selected>Act 1 (Skyway)</option>
+                    <option value="2">Act 2 (Orbital)</option>
+                    <option value="3">Act 3 (Solar Vault)</option>
+                    <option value="4">Act 4 (Endless)</option>
                   </select>
                 </label>
                 <label class="debug-select-wrap">
@@ -419,7 +456,7 @@
         <section class="overlay" id="overlay-start">
           <div class="overlay-card start-card">
             <div class="brand-emblem">
-              <span class="emblem-tag">LOOT LANE // PHASE 2 ROGUELITE HIGHWAY</span>
+              <span class="emblem-tag">LOOT LANE // PHASE 3 · 3-ACT CAMPAIGN</span>
               <h1 class="brand-title">LOOT LANE</h1>
               <p class="subtitle">Synthwave Outrun Tactical Slider Looter-Shooter</p>
             </div>
@@ -466,7 +503,7 @@
             <div class="btn-stack">
               <button id="btn-resume-run" class="primary-btn resume-btn hidden" type="button">
                 RESUME HIGHWAY RUN
-                <span id="resume-run-meta" class="resume-btn-meta">SECTOR 1 · DEPTH 1/10</span>
+                <span id="resume-run-meta" class="resume-btn-meta">ACT 1 · DEPTH 1/8</span>
               </button>
               <button id="btn-start" class="primary-btn" type="button">
                 NEW HIGHWAY RUN
@@ -486,13 +523,13 @@
           </div>
         </section>
 
-        <!-- Neon GPS Route Map Overlay (P2-2) -->
-        <section class="overlay map-overlay hidden" id="overlay-map" aria-label="Neon GPS Route Map">
+        <!-- Neon GPS Route Map Overlay (P2-2 / P3-7) -->
+        <section class="overlay map-overlay hidden" id="overlay-map" data-act="1" data-endless="false" aria-label="Neon GPS Route Map">
           <div class="map-shell">
             <header class="map-header">
               <div class="map-title-block">
-                <span class="map-kicker" id="map-sector-label">SECTOR 01 // NEON GPS</span>
-                <span class="map-sub" id="map-progress-label">SELECT ENTRY HIGHWAY · DEPTH 0/10</span>
+                <span class="map-kicker" id="map-sector-label">ACT 1 // NEON SKYWAY</span>
+                <span class="map-sub" id="map-progress-label">SELECT ENTRY HIGHWAY · DEPTH 0/8</span>
               </div>
               <div class="hud-actions">
                 <button id="btn-map-mute" class="icon-btn" type="button" aria-label="Toggle sound">🔊</button>
@@ -549,7 +586,10 @@
               </div>
               <div class="map-loadout-bottom">
                 <div class="map-weapon-chip" id="map-weapon-chip">
-                  <span class="map-weapon-name" id="map-weapon-name">Pulse Repeater</span>
+                  <div class="map-weapon-main">
+                    <span class="map-weapon-tags" id="map-weapon-tags"></span>
+                    <span class="map-weapon-name" id="map-weapon-name">Pulse Repeater</span>
+                  </div>
                   <span class="map-weapon-dps" id="map-weapon-dps">113 DPS</span>
                 </div>
                 <div class="map-slots-mini" id="map-slots-mini"></div>
@@ -620,10 +660,10 @@
         <section class="overlay hidden" id="overlay-node-clear">
           <div class="overlay-card summary-card is-victory">
             <div class="summary-header">
-              <span class="summary-kicker" id="nc-kicker">SECTOR 1 · DEPTH 1 CLEARED</span>
+              <span class="summary-kicker" id="nc-kicker">ACT 1 · DEPTH 1/8 CLEARED</span>
               <h2 id="nc-title">NODE CLEARED</h2>
             </div>
-            <div class="stats-grid" id="nc-stats"></div>
+            <div class="stats-grid nc-stats-grid" id="nc-stats"></div>
             <div class="elite-draft-section hidden" id="nc-elite-draft">
               <span class="draft-kicker">ELITE CONVOY REWARD // SELECT 1</span>
               <div class="draft-choices" id="nc-elite-choices"></div>
@@ -632,27 +672,48 @@
           </div>
         </section>
 
-        <!-- Boss Interchange Clear & Boss Relic Choice Overlay (P2-3) -->
+        <!-- Boss Interchange Clear & Boss Relic Choice Overlay (P2-3 / P3-7) -->
         <section class="overlay hidden" id="overlay-boss-clear">
           <div class="overlay-card draft-card boss-clear-card">
             <div class="summary-header">
-              <span class="summary-kicker" id="bc-kicker">BOSS INTERCHANGE CLEARED</span>
+              <span class="summary-kicker" id="bc-kicker">ACT 1 BOSS DESTROYED</span>
               <h2 id="bc-title">CHOOSE A BOSS RELIC</h2>
             </div>
             <div id="bc-relic-phase">
-              <p class="draft-sub">Run-defining Overdrive tech — persists into Sector N+1</p>
+              <p class="draft-sub" id="bc-relic-sub">Run-defining Overdrive tech — persists into the next Act</p>
               <div class="draft-choices" id="bc-relic-choices"></div>
             </div>
             <div id="bc-decision-phase" class="hidden">
-              <p class="draft-sub" id="bc-relic-claimed-msg">Relic installed! Ready for the next interchange.</p>
+              <p class="draft-sub" id="bc-relic-claimed-msg">Relic installed! Ready for the next Act.</p>
               <div class="btn-stack">
                 <button id="btn-bc-next-sector" class="primary-btn" type="button">
-                  ADVANCE TO SECTOR 2 (OVERDRIVE)
+                  ADVANCE TO ACT 2: ORBITAL CAUSEWAY
                 </button>
                 <button id="btn-bc-extract" class="secondary-btn" type="button">
                   EXTRACT &amp; BANK RUN
                 </button>
               </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Campaign Victory Climax Overlay (P3-9) -->
+        <section class="overlay hidden" id="overlay-campaign-victory" aria-label="Campaign Victory">
+          <div class="overlay-card summary-card campaign-victory-card">
+            <div class="cv-corona" aria-hidden="true"></div>
+            <div class="summary-header">
+              <span class="summary-kicker cv-kicker">THE SOLAR VAULT CONQUERED</span>
+              <h2 class="cv-title">CAMPAIGN VICTORY</h2>
+              <p class="draft-sub cv-sub">HELIOS-ZERO shattered — Endless Overdrive (Act 4+) unlocked!</p>
+            </div>
+            <div class="stats-grid cv-stats-grid" id="cv-stats"></div>
+            <div class="btn-stack">
+              <button id="btn-cv-extract" class="primary-btn cv-extract-btn" type="button">
+                EXTRACT &amp; BANK VICTORY
+              </button>
+              <button id="btn-cv-endless" class="secondary-btn cv-endless-btn" type="button">
+                ENTER ENDLESS OVERDRIVE (ACT 4+)
+              </button>
             </div>
           </div>
         </section>

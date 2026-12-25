@@ -38,6 +38,7 @@ export interface SynthCoreBreakdown {
   bossesCores: number;
   scrapBonusCores: number;
   extractionBonusCores: number;
+  victoryBonusCores: number;
   midRunSiphonedCores: number;
   totalEarned: number;
 }
@@ -111,9 +112,16 @@ export function calculateSynthCorePayout(campaign: CampaignRunState): SynthCoreB
   const bossesCores = bossesDefeated * SYNTH_CORE_RATES.perBoss;
   const scrapBonusCores = Math.floor(campaign.totals.scrapEarned / 100) * SYNTH_CORE_RATES.per100Scrap;
   const extractionBonusCores = campaign.status === 'extracted' ? SYNTH_CORE_RATES.extractionBonus : 0;
+  const victoryBonusCores = campaign.status === 'victory' ? SYNTH_CORE_RATES.campaignVictoryBonus : 0;
   const midRunSiphonedCores = Math.max(0, Math.round(campaign.synthCoresEarned));
   const rawTotal =
-    nodesCores + elitesCores + bossesCores + scrapBonusCores + extractionBonusCores + midRunSiphonedCores;
+    nodesCores +
+    elitesCores +
+    bossesCores +
+    scrapBonusCores +
+    extractionBonusCores +
+    victoryBonusCores +
+    midRunSiphonedCores;
   const totalEarned = Math.max(SYNTH_CORE_RATES.minAward, rawTotal);
 
   return {
@@ -125,6 +133,7 @@ export function calculateSynthCorePayout(campaign: CampaignRunState): SynthCoreB
     bossesCores,
     scrapBonusCores,
     extractionBonusCores,
+    victoryBonusCores,
     midRunSiphonedCores,
     totalEarned,
   };

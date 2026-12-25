@@ -1,10 +1,11 @@
-import type { DroneId, PassiveAugment, WingmanId } from '../types';
+import type { DroneId, ElementId, PassiveAugment, WingmanId } from '../types';
 
 export interface WingmanConfig {
   id: WingmanId;
   name: string;
   shortName: string;
   role: string;
+  innateElement: ElementId | null;
   color: string;
   overdriveColor: string;
   description: string;
@@ -29,10 +30,11 @@ export const WINGMAN_CONFIGS: Record<WingmanId, WingmanConfig> = {
     id: 'vanguard_bruiser',
     name: 'Vanguard Bruiser',
     shortName: 'VANGUARD',
-    role: 'Scatter + Knockback Pulse',
+    role: 'Cryo Scatter + Knockback',
+    innateElement: 'cryo',
     color: '#f472b6',
     overdriveColor: '#ff2bd6',
-    description: 'Flanking scatter blasts that shove oncoming hordes back up the highway.',
+    description: 'Flanking Cryo scatter blasts that chill and shove oncoming hordes back.',
     levelStats: {
       1: {
         damage: 7.5,
@@ -43,7 +45,7 @@ export const WINGMAN_CONFIGS: Record<WingmanId, WingmanConfig> = {
         blastRadius: 0,
         vaultMult: 1.0,
         gateMult: 1.0,
-        perkText: '4-pellet knockback scatter',
+        perkText: '4-pellet Cryo knockback scatter',
       },
       2: {
         damage: 9.5,
@@ -54,7 +56,7 @@ export const WINGMAN_CONFIGS: Record<WingmanId, WingmanConfig> = {
         blastRadius: 0,
         vaultMult: 1.05,
         gateMult: 1.0,
-        perkText: '5-pellet heavy shove',
+        perkText: '5-pellet Cryo heavy shove',
       },
       3: {
         damage: 10.5,
@@ -65,7 +67,7 @@ export const WINGMAN_CONFIGS: Record<WingmanId, WingmanConfig> = {
         blastRadius: 24,
         vaultMult: 1.15,
         gateMult: 1.0,
-        perkText: 'OVERDRIVE: 7-pellet shockwave',
+        perkText: 'OVERDRIVE: 7-pellet Cryo shockwave',
       },
     },
   },
@@ -73,10 +75,11 @@ export const WINGMAN_CONFIGS: Record<WingmanId, WingmanConfig> = {
     id: 'breacher_mech',
     name: 'Breacher Mech',
     shortName: 'BREACHER',
-    role: 'Anti-Armor Micro-Missiles',
+    role: 'Corrosive Armor Missiles',
+    innateElement: 'corrosive',
     color: '#fb923c',
     overdriveColor: '#ff7b00',
-    description: 'Fires armor-cracking micro-missiles prioritizing Vault Crates & heavies.',
+    description: 'Fires Corrosive micro-missiles prioritizing Vault Crates & heavies.',
     levelStats: {
       1: {
         damage: 34,
@@ -87,7 +90,7 @@ export const WINGMAN_CONFIGS: Record<WingmanId, WingmanConfig> = {
         blastRadius: 42,
         vaultMult: 1.75,
         gateMult: 0.9,
-        perkText: '+75% Vault & Heavy armor crack',
+        perkText: '+75% Vault & Corrosive shred',
       },
       2: {
         damage: 31,
@@ -98,7 +101,7 @@ export const WINGMAN_CONFIGS: Record<WingmanId, WingmanConfig> = {
         blastRadius: 50,
         vaultMult: 2.0,
         gateMult: 0.95,
-        perkText: 'Twin homing micro-missiles',
+        perkText: 'Twin homing Corrosive missiles',
       },
       3: {
         damage: 32,
@@ -117,10 +120,11 @@ export const WINGMAN_CONFIGS: Record<WingmanId, WingmanConfig> = {
     id: 'heavy_gunner',
     name: 'Heavy Gunner',
     shortName: 'GUNNER',
-    role: 'High-ROF Gate Shredder',
+    role: 'Plasma Gate Shredder',
+    innateElement: 'plasma',
     color: '#38bdf8',
     overdriveColor: '#00f0ff',
-    description: 'Sustained suppression stream that rapidly flips red gates green.',
+    description: 'Sustained Plasma stream that burns targets and rapidly flips gates.',
     levelStats: {
       1: {
         damage: 7.8,
@@ -131,7 +135,7 @@ export const WINGMAN_CONFIGS: Record<WingmanId, WingmanConfig> = {
         blastRadius: 0,
         vaultMult: 1.0,
         gateMult: 1.55,
-        perkText: '+55% Flip-Gate shred speed',
+        perkText: '+55% Gate shred & Plasma Burn',
       },
       2: {
         damage: 12.5,
@@ -153,7 +157,7 @@ export const WINGMAN_CONFIGS: Record<WingmanId, WingmanConfig> = {
         blastRadius: 0,
         vaultMult: 1.15,
         gateMult: 2.25,
-        perkText: 'OVERDRIVE: Twin hyper-stream',
+        perkText: 'OVERDRIVE: Twin Plasma hyper-stream',
       },
     },
   },
@@ -164,6 +168,8 @@ export interface DroneConfig {
   name: string;
   shortName: string;
   role: string;
+  innateElement: ElementId | 'hero' | null;
+  elementHint: string;
   color: string;
   overdriveColor: string;
   description: string;
@@ -187,9 +193,11 @@ export const DRONE_CONFIGS: Record<DroneId, DroneConfig> = {
     name: 'Gate-Hacker Drone',
     shortName: 'HACKER',
     role: 'Auto-Zaps Flip-Gates',
+    innateElement: 'shock',
+    elementHint: '⚡ Shock chip',
     color: '#22c55e',
     overdriveColor: '#00ff88',
-    description: 'Hovers above Hero and auto-zaps nearby Flip-Gates while you clear enemies.',
+    description: 'Hovers above Hero, auto-zaps Flip-Gates, and Shock-chips nearby threats.',
     levelStats: {
       1: {
         damage: 22,
@@ -225,9 +233,11 @@ export const DRONE_CONFIGS: Record<DroneId, DroneConfig> = {
     name: 'Lock-On Sniper Drone',
     shortName: 'SNIPER',
     role: 'Priority Vault & Boss Lock',
+    innateElement: 'hero',
+    elementHint: 'Inherits Hero (+⚡ Lv.2+)',
     color: '#a855f7',
     overdriveColor: '#e879f9',
-    description: 'Auto-targets highest-HP priority threats (Vault Crates, Elites, Boss Cores).',
+    description: 'Auto-targets Vaults, Elites, and Bosses using Hero element (+Shock Lv.2+).',
     levelStats: {
       1: {
         damage: 29,
@@ -245,7 +255,7 @@ export const DRONE_CONFIGS: Record<DroneId, DroneConfig> = {
         magnetRange: 0,
         luckBonus: 0,
         scrapBonus: 0,
-        perkText: 'Armor-piercing priority rail-shot',
+        perkText: 'Armor-pierce rail + Shock pairing',
       },
       3: {
         damage: 46,
@@ -262,10 +272,12 @@ export const DRONE_CONFIGS: Record<DroneId, DroneConfig> = {
     id: 'tesla_sentinel',
     name: 'Tesla Sentinel',
     shortName: 'TESLA',
-    role: 'Close-Range Defense Zaps',
+    role: 'Shock Perimeter Zaps',
+    innateElement: 'shock',
+    elementHint: '⚡ Shock',
     color: '#06b6d4',
     overdriveColor: '#67e8f9',
-    description: 'Zaps enemies entering the danger zone around your squad to protect Troopers.',
+    description: 'Shock-zaps enemies near your squad to overload threats and protect Troopers.',
     levelStats: {
       1: {
         damage: 18,
@@ -301,9 +313,11 @@ export const DRONE_CONFIGS: Record<DroneId, DroneConfig> = {
     name: 'Magnet / Scrap Bot',
     shortName: 'MAGNET',
     role: 'Pulls Drops & Boosts Luck',
+    innateElement: 'corrosive',
+    elementHint: '☣ Corr ping Lv.2+',
     color: '#facc15',
     overdriveColor: '#ffea00',
-    description: 'Pulls scrap across lanes, boosts Loot Luck, and increases auto-salvage payouts.',
+    description: 'Pulls scrap across lanes, boosts Loot Luck, and pings Corrosive at Lv.2+.',
     levelStats: {
       1: {
         damage: 16,
@@ -321,7 +335,7 @@ export const DRONE_CONFIGS: Record<DroneId, DroneConfig> = {
         magnetRange: 270,
         luckBonus: 0.28,
         scrapBonus: 0.45,
-        perkText: 'Wide lane pull +28% Loot Luck',
+        perkText: 'Wide pull +28% Luck + Corr ping',
       },
       3: {
         damage: 37,
