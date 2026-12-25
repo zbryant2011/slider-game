@@ -439,7 +439,11 @@ function boot(): void {
     const meta = RARITY_TABLE[hud.weapon.rarity];
 
     // Top bar: Phase, Timer, Progress / Boss HP, Scrap
-    hudPhaseLabel.textContent = hud.phaseLabel;
+    const sectorTag = hud.sector >= 2 ? `S${hud.sector} OD` : `S${hud.sector}`;
+    const nodeShort = MAP_NODE_META[hud.nodeKind].shortLabel;
+    hudPhaseLabel.textContent = hud.bossActive
+      ? `${sectorTag} · BOSS LV.${hud.sector * 10}`
+      : `${sectorTag} D${hud.depth} · LV.${hud.enemyLevel} · ${nodeShort}`;
     hudTimerVal.textContent = formatTime(hud.elapsedSeconds);
     hudScrapVal.textContent = Math.floor(hud.runScrap).toLocaleString();
 
