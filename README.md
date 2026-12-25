@@ -1,5 +1,7 @@
 # Loot Lane — Tactical Slider Looter-Shooter
 
+**Play live on your phone or browser:** https://zbryant2011.github.io/slider-game/
+
 An open-source mobile-first arcade slider shooter with **RPG loot tiers, random weapon affixes, shootable upgrade gates, destructible loot crates, floating damage numbers, and wave bosses** — zero microtransactions.
 
 ## Tech Stack
