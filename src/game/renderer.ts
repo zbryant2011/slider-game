@@ -1,4 +1,4 @@
-import { bumpRarity } from './loot';
+import { bumpRarity, isAutoScrapWeapon } from './loot';
 import {
   getLaneCenter,
   getLaneLeft,
@@ -34,6 +34,7 @@ import type {
   ShieldBarrier,
   SniperBeam,
   SquadDisplayUnit,
+  Weapon,
   WeaponArchetypeId,
   WingmanSlot,
 } from './types';
@@ -1342,7 +1343,7 @@ export class SynthwaveRenderer {
       if (drop.kind === 'scrap') {
         this.drawScrapDrop(ctx, drop, state.time);
       } else {
-        this.drawWeaponDrop(ctx, drop, state.weapon.dps, state.time);
+        this.drawWeaponDrop(ctx, drop, state.weapon.dps, state.scrapMult, state.time);
       }
     }
   }
@@ -1383,14 +1384,217 @@ export class SynthwaveRenderer {
     ctx.restore();
   }
 
+  private drawSparkleStar(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    outerR: number,
+    color: string,
+  ): void {
+    const innerR = outerR * 0.3;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const r = i % 2 === 0 ? outerR : innerR;
+      const angle = (i * Math.PI) / 4;
+      const px = cx + Math.cos(angle) * r;
+      const py = cy + Math.sin(angle) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  private drawAutoScrapWeaponDrop(
+    ctx: CanvasRenderingContext2D,
+    drop: LootDrop,
+    weapon: Weapon,
+    equippedDps: number,
+    effectiveScrap: number,
+    time: number,
+  ): void {
+    const pulse = 0.8 + 0.2 * Math.sin(time * 7 + drop.pulse);
+    const beamH = 175;
+    const beamW = 30;
+
+    ctx.save();
+
+    // Radiant golden light pillar (distinct bright coin gold vs Legendary orange)
+    const beamGrad = ctx.createLinearGradient(drop.x, drop.y, drop.x, drop.y - beamH);
+    beamGrad.addColorStop(0, 'rgba(253, 224, 71, 0.92)');
+    beamGrad.addColorStop(0.5, 'rgba(250, 204, 21, 0.42)');
+    beamGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.moveTo(drop.x - beamW * 0.55, drop.y);
+    ctx.lineTo(drop.x - beamW * 0.22, drop.y - beamH);
+    ctx.lineTo(drop.x + beamW * 0.22, drop.y - beamH);
+    ctx.lineTo(drop.x + beamW * 0.55, drop.y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Bright white-gold central core pillar
+    const coreGrad = ctx.createLinearGradient(drop.x, drop.y, drop.x, drop.y - beamH * 0.88);
+    coreGrad.addColorStop(0, 'rgba(255, 255, 240, 0.95)');
+    coreGrad.addColorStop(0.45, 'rgba(253, 224, 71, 0.65)');
+    coreGrad.addColorStop(1, 'rgba(255, 255, 240, 0)');
+    ctx.fillStyle = coreGrad;
+    ctx.fillRect(drop.x - 2.75, drop.y - beamH * 0.88, 5.5, beamH * 0.88);
+
+    // Rising golden sparkle motes inside the beam
+    for (let k = 0; k < 5; k++) {
+      const progress = ((time * 58 + drop.id * 23 + k * 35) % beamH) / beamH;
+      const sy = drop.y - progress * beamH;
+      const sway = Math.sin(time * 4.5 + k * 1.9 + drop.id) * (8 - progress * 3);
+      const twinkle = 0.55 + 0.45 * Math.sin(time * 10 + k * 2.3);
+      const starR = (2.6 + (k % 2) * 1.4) * twinkle * (1 - progress * 0.45);
+      ctx.globalAlpha = Math.max(0.15, (1 - progress) * 0.95);
+      this.drawSparkleStar(ctx, drop.x + sway, sy, starR, k % 2 === 0 ? '#fef9c3' : '#fde047');
+    }
+    ctx.globalAlpha = 1;
+
+    // Golden ground halo + crisp outer ring
+    ctx.fillStyle = `rgba(250, 204, 21, ${(0.34 * pulse).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(drop.x, drop.y + 4, 24 * pulse, 11 * pulse, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Shining gold coin medallion (replaces gun silhouette)
+    const coinGrad = ctx.createRadialGradient(drop.x - 5, drop.y - 5, 2, drop.x, drop.y, 17);
+    coinGrad.addColorStop(0, '#fef9c3');
+    coinGrad.addColorStop(0.55, '#facc15');
+    coinGrad.addColorStop(1, '#d97706');
+    ctx.fillStyle = coinGrad;
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(drop.x, drop.y, 17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner embossed coin rim
+    ctx.strokeStyle = 'rgba(120, 53, 15, 0.65)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(drop.x, drop.y, 12.8, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Upper-left specular glint arc
+    ctx.strokeStyle = '#fef9c3';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(drop.x, drop.y, 14.5, Math.PI * 1.08, Math.PI * 1.48);
+    ctx.stroke();
+
+    // Bold dark-bronze $ emblem
+    ctx.fillStyle = '#451a03';
+    ctx.font = `900 18px ${FONT_DISPLAY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('$', drop.x, drop.y + 0.8);
+
+    // 3 orbiting 4-point twinkle sparkles around the medallion
+    for (let k = 0; k < 3; k++) {
+      const ang = time * 2.2 + k * ((Math.PI * 2) / 3) + drop.pulse;
+      const sx = drop.x + Math.cos(ang) * 21;
+      const sy = drop.y + Math.sin(ang) * 21;
+      const tw = 0.5 + 0.5 * Math.sin(time * 9 + k * 2.1);
+      this.drawSparkleStar(ctx, sx, sy, 3.2 + tw * 2.2, '#fef9c3');
+    }
+
+    // Golden cash sign card clamped cleanly inside the highway
+    const cardW = 136;
+    const cardH = 58;
+    const cardX = Math.max(
+      ROAD_LEFT + 6,
+      Math.min(ROAD_RIGHT - cardW - 6, drop.x - cardW / 2),
+    );
+    const cardY = drop.y - cardH - 24;
+
+    // Warm dark-gold card background with diagonal animated gold shimmer
+    ctx.save();
+    this.roundRect(ctx, cardX, cardY, cardW, cardH, 6);
+    ctx.fillStyle = 'rgba(32, 20, 4, 0.94)';
+    ctx.fill();
+    ctx.clip();
+
+    const shimmerOffset = ((time * 95 + drop.id * 40) % (cardW + 90)) - 45;
+    const shimmerGrad = ctx.createLinearGradient(
+      cardX + shimmerOffset - 24,
+      cardY,
+      cardX + shimmerOffset + 24,
+      cardY + cardH,
+    );
+    shimmerGrad.addColorStop(0, 'rgba(254, 240, 138, 0)');
+    shimmerGrad.addColorStop(0.5, 'rgba(254, 240, 138, 0.2)');
+    shimmerGrad.addColorStop(1, 'rgba(254, 240, 138, 0)');
+    ctx.fillStyle = shimmerGrad;
+    ctx.fillRect(cardX, cardY, cardW, cardH);
+
+    // Solid left gold accent bar
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(cardX, cardY, 4, cardH);
+    ctx.restore();
+
+    // Gleaming bright gold card border
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 2;
+    this.roundRect(ctx, cardX, cardY, cardW, cardH, 6);
+    ctx.stroke();
+
+    // Line 1: $ AUTO-SCRAP (left) / $$$ (right)
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.font = `900 9.5px ${FONT_MONO}`;
+    ctx.fillStyle = '#fde047';
+    ctx.fillText('$ AUTO-SCRAP', cardX + 9, cardY + 5);
+
+    ctx.textAlign = 'right';
+    ctx.font = `900 9px ${FONT_MONO}`;
+    ctx.fillStyle = '#facc15';
+    ctx.fillText('$$$', cardX + cardW - 7, cardY + 5.5);
+
+    // Line 2: +XX RUN SCRAP
+    ctx.textAlign = 'left';
+    ctx.font = `900 11px ${FONT_DISPLAY}`;
+    ctx.fillStyle = '#fef08a';
+    ctx.fillText(`+${effectiveScrap} RUN SCRAP`, cardX + 9, cardY + 18);
+
+    // Line 3: Dropped item summary & DPS loss %
+    const lossPct = equippedDps > 0 ? Math.round(((equippedDps - weapon.dps) / equippedDps) * 100) : 0;
+    const rarityShort = RARITY_TABLE[weapon.rarity].label.slice(0, 4);
+    const shortLabel = weapon.shortName.length > 7 ? weapon.shortName.slice(0, 7) : weapon.shortName;
+    ctx.font = `700 8px ${FONT_MONO}`;
+    ctx.fillStyle = 'rgba(253, 224, 71, 0.75)';
+    ctx.fillText(`[${rarityShort}] ${shortLabel} · -${lossPct}%`, cardX + 9, cardY + 33);
+
+    // Line 4: Explicit cash-out hint
+    ctx.font = `800 8px ${FONT_MONO}`;
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillText('TOUCH OR PASS = CASH', cardX + 9, cardY + 45);
+
+    ctx.restore();
+  }
+
   private drawWeaponDrop(
     ctx: CanvasRenderingContext2D,
     drop: LootDrop,
     equippedDps: number,
+    scrapMult: number,
     time: number,
   ): void {
     const weapon = drop.weapon;
     if (!weapon) return;
+
+    const effectiveScrap = Math.max(1, Math.round(drop.scrapAmount * scrapMult));
+    if (isAutoScrapWeapon(weapon.dps, equippedDps)) {
+      this.drawAutoScrapWeaponDrop(ctx, drop, weapon, equippedDps, effectiveScrap, time);
+      return;
+    }
 
     const meta = RARITY_TABLE[drop.rarity];
     const pulse = 0.78 + 0.22 * Math.sin(time * 6 + drop.pulse);
@@ -1438,11 +1642,11 @@ export class SynthwaveRenderer {
     ctx.fill();
     ctx.stroke();
 
-    // Distinct stylized mini-silhouette for each of the 4 weapon archetypes
+    // Distinct stylized mini-silhouette for each weapon archetype
     this.drawWeaponMiniSilhouette(ctx, weapon.archetype, drop.x, drop.y, meta.color);
 
     // Compact dark floating loot info card clamped neatly inside highway
-    const cardW = 128;
+    const cardW = 134;
     const hasTags = weapon.tagBadges.length > 0;
     const cardH = hasTags ? 56 : 44;
     const cardX = Math.max(
@@ -1486,18 +1690,19 @@ export class SynthwaveRenderer {
       nextY += 12;
     }
 
-    // Line 3: DPS comparison arrow
+    // Line 3: DPS comparison arrow with % delta (green upgrade, warm amber within-20% swap)
     const diff = Math.round(weapon.dps - equippedDps);
+    const pct = equippedDps > 0 ? Math.round((diff / equippedDps) * 100) : 0;
     const isUpgrade = diff >= 0;
-    const diffStr = isUpgrade ? `▲ +${diff} DPS` : `▼ ${diff} DPS`;
-    ctx.font = `900 9.5px ${FONT_MONO}`;
-    ctx.fillStyle = isUpgrade ? '#4ade80' : '#fb7185';
+    const diffStr = isUpgrade ? `▲ +${diff} DPS (+${pct}%)` : `▼ ${diff} DPS (${pct}%)`;
+    ctx.font = `900 9px ${FONT_MONO}`;
+    ctx.fillStyle = isUpgrade ? '#4ade80' : '#fb923c';
     ctx.fillText(diffStr, cardX + 9, nextY);
 
     // Line 4: subtle MISS = +XX SCRAP hint
     ctx.font = `700 8px ${FONT_MONO}`;
     ctx.fillStyle = 'rgba(252, 211, 77, 0.85)';
-    ctx.fillText(`MISS = +${drop.scrapAmount} SCRAP`, cardX + 9, nextY + 12);
+    ctx.fillText(`MISS = +${effectiveScrap} SCRAP`, cardX + 9, nextY + 12);
 
     ctx.restore();
   }

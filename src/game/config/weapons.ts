@@ -404,10 +404,10 @@ export const DEPTH_BAND_BOUNDS = {
 
 /** Standard-drop rarity weights per depth band (each row sums to 100). */
 export const DEPTH_BAND_RARITY_WEIGHTS: Record<DepthBand, Record<Rarity, number>> = {
-  early: { common: 42, uncommon: 40, rare: 14.5, epic: 3.0, legendary: 0.5 },
-  mid: { common: 22, uncommon: 38, rare: 26.5, epic: 11.0, legendary: 2.5 },
-  late: { common: 8, uncommon: 24, rare: 36.0, epic: 24.0, legendary: 8.0 },
-  overdrive: { common: 4, uncommon: 16, rare: 34.0, epic: 32.0, legendary: 14.0 },
+  early: { common: 42, uncommon: 40, rare: 14.75, epic: 3.0, legendary: 0.25 },
+  mid: { common: 22, uncommon: 38, rare: 27.25, epic: 11.5, legendary: 1.25 },
+  late: { common: 8, uncommon: 24, rare: 38.0, epic: 26.0, legendary: 4.0 },
+  overdrive: { common: 4, uncommon: 16, rare: 37.0, epic: 36.0, legendary: 7.0 },
 };
 
 export interface DropSourceBandModifier {
@@ -420,7 +420,7 @@ export interface DropSourceBandModifier {
 /**
  * Drop source modifiers. Vaults / Loot-Speeders boost Epic/Legendary weights (~2× Epic, ~5× Legendary)
  * without hard-forcing early Legendaries. Elite/Boss sources apply floors (Rare early/mid, Epic late)
- * with boosted Legendary odds (~3% early → ~10% mid → ~22% late).
+ * with halved base Legendary weights (~1.5% early → ~5.3% mid → ~11.6% late → ~16.3% overdrive for Elite).
  */
 export const DROP_SOURCE_MODIFIERS: Record<DropSource, Record<DepthBand, DropSourceBandModifier>> = {
   standard: {
@@ -436,10 +436,10 @@ export const DROP_SOURCE_MODIFIERS: Record<DropSource, Record<DepthBand, DropSou
     overdrive: { floor: 'rare', weightMult: { rare: 0.9, epic: 1.25, legendary: 1.6 } },
   },
   elite: {
-    early: { floor: 'rare', weightMult: { legendary: 1.1 } }, // ~2.8% Legendary
-    mid: { floor: 'rare', weightMult: { legendary: 1.75 } }, // ~10% Legendary
-    late: { floor: 'epic', weightMult: { legendary: 0.85 } }, // ~22% Legendary
-    overdrive: { floor: 'epic', weightMult: { legendary: 1.0 } }, // ~30% Legendary
+    early: { floor: 'rare', weightMult: { legendary: 1.1 } }, // ~1.5% Legendary
+    mid: { floor: 'rare', weightMult: { legendary: 1.75 } }, // ~5.3% Legendary
+    late: { floor: 'epic', weightMult: { legendary: 0.85 } }, // ~11.6% Legendary
+    overdrive: { floor: 'epic', weightMult: { legendary: 1.0 } }, // ~16.3% Legendary
   },
   boss: {
     early: { floor: 'rare', weightMult: { epic: 1.3, legendary: 1.6 } },
@@ -451,7 +451,7 @@ export const DROP_SOURCE_MODIFIERS: Record<DropSource, Record<DepthBand, DropSou
 
 /**
  * Loot Luck → rarity weight scaling. Each tier's weight is multiplied by (1 + luck × coef),
- * clamped to `minMult`. With +35% luck at Depth 1: Epic ~3% → ~5.8%, Legendary ~0.5% → ~1.2%.
+ * clamped to `minMult`. With +35% luck at Depth 1: Epic ~3% → ~5.8%, Legendary ~0.25% → ~0.6%.
  */
 export const LOOT_LUCK_RARITY_SCALING = {
   maxLuck: 1.5,
@@ -471,13 +471,14 @@ export const CURATED_CARD_FLOOR_BY_DEPTH: Array<{ maxDepth: number; floor: Rarit
 
 /**
  * Highest floor a curated card may push to when "upgrading" the current archetype (+1 tier),
- * so a lucky early Rare can't snowball into a guaranteed Node 1 Epic.
+ * so a lucky early Rare can't snowball into a guaranteed Node 1 Epic and late Epics don't force
+ * guaranteed Legendaries.
  */
 export const CURATED_UPGRADE_FLOOR_CAP: Record<DepthBand, Rarity> = {
   early: 'rare',
   mid: 'epic',
-  late: 'legendary',
-  overdrive: 'legendary',
+  late: 'epic',
+  overdrive: 'epic',
 };
 
 /**
@@ -499,3 +500,10 @@ export const LOOT_ANTI_DROUGHT = {
   /** After this many non-Rare+ drops in a row, the next roll is floored at Rare. */
   rarePityAfter: 9,
 };
+
+/**
+ * Lane weapon drops whose DPS is strictly more than this fraction lower than the currently
+ * equipped weapon switch into golden Auto-Scrap mode (touch or pass off-screen -> Run Scrap).
+ * Drops within 20% lower (or higher) stay equippable for archetype sidegrades and upgrades.
+ */
+export const AUTO_SCRAP_DPS_DROP_THRESHOLD = 0.2;

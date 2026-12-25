@@ -18,6 +18,7 @@ import type {
 } from './types';
 import {
   AFFIX_POOL,
+  AUTO_SCRAP_DPS_DROP_THRESHOLD,
   CORE_WEAPON_ARCHETYPES,
   CURATED_CARD_FLOOR_BY_DEPTH,
   CURATED_UPGRADE_FLOOR_CAP,
@@ -43,7 +44,7 @@ import {
   WINGMAN_IDS,
 } from './config/classes';
 
-export { RARITY_ORDER, RARITY_TABLE } from './config/weapons';
+export { AUTO_SCRAP_DPS_DROP_THRESHOLD, RARITY_ORDER, RARITY_TABLE } from './config/weapons';
 
 let weaponPoolResolver: () => WeaponArchetypeId[] = () => CORE_WEAPON_ARCHETYPES;
 let bonusAugmentsUnlockedResolver: () => boolean = () => false;
@@ -364,6 +365,15 @@ export function computeWeaponDps(w: Weapon): number {
   const utilityBonus = 1 + pierceBonus + blastBonus + vaultBonus + gateBonus + squadBonus + legendaryBonus;
 
   return Math.round(w.damage * w.pellets * w.fireRate * critFactor * utilityBonus);
+}
+
+/**
+ * Returns true when a dropped weapon's DPS is more than 20% lower than the currently equipped
+ * weapon's DPS (with 1e-9 float tolerance so exact -20% remains swappable).
+ */
+export function isAutoScrapWeapon(dropDps: number, equippedDps: number): boolean {
+  if (equippedDps <= 0) return false;
+  return (equippedDps - dropDps) / equippedDps > AUTO_SCRAP_DPS_DROP_THRESHOLD + 1e-9;
 }
 
 /** Creates a balanced Common Lv.1 starter weapon (0 affixes) for any archetype. */
