@@ -1,5 +1,6 @@
 import './style.css';
 import { LootLaneEngine } from './game/engine';
+import { initAutoUpdater } from './updater';
 import { RARITY_TABLE } from './game/config/weapons';
 import { BALANCE, DEFAULT_BALANCE_CONFIG } from './game/config/balance';
 import type {
@@ -684,6 +685,12 @@ function boot(): void {
   refreshBestStrip();
   syncDebugControls(BALANCE);
   engine.startLoop();
+
+  initAutoUpdater({
+    stageEl: getEl<HTMLElement>('game-stage'),
+    isSafeToAutoReload: () => engine.state === 'title',
+    onToast: (text, color) => showToast(text, color),
+  });
 }
 
 if (document.readyState === 'loading') {
