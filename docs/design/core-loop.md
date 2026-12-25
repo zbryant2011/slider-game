@@ -64,11 +64,13 @@ Designed around distinct neon silhouettes and counter-play:
 
 | Archetype | Behavior / Role | Counter-Play / Weapon Synergy |
 | :--- | :--- | :--- |
-| **Swarm Runners** | Fast, low-HP synth-drones rushing in tight packs | Big Trooper Packs, Prism Scattergun, Gyro-Rockets |
-| **Barrier Bruisers** | Heavy frontline mechs with energy shields that soak fire and screen crates behind them | Volt Rail-Lance (pierce), Breacher Mech, positioning |
-| **Bomb-Bots / Volatile Barrels** | Explosive hazards rolling down lanes | Shoot early for chain clears; avoid colliding |
-| **Lane Snipers / Laser Turrets** | Pause mid-highway and project a bright neon telegraph beam down a lane | Forces players to slide out of greedy crate-camping spots |
+| **Swarm Runners** | Fast, low-HP synth-drones rushing in tight packs. **Lane-locked**: they never drift toward the squad. On reaching the Defense Line they dig in and keep attacking until killed (melee if you're in their lane, ranged breach zaps if you're not). Small pickets also screen power-up lanes. | Big Trooper Packs, Prism Scattergun, Gyro-Rockets; slide into their lane to clear them |
+| **Barrier Bruisers** | Heavy frontline mechs with energy shields that soak fire and screen crates behind them. **Lane-locked**, digs in like Swarm Runners. | Volt Rail-Lance (pierce), Breacher Mech, positioning |
+| **Bomb-Bots / Volatile Barrels** | Explosive hazards rolling down lanes; Bomb-Bots home in on the squad near the bottom | Shoot early for chain clears; avoid colliding |
+| **Lane Snipers / Laser Turrets** | Pause mid-highway and project a bright neon telegraph beam down a lane, then slide to your lane and re-fire until destroyed | Forces players to slide out of greedy crate-camping spots |
 | **Outrun Loot-Speeder** | Rare sleek neon sports car drifting *horizontally* across the highway | Track & melt before it exits off-screen for a **Loot Fountain** |
+
+> Movement rule: only Bomb-Bots, Lane Snipers, Loot-Speeders, the Mini-Boss, and the Sector Boss may cross lanes. Standard mobs stay in their spawn lane.
 
 ---
 
