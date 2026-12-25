@@ -309,6 +309,10 @@ export interface FlipGate {
   flipFlash: number;
   consumed: boolean;
   lockedOut: boolean;
+  overclockEligible: boolean;
+  overclockCharge: number;
+  overclockNeeded: number;
+  overclocked: boolean;
 }
 
 export type CrateKind = 'armored' | 'vault';
@@ -327,6 +331,12 @@ export interface LootCrate {
   rarity: Rarity;
   hitFlash: number;
   weapon: Weapon | null; // armored crates drop instant weapon; vault crates trigger Synth-Terminal Draft
+  unlocked: boolean;
+  broken: boolean;
+  overclockEligible: boolean;
+  overclockCharge: number;
+  overclockNeeded: number;
+  overclocked: boolean;
 }
 
 export interface ExplosiveBarrel {

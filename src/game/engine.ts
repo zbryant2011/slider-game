@@ -17,6 +17,7 @@ import {
   buildNodeEncounter,
   ENEMY_CONFIGS,
   GATE_TEMPLATES,
+  OVERCLOCK_CONFIG,
   SECTOR_BOSS_CONFIG,
   type NodeEncounterProfile,
   type ZoneTimelineEvent,
@@ -28,6 +29,7 @@ import {
   createDefaultPlayerMods,
 } from './campaign';
 import {
+  bumpRarity,
   clampEncounterFloor,
   cloneWeapon,
   createLootDroughtState,
@@ -1590,10 +1592,14 @@ export class LootLaneEngine {
       // 2. Flip-Gates
       for (const g of this.gates) {
         if (g.consumed || g.lockedOut || b.hitIds.has(g.id)) continue;
+        // Let bullets pass cleanly through fully Overclocked gates so players pivot DPS elsewhere
+        if (g.overclocked && (BALANCE.gateClaimMode === 'on_pass' || g.value >= g.maxValue)) {
+          continue;
+        }
         if (b.x >= g.x && b.x <= g.x + g.w && b.y >= g.y && b.y <= g.y + g.h) {
           b.hitIds.add(g.id);
           this.damageGate(g, b.damage * b.gateFlipMult);
-          this.spawnSparks(b.x, b.y, g.value >= 0 ? '#22c55e' : '#ff2e63', 2);
+          this.spawnSparks(b.x, b.y, g.overclocked ? '#ff2bd6' : g.value >= 0 ? '#22c55e' : '#ff2e63', 2);
           consumed = true;
           break;
         }
@@ -1633,7 +1639,7 @@ export class LootLaneEngine {
       // 4. Armored & Vault Crates
       for (let ci = this.crates.length - 1; ci >= 0; ci--) {
         const c = this.crates[ci];
-        if (c.hp <= 0 || b.hitIds.has(c.id)) continue;
+        if (c.broken || b.hitIds.has(c.id)) continue;
         if (
           b.x >= c.x - c.w / 2 &&
           b.x <= c.x + c.w / 2 &&
@@ -1778,7 +1784,7 @@ export class LootLaneEngine {
 
     // Safe single-pass sweeps
     this.enemies = this.enemies.filter((e) => !e.dead);
-    this.crates = this.crates.filter((c) => c.hp > 0);
+    this.crates = this.crates.filter((c) => !c.broken);
     this.barrels = this.barrels.filter((bar) => !bar.detonated);
     this.barriers = this.barriers.filter((bar) => !bar.broken);
 
@@ -2079,6 +2085,46 @@ export class LootLaneEngine {
   }
 
   private hitCrate(c: LootCrate, dmg: number, critTier: 0 | 1 | 2, hitX: number, hitY: number): void {
+    if (c.broken) return;
+
+    if (c.unlocked) {
+      if (!c.overclockEligible || c.overclocked) return;
+      c.overclockCharge = Math.min(c.overclockNeeded, c.overclockCharge + dmg);
+      c.hitFlash = 0.08;
+      this.recordDamage(dmg, critTier);
+      this.spawnSparks(hitX, hitY, '#ff2bd6', 3);
+      this.audio.playHit(critTier);
+
+      if (c.overclockCharge >= c.overclockNeeded) {
+        c.overclocked = true;
+        c.rarity = bumpRarity(c.rarity, 1);
+        c.weapon = generateWeapon({
+          powerLevel: this.getPowerLevel(),
+          forcedRarity: c.rarity,
+          lootLuckBonus: this.getTotalLootLuck(),
+          depth: this.currentDepth,
+          sector: this.currentSector,
+        });
+        const nextMeta = RARITY_TABLE[c.rarity];
+        this.spawnFloatingText(c.x, c.y - 18, `OVERCLOCKED! → ${nextMeta.label}`, '#ff2bd6', 1.25, 2);
+        this.rings.push({
+          x: c.x,
+          y: c.y,
+          radius: 12,
+          maxRadius: 72,
+          color: '#ff2bd6',
+          life: 0.34,
+          maxLife: 0.34,
+          lineWidth: 4,
+        });
+        this.spawnSparks(c.x, c.y, '#fbbf24', 18);
+        this.audio.playLootPickup(c.rarity);
+        this.addShake(6, 0.18);
+        this.breakCrate(c);
+      }
+      return;
+    }
+
     if (c.hp <= 0) return;
     c.hp -= dmg;
     c.hitFlash = 0.08;
@@ -2088,11 +2134,22 @@ export class LootLaneEngine {
     this.audio.playHit(critTier);
 
     if (c.hp <= 0) {
-      this.breakCrate(c);
+      if (c.kind === 'armored' && c.overclockEligible && !c.overclocked) {
+        c.hp = 0;
+        c.unlocked = true;
+        c.hitFlash = 0.16;
+        this.spawnFloatingText(c.x, c.y - 14, 'OVERCLOCK OPEN!', '#ff2bd6', 1.12, 1);
+        this.spawnSparks(c.x, c.y, '#fbbf24', 12);
+        this.audio.playGateBump(true);
+      } else {
+        this.breakCrate(c);
+      }
     }
   }
 
   private breakCrate(c: LootCrate): void {
+    if (c.broken) return;
+    c.broken = true;
     const meta = RARITY_TABLE[c.rarity];
     this.stats.cratesBroken += 1;
     this.stats.score += c.kind === 'vault' ? 350 : 140;
@@ -2200,7 +2257,61 @@ export class LootLaneEngine {
 
   private damageGate(g: FlipGate, dmg: number): void {
     g.hitFlash = 0.08;
-    if (g.consumed || g.lockedOut || g.value >= g.maxValue) return;
+    if (g.consumed || g.lockedOut) return;
+
+    // Single-tier Overclock charging once flipped positive/green (capped strictly at 1 upgrade)
+    if (g.value > 0 && g.overclockEligible && !g.overclocked) {
+      g.overclockCharge = Math.min(g.overclockNeeded, g.overclockCharge + dmg);
+      if (g.overclockCharge >= g.overclockNeeded) {
+        g.overclocked = true;
+        g.flipFlash = 0.5;
+        const bonus = OVERCLOCK_CONFIG.gateBonus[g.kind];
+        const gx = g.x + g.w / 2;
+        const gy = g.y + g.h / 2;
+
+        if (BALANCE.gateClaimMode === 'on_hit') {
+          if (g.kind === 'troopers' || g.kind === 'troopers_mult') {
+            this.setTrooperCount(this.trooperCount + bonus);
+          } else if (g.kind === 'fire_rate') {
+            this.mods.fireRateMult = Number((this.mods.fireRateMult + bonus / 100).toFixed(2));
+          } else if (g.kind === 'damage') {
+            this.mods.damageMult = Number((this.mods.damageMult + bonus / 100).toFixed(2));
+          } else if (g.kind === 'crit_chance') {
+            this.mods.critChanceAdd = Number((this.mods.critChanceAdd + bonus / 100).toFixed(2));
+          }
+          if (g.value >= g.maxValue) {
+            g.value = g.maxValue + (g.kind === 'troopers_mult' ? 0 : bonus);
+          }
+          this.emitHud();
+        } else {
+          g.value += bonus;
+          g.maxValue = Math.max(g.maxValue, g.value);
+        }
+
+        const ocLabel =
+          g.kind === 'troopers' || g.kind === 'troopers_mult'
+            ? `OVERCLOCKED! +${bonus}`
+            : `OVERCLOCKED! +${bonus}%`;
+        this.spawnFloatingText(gx, g.y - 14, ocLabel, '#ff2bd6', 1.28, 2);
+        this.rings.push({
+          x: gx,
+          y: gy,
+          radius: 12,
+          maxRadius: 72,
+          color: '#ff2bd6',
+          life: 0.34,
+          maxLife: 0.34,
+          lineWidth: 4,
+        });
+        this.spawnSparks(gx, gy, '#fbbf24', 18);
+        this.spawnSparks(gx, gy, '#ff2bd6', 12);
+        this.addShake(5.5, 0.16);
+        this.audio.playLootPickup('epic');
+        return;
+      }
+    }
+
+    if (g.value >= g.maxValue) return;
 
     g.charge += dmg;
     while (g.charge >= g.chargeNeeded && g.value < g.maxValue) {
@@ -2218,7 +2329,7 @@ export class LootLaneEngine {
 
       if (BALANCE.gateClaimMode === 'on_hit' && g.value > 0) {
         this.grantGateHitBonus(g);
-        if (g.value >= g.maxValue) {
+        if (g.value >= g.maxValue && (!g.overclockEligible || g.overclocked)) {
           g.consumed = true;
           this.rings.push({
             x: g.x + g.w / 2,
@@ -2468,7 +2579,11 @@ export class LootLaneEngine {
       c.y += c.vy * BALANCE.laneSpeedScale * dt;
       if (c.hitFlash > 0) c.hitFlash -= dt;
 
-      if (c.y > WORLD_H + 55) {
+      if (c.unlocked && !c.broken && c.y >= PLAYER_Y - 24) {
+        this.breakCrate(c);
+      }
+
+      if (c.broken || c.y > WORLD_H + 55) {
         this.crates.splice(i, 1);
       }
     }
@@ -3330,6 +3445,8 @@ export class LootLaneEngine {
     }
 
     const chargeNeeded = Math.max(26, Math.round(teamDps * tmpl.dpsChargeSeconds));
+    const overclockEligible = Math.random() < OVERCLOCK_CONFIG.gateChance;
+    const overclockNeeded = Math.max(40, Math.round(teamDps * OVERCLOCK_CONFIG.gateChargeSeconds));
 
     this.gates.push({
       id: this.nextEntityId++,
@@ -3351,6 +3468,10 @@ export class LootLaneEngine {
       flipFlash: 0,
       consumed: false,
       lockedOut: false,
+      overclockEligible,
+      overclockCharge: 0,
+      overclockNeeded,
+      overclocked: false,
     });
   }
 
@@ -3378,6 +3499,10 @@ export class LootLaneEngine {
           })
         : null;
 
+    const overclockEligible =
+      kind === 'armored' && rarity !== 'legendary' && Math.random() < OVERCLOCK_CONFIG.crateChance;
+    const overclockNeeded = Math.max(45, Math.round(hp * OVERCLOCK_CONFIG.crateChargeRatio));
+
     this.crates.push({
       id: this.nextEntityId++,
       kind,
@@ -3392,6 +3517,12 @@ export class LootLaneEngine {
       rarity,
       hitFlash: 0,
       weapon,
+      unlocked: false,
+      broken: false,
+      overclockEligible,
+      overclockCharge: 0,
+      overclockNeeded,
+      overclocked: false,
     });
   }
 

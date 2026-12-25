@@ -1,3 +1,4 @@
+import { bumpRarity } from './loot';
 import {
   getLaneCenter,
   getLaneLeft,
@@ -645,6 +646,10 @@ export class SynthwaveRenderer {
       primary = '#f59e0b';
       secondary = '#cbd5e1';
       glassBg = 'rgba(71, 85, 105, 0.38)';
+    } else if (gate.overclocked) {
+      primary = '#ff2bd6';
+      secondary = '#fbbf24';
+      glassBg = 'rgba(112, 26, 117, 0.44)';
     } else if (isMultMax) {
       primary = '#fbbf24';
       secondary = '#00f0ff';
@@ -757,8 +762,18 @@ export class SynthwaveRenderer {
     ctx.fillStyle = locked ? '#64748b' : primary;
     ctx.fillText(subText, cx, gy + gate.h * 0.69);
 
-    // On-Hit claim micro-tag at top corner when shooting claims live bonuses
-    if (isOnHitMode && !locked && gate.value >= 0) {
+    // On-Hit claim micro-tag or OVERCLOCKED lock stamp
+    if (!locked && gate.overclocked) {
+      ctx.fillStyle = '#070512';
+      this.roundRect(ctx, gx + gate.w - 64, gy + 3, 60, 12, 3);
+      ctx.fill();
+      ctx.strokeStyle = '#ff2bd6';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = `900 7px ${FONT_MONO}`;
+      ctx.fillText('⚡ OC LOCK', gx + gate.w - 34, gy + 9.5);
+    } else if (isOnHitMode && !locked && gate.value >= 0) {
       const tag = gate.claimedCount > 0 ? `+${gate.claimedCount} HIT` : 'SHOOT';
       ctx.fillStyle = 'rgba(7, 5, 18, 0.85)';
       this.roundRect(ctx, gx + gate.w - 42, gy + 3, 38, 11, 3);
@@ -766,6 +781,29 @@ export class SynthwaveRenderer {
       ctx.fillStyle = '#4ade80';
       ctx.font = `800 7px ${FONT_MONO}`;
       ctx.fillText(tag, gx + gate.w - 23, gy + 9);
+    }
+
+    // Secondary magenta→gold Overclock meter along top edge when gate is green & eligible
+    if (!locked && gate.value > 0 && gate.overclockEligible && !gate.overclocked) {
+      const ocPct = Math.max(0, Math.min(1, gate.overclockCharge / Math.max(1, gate.overclockNeeded)));
+      const ocPad = 6;
+      const ocW = gate.w - ocPad * 2;
+      ctx.fillStyle = 'rgba(7, 5, 18, 0.82)';
+      this.roundRect(ctx, gx + ocPad, gy - 8, ocW, 5.5, 2.5);
+      ctx.fill();
+      if (ocPct > 0) {
+        const grad = ctx.createLinearGradient(gx + ocPad, 0, gx + ocPad + ocW, 0);
+        grad.addColorStop(0, '#ff2bd6');
+        grad.addColorStop(1, '#fbbf24');
+        ctx.fillStyle = grad;
+        this.roundRect(ctx, gx + ocPad + 1, gy - 7, Math.max(3, (ocW - 2) * ocPct), 3.5, 1.5);
+        ctx.fill();
+      }
+      ctx.font = `900 7px ${FONT_MONO}`;
+      ctx.fillStyle = '#f472b6';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(`⚡ OC ${Math.round(ocPct * 100)}%`, cx, gy - 9);
+      ctx.textBaseline = 'middle';
     }
 
     // Bottom charge progress bar (or MAXED stamp)
@@ -785,7 +823,7 @@ export class SynthwaveRenderer {
           this.roundRect(ctx, gx + barPad, barY, Math.max(3, barW * pct), 4.5, 2);
           ctx.fill();
         }
-      } else {
+      } else if (!gate.overclocked) {
         ctx.fillStyle = '#070512';
         this.roundRect(ctx, gx + gate.w - 36, gy + 3, 32, 12, 3);
         ctx.fill();
@@ -1120,28 +1158,53 @@ export class SynthwaveRenderer {
     ctx.fillRect(left + 3, top + crate.h - 5.5, 7, 2.5);
     ctx.fillRect(left + crate.w - 10, top + crate.h - 5.5, 7, 2.5);
 
-    // Crisp HP bar & rarity label above chest
-    const hpPct = Math.max(0, Math.min(1, crate.hp / Math.max(1, crate.maxHp)));
+    // Crisp HP bar & rarity label (or Overclock charge bar once unlocked!)
     const barW = crate.w + 8;
     const barY = top - 13;
 
-    ctx.fillStyle = 'rgba(7, 5, 18, 0.88)';
-    this.roundRect(ctx, crate.x - barW / 2, barY, barW, 8, 3);
-    ctx.fill();
+    if (crate.unlocked && !crate.overclocked) {
+      const ocPct = Math.max(0, Math.min(1, crate.overclockCharge / Math.max(1, crate.overclockNeeded)));
+      const nextRarity = bumpRarity(crate.rarity, 1);
+      ctx.fillStyle = 'rgba(7, 5, 18, 0.92)';
+      this.roundRect(ctx, crate.x - barW / 2, barY, barW, 8.5, 3);
+      ctx.fill();
+      const grad = ctx.createLinearGradient(crate.x - barW / 2, 0, crate.x + barW / 2, 0);
+      grad.addColorStop(0, '#ff2bd6');
+      grad.addColorStop(1, '#fbbf24');
+      ctx.fillStyle = grad;
+      this.roundRect(ctx, crate.x - barW / 2 + 1.5, barY + 1.5, Math.max(4, (barW - 3) * ocPct), 5.5, 2);
+      ctx.fill();
 
-    ctx.fillStyle = meta.color;
-    this.roundRect(ctx, crate.x - barW / 2 + 1.5, barY + 1.5, Math.max(0, (barW - 3) * hpPct), 5, 2);
-    ctx.fill();
+      ctx.font = `900 8.5px ${FONT_MONO}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = INK_DARK;
+      const ocLabel = `⚡ OC → ${RARITY_TABLE[nextRarity].label}`;
+      ctx.strokeText(ocLabel, crate.x, barY - 2);
+      ctx.fillStyle = '#ff2bd6';
+      ctx.fillText(ocLabel, crate.x, barY - 2);
+    } else {
+      const hpPct = Math.max(0, Math.min(1, crate.hp / Math.max(1, crate.maxHp)));
+      ctx.fillStyle = 'rgba(7, 5, 18, 0.88)';
+      this.roundRect(ctx, crate.x - barW / 2, barY, barW, 8, 3);
+      ctx.fill();
 
-    ctx.font = `800 9.5px ${FONT_MONO}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = INK_DARK;
-    const label = `${meta.label} · ${Math.max(1, Math.ceil(crate.hp))}`;
-    ctx.strokeText(label, crate.x, barY - 2);
-    ctx.fillStyle = meta.color;
-    ctx.fillText(label, crate.x, barY - 2);
+      ctx.fillStyle = meta.color;
+      this.roundRect(ctx, crate.x - barW / 2 + 1.5, barY + 1.5, Math.max(0, (barW - 3) * hpPct), 5, 2);
+      ctx.fill();
+
+      ctx.font = `800 9.5px ${FONT_MONO}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = INK_DARK;
+      const ocPip = crate.overclockEligible && !crate.overclocked ? ' +OC' : '';
+      const label = `${meta.label}${ocPip} · ${Math.max(1, Math.ceil(crate.hp))}`;
+      ctx.strokeText(label, crate.x, barY - 2);
+      ctx.fillStyle = meta.color;
+      ctx.fillText(label, crate.x, barY - 2);
+    }
 
     ctx.restore();
   }

@@ -597,3 +597,24 @@ export function buildNodeEncounter(
       };
   }
 }
+
+// ==================== SINGLE-TIER OVERCLOCK BANNERS & CRATES (P2-5) ====================
+
+export const OVERCLOCK_CONFIG = {
+  /** Fraction of Flip-Gates that expose a push-your-luck Overclock meter once flipped positive. */
+  gateChance: 0.72,
+  /** Fraction of sub-Legendary Armored Crates that enter Overclock charge mode once cracked. */
+  crateChance: 0.68,
+  /** Team DPS-seconds needed to push an unlocked green Flip-Gate from 0% → 100% Overclock. */
+  gateChargeSeconds: 0.85,
+  /** Fraction of crate maxHp needed to push a cracked Armored Crate from 0% → 100% Overclock. */
+  crateChargeRatio: 0.52,
+  /** Strict single-tier (+1 max) reward upgrade granted on reaching 100% Overclock. */
+  gateBonus: {
+    troopers: 3,
+    troopers_mult: 4,
+    fire_rate: 10,
+    damage: 10,
+    crit_chance: 10,
+  } as Record<GateKind, number>,
+};
