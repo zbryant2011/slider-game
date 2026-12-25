@@ -1,6 +1,6 @@
 import type { MapNodeType } from '../types';
 
-export const MAP_TOTAL_ROWS = 10;
+export const MAP_TOTAL_ROWS = 8;
 
 export interface MapNodeMeta {
   type: MapNodeType;
@@ -21,7 +21,7 @@ export const MAP_NODE_META: Record<MapNodeType, MapNodeMeta> = {
     icon: '⚔',
     color: '#22d3ee',
     glow: 'rgba(34, 211, 238, 0.34)',
-    subtitle: '60s combat highway · Scrap & weapon crates',
+    subtitle: '56s combat highway · Scrap & weapon crates',
     isCombat: true,
   },
   elite_convoy: {
@@ -31,7 +31,7 @@ export const MAP_NODE_META: Record<MapNodeType, MapNodeMeta> = {
     icon: '☠',
     color: '#f43f8e',
     glow: 'rgba(244, 63, 142, 0.38)',
-    subtitle: 'Mini-Boss escort · Rare+ reward draft',
+    subtitle: '64s Mini-Boss escort · Rare+ reward draft',
     isCombat: true,
   },
   vault_heist: {
@@ -41,7 +41,7 @@ export const MAP_NODE_META: Record<MapNodeType, MapNodeMeta> = {
     icon: '💎',
     color: '#fbbf24',
     glow: 'rgba(251, 191, 36, 0.38)',
-    subtitle: '45s greed sprint · Loot-Speeder & Vaults',
+    subtitle: '40s greed sprint · Loot-Speeder & Vaults',
     isCombat: true,
   },
   chop_shop: {
@@ -81,7 +81,7 @@ export const MAP_NODE_META: Record<MapNodeType, MapNodeMeta> = {
     icon: '👑',
     color: '#ff7b00',
     glow: 'rgba(255, 123, 0, 0.48)',
-    subtitle: 'Outrun War-Rig · Boss Relic finale',
+    subtitle: 'Act Boss Interchange · Boss Relic finale',
     isCombat: true,
   },
 };

@@ -1,4 +1,5 @@
 import { BALANCE } from './config/balance';
+import { createEmptyComboCounts } from './config/elements';
 import { createStarterWeapon, cloneWeapon, createLootDroughtState } from './loot';
 import { generateSectorMap } from './map';
 import type {
@@ -11,7 +12,7 @@ import type {
   WingmanId,
 } from './types';
 
-export const CAMPAIGN_SAVE_VERSION = 1;
+export const CAMPAIGN_SAVE_VERSION = 2;
 export const STORAGE_ACTIVE_RUN = 'lootlane_p2_active_run';
 
 let runUid = 1;
@@ -109,6 +110,8 @@ export function createCampaignRun(options?: CreateCampaignOptions): CampaignRunS
       highestCrit: 0,
       scrapEarned: 0,
       weaponsLooted: 0,
+      combosTriggered: 0,
+      combosByType: createEmptyComboCounts(),
     },
     map: generateSectorMap(1, seed),
   };
@@ -250,6 +253,17 @@ export function applyCombatNodeResult(
   campaign.totals.highestCrit = Math.max(campaign.totals.highestCrit, Math.round(result.stats.highestCrit));
   campaign.totals.scrapEarned += Math.max(0, Math.round(result.scrapEarned));
   campaign.totals.weaponsLooted += result.stats.weaponsLooted;
+  campaign.totals.combosTriggered =
+    (campaign.totals.combosTriggered ?? 0) + (result.stats.combosTriggered ?? 0);
+  if (!campaign.totals.combosByType) {
+    campaign.totals.combosByType = createEmptyComboCounts();
+  }
+  if (result.stats.combosByType) {
+    for (const key of Object.keys(campaign.totals.combosByType) as Array<keyof typeof campaign.totals.combosByType>) {
+      campaign.totals.combosByType[key] =
+        (campaign.totals.combosByType[key] ?? 0) + (result.stats.combosByType[key] ?? 0);
+    }
+  }
   campaign.totals.elitesDefeated += result.elitesDefeated;
   if (result.bossDefeated) {
     campaign.totals.bossesDefeated += 1;

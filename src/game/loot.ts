@@ -6,6 +6,7 @@ import type {
   DropSource,
   DroneId,
   DroneSlot,
+  ElementId,
   LegendaryHookId,
   LootDroughtState,
   PassiveAugment,
@@ -30,6 +31,7 @@ import {
   getMultishotDamageScale,
   LOOT_ANTI_DROUGHT,
   LOOT_LUCK_RARITY_SCALING,
+  MANUFACTURER_TABLE,
   MAX_MAP_DEPTH,
   MIN_MAP_DEPTH,
   RARITY_ORDER,
@@ -37,6 +39,12 @@ import {
   WEAPON_ARCHETYPES,
 } from './config/weapons';
 import type { AffixConfig } from './config/weapons';
+import {
+  ELEMENT_IDS,
+  ELEMENT_META,
+  KINETIC_DAMAGE_BONUS,
+  WEAPON_ELEMENT_ROLL_ODDS,
+} from './config/elements';
 import {
   BOSS_RELICS,
   DRONE_CONFIGS,
@@ -75,10 +83,11 @@ export interface GenerateWeaponOptions {
   powerLevel?: number;
   forcedRarity?: Rarity;
   forcedArchetype?: WeaponArchetypeId;
+  forcedElement?: ElementId | 'none';
   allowedArchetypes?: WeaponArchetypeId[];
   minRarity?: Rarity;
   lootLuckBonus?: number;
-  depth?: number; // map depth 1..10 (default 1)
+  depth?: number; // map depth 1..8 (default 1)
   sector?: number; // default 1
   source?: DropSource; // default 'standard'
   /** When supplied, the roll counts toward (and is protected by) the early anti-drought guard. */
@@ -163,19 +172,20 @@ function pickDistinctWeightedAffixes(count: number): AffixConfig[] {
   return chosen;
 }
 
-/** Clamps a map depth into the valid 1..10 range. */
+/** Clamps a map depth into the valid 1..8 range. */
 export function clampDepth(depth: number): number {
   if (!Number.isFinite(depth)) return MIN_MAP_DEPTH;
   return Math.max(MIN_MAP_DEPTH, Math.min(MAX_MAP_DEPTH, Math.round(depth)));
 }
 
-/** Resolves the rarity band for a map depth + sector (Sector 2+ → `overdrive`). */
+/** Resolves the rarity band for a map depth + act/sector (Act 4+ → `endless`). */
 export function getDepthBand(depth: number, sector = 1): DepthBand {
-  if (sector >= DEPTH_BAND_BOUNDS.overdriveFromSector) return 'overdrive';
+  if (sector >= DEPTH_BAND_BOUNDS.endlessFromAct) return 'endless';
+  if (sector === 3) return 'act3';
+  if (sector === 2) return 'act2';
   const d = clampDepth(depth);
-  if (d <= DEPTH_BAND_BOUNDS.earlyMaxDepth) return 'early';
-  if (d <= DEPTH_BAND_BOUNDS.midMaxDepth) return 'mid';
-  return 'late';
+  if (d <= DEPTH_BAND_BOUNDS.act1EarlyMaxDepth) return 'act1_early';
+  return 'act1_late';
 }
 
 function rarityIndex(r: Rarity | undefined): number {
@@ -232,10 +242,10 @@ export function getRarityOdds(ctx: RarityRollContext): Record<Rarity, number> {
   return odds;
 }
 
-/** Extra floor imposed by the soft early anti-drought guard (Sector 1, Depth 1..2). */
+/** Extra floor imposed by the soft early anti-drought guard (Act 1, Depth 1..2). */
 function getAntiDroughtFloor(ctx: RarityRollContext, guard: LootDroughtState | null | undefined): Rarity | undefined {
   if (!guard) return undefined;
-  if (ctx.sector >= DEPTH_BAND_BOUNDS.overdriveFromSector) return undefined;
+  if (ctx.sector > 1) return undefined;
   if (clampDepth(ctx.depth) > LOOT_ANTI_DROUGHT.maxDepth) return undefined;
   if (guard.sinceRarePlus >= LOOT_ANTI_DROUGHT.rarePityAfter) return 'rare';
   if (guard.consecutiveCommons >= LOOT_ANTI_DROUGHT.maxConsecutiveCommons) return 'uncommon';
@@ -250,7 +260,7 @@ export function recordLootDrop(guard: LootDroughtState, rarity: Rarity): void {
 }
 
 /**
- * Rolls a weapon/crate rarity tier from the Depth-Band Rarity Table (P2-1),
+ * Rolls a weapon/crate rarity tier from the Depth-Band Rarity Table (P2-1 / Phase 3),
  * applying drop source modifiers, Loot Luck, floors and (if a guard is supplied)
  * the soft early anti-drought guard. The guard is updated with the result.
  */
@@ -282,9 +292,11 @@ export function rollRarity(ctx: RarityRollContext, guard?: LootDroughtState | nu
   return result;
 }
 
-/** Curated Synth-Terminal weapon card floor (`uncommon` D1–2 → `rare` D3–6 → `epic` D7+; Sector 2+ = deepest). */
+/** Curated Synth-Terminal weapon card floor: Act 1 D1–2 `uncommon`, Act 1 D3–8 `rare`, Act 2 `rare`, Act 3+ `epic`. */
 export function getCuratedCardFloor(depth: number, sector = 1): Rarity {
-  const d = sector >= DEPTH_BAND_BOUNDS.overdriveFromSector ? MAX_MAP_DEPTH : clampDepth(depth);
+  if (sector >= 3) return 'epic';
+  if (sector === 2) return 'rare';
+  const d = clampDepth(depth);
   for (const entry of CURATED_CARD_FLOOR_BY_DEPTH) {
     if (d <= entry.maxDepth) return entry.floor;
   }
@@ -306,6 +318,8 @@ export interface RaritySimulationResult {
   n: number;
   counts: Record<Rarity, number>;
   pct: Record<Rarity, number>; // 0..100
+  elementCounts: Record<ElementId | 'kinetic', number>;
+  elementPct: Record<ElementId | 'kinetic', number>; // 0..100
   maxCommonStreak: number;
 }
 
@@ -322,6 +336,13 @@ export function simulateRarityRolls(
   withGuard = true
 ): RaritySimulationResult {
   const counts = { common: 0, uncommon: 0, rare: 0, epic: 0, legendary: 0 } as Record<Rarity, number>;
+  const elementCounts: Record<ElementId | 'kinetic', number> = {
+    cryo: 0,
+    shock: 0,
+    plasma: 0,
+    corrosive: 0,
+    kinetic: 0,
+  };
   const guard = withGuard ? createLootDroughtState() : null;
   const ctx: RarityRollContext = { depth, sector, source, lootLuck: luck };
   let streak = 0;
@@ -330,11 +351,23 @@ export function simulateRarityRolls(
   for (let i = 0; i < total; i++) {
     const r = rollRarity(ctx, guard);
     counts[r]++;
+    const elem = Math.random() < WEAPON_ELEMENT_ROLL_ODDS[r] ? pick(ELEMENT_IDS) : null;
+    elementCounts[elem ?? 'kinetic']++;
     streak = r === 'common' ? streak + 1 : 0;
     if (streak > maxCommonStreak) maxCommonStreak = streak;
   }
   const pct = { common: 0, uncommon: 0, rare: 0, epic: 0, legendary: 0 } as Record<Rarity, number>;
   for (const r of RARITY_ORDER) pct[r] = Math.round((counts[r] / total) * 1000) / 10;
+  const elementPct: Record<ElementId | 'kinetic', number> = {
+    cryo: 0,
+    shock: 0,
+    plasma: 0,
+    corrosive: 0,
+    kinetic: 0,
+  };
+  for (const key of [...ELEMENT_IDS, 'kinetic'] as const) {
+    elementPct[key] = Math.round((elementCounts[key] / total) * 1000) / 10;
+  }
   return {
     depth: clampDepth(depth),
     sector,
@@ -344,6 +377,8 @@ export function simulateRarityRolls(
     n: total,
     counts,
     pct,
+    elementCounts,
+    elementPct,
     maxCommonStreak,
   };
 }
@@ -384,17 +419,35 @@ export function isAutoScrapWeapon(dropDps: number, equippedDps: number): boolean
   return (equippedDps - dropDps) / equippedDps > AUTO_SCRAP_DPS_DROP_THRESHOLD + 1e-9;
 }
 
+/** Resolves a weapon's element from forced override, archetype innate element, or rarity odds. */
+export function rollWeaponElement(
+  rarity: Rarity,
+  archetype: WeaponArchetypeId,
+  forcedElement?: ElementId | 'none'
+): ElementId | null {
+  if (forcedElement === 'none') return null;
+  if (forcedElement) return forcedElement;
+  const innate = WEAPON_ARCHETYPES[archetype].innateElement;
+  if (innate) return innate;
+  return Math.random() < WEAPON_ELEMENT_ROLL_ODDS[rarity] ? pick(ELEMENT_IDS) : null;
+}
+
 /** Creates a balanced Common Lv.1 starter weapon (0 affixes) for any archetype. */
 export function createStarterWeaponForArchetype(archetype: WeaponArchetypeId): Weapon {
   const cfg = WEAPON_ARCHETYPES[archetype];
+  const element = rollWeaponElement('common', archetype);
+  const damage =
+    element === null ? round1(cfg.baseDamage * (1 + KINETIC_DAMAGE_BONUS)) : cfg.baseDamage;
   const weapon: Weapon = {
     id: `w-${weaponUid++}`,
     name: cfg.displayName,
     shortName: cfg.shortName,
     archetype,
+    manufacturer: cfg.manufacturer,
+    element,
     rarity: 'common',
     level: 1,
-    damage: cfg.baseDamage,
+    damage,
     fireRate: cfg.fireRate,
     pellets: cfg.pellets,
     spreadRad: cfg.spreadRad,
@@ -554,7 +607,10 @@ export function generateWeapon(options?: GenerateWeaponOptions): Weapon {
   const powerScale = 1 + powerLevel * 0.16;
   const variance = 0.94 + Math.random() * 0.14;
 
-  const baseDamage = Math.max(4, round1(cfg.baseDamage * meta.damageMult * powerScale * variance));
+  const element = rollWeaponElement(rarity, archetypeId, options?.forcedElement);
+  const rawDamage = Math.max(4, round1(cfg.baseDamage * meta.damageMult * powerScale * variance));
+  const baseDamage =
+    element === null ? round1(rawDamage * (1 + KINETIC_DAMAGE_BONUS)) : rawDamage;
   const baseFireRate = round2(cfg.fireRate * (1 + rarityIdx * 0.04));
   const baseCritChance = round3(cfg.critChance + meta.critBonus);
   const baseCritMult = round2(cfg.critMult + rarityIdx * 0.08);
@@ -569,6 +625,8 @@ export function generateWeapon(options?: GenerateWeaponOptions): Weapon {
     name: generatedName,
     shortName: cfg.shortName,
     archetype: archetypeId,
+    manufacturer: cfg.manufacturer,
+    element,
     rarity,
     level,
     damage: baseDamage,
@@ -623,6 +681,9 @@ export function generateWeapon(options?: GenerateWeaponOptions): Weapon {
 
 function makeWingmanCard(wingmanId: WingmanId, existing?: WingmanSlot): DraftOption {
   const cfg = WINGMAN_CONFIGS[wingmanId];
+  const elemChip = cfg.innateElement
+    ? `${ELEMENT_META[cfg.innateElement].icon} ${ELEMENT_META[cfg.innateElement].shortLabel}`
+    : null;
   if (existing) {
     const nextLv = Math.min(3, existing.level + 1) as 2 | 3;
     const statsCfg = cfg.levelStats[nextLv];
@@ -635,7 +696,12 @@ function makeWingmanCard(wingmanId: WingmanId, existing?: WingmanSlot): DraftOpt
       subtitle: statsCfg.perkText,
       rarity: isOverdrive ? 'legendary' : 'epic',
       badge: isOverdrive ? 'LV.3 OVERDRIVE' : 'UPGRADE LV.2',
-      stats: [`LV.${existing.level} → LV.${nextLv}`, `${baseDps} BASE DPS`, cfg.role.toUpperCase()],
+      stats: [
+        `LV.${existing.level} → LV.${nextLv}`,
+        `${baseDps} BASE DPS`,
+        ...(elemChip ? [elemChip] : []),
+        cfg.role.toUpperCase(),
+      ],
       isUpgrade: true,
       upgradeLevel: nextLv,
       wingmanId,
@@ -651,7 +717,12 @@ function makeWingmanCard(wingmanId: WingmanId, existing?: WingmanSlot): DraftOpt
     subtitle: cfg.description,
     rarity: 'rare',
     badge: 'NEW WINGMAN',
-    stats: [lv1.perkText, `${baseDps} BASE DPS`, cfg.role.toUpperCase()],
+    stats: [
+      lv1.perkText,
+      `${baseDps} BASE DPS`,
+      ...(elemChip ? [elemChip] : []),
+      cfg.role.toUpperCase(),
+    ],
     isUpgrade: false,
     upgradeLevel: 1,
     wingmanId,
@@ -664,6 +735,14 @@ function makeDroneCard(droneId: DroneId, existing?: DroneSlot): DraftOption {
     const nextLv = Math.min(3, existing.level + 1) as 2 | 3;
     const statsCfg = cfg.levelStats[nextLv];
     const isOverdrive = nextLv === 3;
+    const elemChip =
+      cfg.innateElement === 'hero'
+        ? nextLv >= 2
+          ? 'HERO + ⚡'
+          : 'HERO ELEM'
+        : cfg.innateElement
+          ? `${ELEMENT_META[cfg.innateElement].icon} ${ELEMENT_META[cfg.innateElement].shortLabel}`
+          : null;
     const secondStat =
       droneId === 'gate_hacker'
         ? `${statsCfg.damage}% GATE HACK`
@@ -677,7 +756,12 @@ function makeDroneCard(droneId: DroneId, existing?: DroneSlot): DraftOption {
       subtitle: statsCfg.perkText,
       rarity: isOverdrive ? 'legendary' : 'epic',
       badge: isOverdrive ? 'LV.3 OVERDRIVE' : 'UPGRADE LV.2',
-      stats: [`LV.${existing.level} → LV.${nextLv}`, secondStat, cfg.role.toUpperCase()],
+      stats: [
+        `LV.${existing.level} → LV.${nextLv}`,
+        secondStat,
+        ...(elemChip ? [elemChip] : []),
+        cfg.role.toUpperCase(),
+      ],
       isUpgrade: true,
       upgradeLevel: nextLv,
       droneId,
@@ -685,6 +769,14 @@ function makeDroneCard(droneId: DroneId, existing?: DroneSlot): DraftOption {
   }
 
   const lv1 = cfg.levelStats[1];
+  const elemChip =
+    cfg.innateElement === 'hero'
+      ? 'HERO ELEM'
+      : cfg.innateElement === 'corrosive' && droneId === 'magnet_scrap_bot'
+        ? '☣ CORR LV.2+'
+        : cfg.innateElement
+          ? `${ELEMENT_META[cfg.innateElement].icon} ${ELEMENT_META[cfg.innateElement].shortLabel}`
+          : null;
   const secondStat =
     droneId === 'gate_hacker'
       ? `${lv1.damage}% GATE HACK`
@@ -698,7 +790,12 @@ function makeDroneCard(droneId: DroneId, existing?: DroneSlot): DraftOption {
     subtitle: cfg.description,
     rarity: 'rare',
     badge: 'NEW DRONE',
-    stats: [lv1.perkText, secondStat, cfg.role.toUpperCase()],
+    stats: [
+      lv1.perkText,
+      secondStat,
+      ...(elemChip ? [elemChip] : []),
+      cfg.role.toUpperCase(),
+    ],
     isUpgrade: false,
     upgradeLevel: 1,
     droneId,
@@ -719,6 +816,10 @@ function makeAugmentCard(aug: PassiveAugment): DraftOption {
 }
 
 function makeWeaponCard(weapon: Weapon, currentWeapon: Weapon): DraftOption {
+  const maker = MANUFACTURER_TABLE[weapon.manufacturer];
+  const elemLabel = weapon.element
+    ? `${ELEMENT_META[weapon.element].icon} ${ELEMENT_META[weapon.element].label}`
+    : `Kinetic +${Math.round(KINETIC_DAMAGE_BONUS * 100)}%`;
   const delta = weapon.dps - currentWeapon.dps;
   const deltaPct = currentWeapon.dps > 0 ? Math.round((delta / currentWeapon.dps) * 100) : 0;
   const sign = delta >= 0 ? '+' : '';
@@ -740,7 +841,7 @@ function makeWeaponCard(weapon: Weapon, currentWeapon: Weapon): DraftOption {
     id: `draft-${draftUid++}`,
     kind: 'weapon',
     title: weapon.name,
-    subtitle: WEAPON_ARCHETYPES[weapon.archetype].roleTag,
+    subtitle: `${maker.name} · ${maker.traitName} · ${elemLabel}`,
     rarity: weapon.rarity,
     badge: `${RARITY_TABLE[weapon.rarity].label} ${weapon.shortName}`,
     stats,
@@ -874,7 +975,7 @@ function generateCuratedWeaponCard(ctx: SynthDraftContext): DraftOption {
 export function generateSynthTerminalDraft(ctx: SynthDraftContext): DraftOption[] {
   const depth = clampDepth(ctx.depth ?? 1);
   const sector = Math.max(1, ctx.sector ?? 1);
-  const preferHighTier = getDepthBand(depth, sector) !== 'early';
+  const preferHighTier = getDepthBand(depth, sector) !== 'act1_early';
   const cards: DraftOption[] = [];
   const usedKeys = new Set<string>();
   if (ctx.ownedAugmentIds) {
@@ -996,10 +1097,15 @@ export function rerollWeaponAffixes(weapon: Weapon): Weapon {
   const rarityIdx = RARITY_ORDER.indexOf(weapon.rarity);
   const powerLevel = Math.max(0, weapon.level - 1);
   const powerScale = 1 + powerLevel * 0.16;
+  const element = weapon.element ?? null;
+  const rawDamage = Math.max(4, round1(cfg.baseDamage * meta.damageMult * powerScale));
+  const baseDamage = element === null ? round1(rawDamage * (1 + KINETIC_DAMAGE_BONUS)) : rawDamage;
 
   const next: Weapon = {
     ...weapon,
-    damage: Math.max(4, round1(cfg.baseDamage * meta.damageMult * powerScale)),
+    manufacturer: weapon.manufacturer ?? cfg.manufacturer,
+    element,
+    damage: baseDamage,
     fireRate: round2(cfg.fireRate * (1 + rarityIdx * 0.04)),
     pellets: cfg.pellets,
     spreadRad: cfg.spreadRad,
@@ -1044,7 +1150,8 @@ export function rerollWeaponAffixes(weapon: Weapon): Weapon {
 
 /**
  * Upgrades a weapon's rarity by +1 tier (capped at Legendary), re-rolling stats/affixes/hook
- * while guaranteeing DPS never regresses below the previous weapon.
+ * while preserving manufacturer and any existing element (or allowing a new element roll if kinetic)
+ * and guaranteeing DPS never regresses below the previous weapon.
  */
 export function upgradeWeaponRarity(weapon: Weapon): Weapon {
   const nextRarity = bumpRarity(weapon.rarity, 1);
@@ -1059,6 +1166,7 @@ export function upgradeWeaponRarity(weapon: Weapon): Weapon {
     powerLevel: Math.max(0, weapon.level - 1),
     forcedArchetype: weapon.archetype,
     forcedRarity: nextRarity,
+    forcedElement: weapon.element ?? undefined,
   });
   if (rolled.dps < weapon.dps) {
     const boost = (weapon.dps * 1.12) / Math.max(1, rolled.dps);

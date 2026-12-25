@@ -1,4 +1,4 @@
-import type { Rarity, WeaponArchetypeId } from './types';
+import type { ComboId, ElementId, Rarity, WeaponArchetypeId } from './types';
 import { RARITY_ORDER } from './config/weapons';
 import highwayLoopUrl from '../assets/audio/highway_outrun_loop.mp3';
 
@@ -21,6 +21,9 @@ export class SoundFX {
   private lastShotAt = 0;
   private lastHitAt = 0;
   private lastCritAt = 0;
+  private lastElementProcAt = 0;
+  private lastDeflectAt = 0;
+  private lastComboAt = 0;
   private critStreak = 0;
 
   // Background music graph
@@ -609,6 +612,131 @@ export class SoundFX {
     const finalChord = [261.63, 329.63, 392.0, 523.25, 783.99];
     for (const freq of finalChord) {
       this.playTone(ctx, 'triangle', freq, freq, now + 0.35, 0.65, 0.042);
+    }
+  }
+
+  public playComboStinger(combo: ComboId): void {
+    const ctx = this.readyCtx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (now - this.lastComboAt < 0.12) return;
+    this.lastComboAt = now;
+
+    switch (combo) {
+      case 'superconduct': {
+        // Icy high crystalline triangle zap + crisp bandpass hiss
+        this.playTone(ctx, 'triangle', 1046.5, 1567.98, now, 0.075, 0.068);
+        this.playTone(ctx, 'triangle', 1567.98, 2093.0, now + 0.045, 0.13, 0.06);
+        this.playTone(ctx, 'sine', 2093.0, 2637.02, now + 0.07, 0.16, 0.036);
+        this.playNoise(ctx, now, 0.14, 0.048, 'bandpass', 3200, 1400, 1.8);
+        break;
+      }
+      case 'meltdown': {
+        // Low bubbling saw boom + acid resonant sweep
+        this.playTone(ctx, 'sawtooth', 180, 60, now, 0.24, 0.088);
+        this.playTone(ctx, 'triangle', 110, 48, now + 0.02, 0.22, 0.065);
+        this.playTone(ctx, 'sawtooth', 600, 1400, now + 0.015, 0.18, 0.042);
+        this.playNoise(ctx, now, 0.22, 0.052, 'bandpass', 600, 1400, 2.8);
+        break;
+      }
+      case 'thermal_shatter': {
+        // Sharp glass-snap + sub thump
+        this.playTone(ctx, 'triangle', 1800, 420, now, 0.12, 0.062);
+        this.playNoise(ctx, now, 0.13, 0.062, 'highpass', 2400, 1200, 1.4);
+        this.playTone(ctx, 'sine', 150, 45, now, 0.2, 0.105);
+        this.playTone(ctx, 'sawtooth', 120, 40, now + 0.01, 0.14, 0.045);
+        break;
+      }
+      case 'acid_arc': {
+        // Crackling electric arpeggio
+        const notes = [523.25, 783.99, 1174.66, 1567.98];
+        notes.forEach((freq, i) => {
+          const t = now + i * 0.032;
+          this.playTone(ctx, i % 2 === 0 ? 'square' : 'triangle', freq, freq * 1.04, t, 0.09, 0.042);
+        });
+        this.playNoise(ctx, now, 0.14, 0.042, 'bandpass', 2600, 1000, 2.4);
+        break;
+      }
+    }
+  }
+
+  public playElementProc(element: ElementId): void {
+    const ctx = this.readyCtx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (now - this.lastElementProcAt < 0.08) return;
+    this.lastElementProcAt = now;
+
+    switch (element) {
+      case 'cryo':
+        this.playTone(ctx, 'sine', 1320, 1760, now, 0.06, 0.024);
+        this.playNoise(ctx, now, 0.045, 0.016, 'highpass', 3600, 4800, 1.2);
+        break;
+      case 'shock':
+        this.playTone(ctx, 'square', 880, 1420, now, 0.042, 0.016);
+        this.playNoise(ctx, now, 0.04, 0.02, 'bandpass', 2900, 1600, 2.0);
+        break;
+      case 'plasma':
+        this.playTone(ctx, 'sawtooth', 420, 260, now, 0.065, 0.02);
+        this.playTone(ctx, 'triangle', 680, 390, now + 0.01, 0.055, 0.016);
+        break;
+      case 'corrosive':
+        this.playTone(ctx, 'triangle', 520, 310, now, 0.06, 0.022);
+        this.playNoise(ctx, now, 0.055, 0.018, 'bandpass', 1100, 620, 2.2);
+        break;
+    }
+  }
+
+  public playOrbitalWarning(): void {
+    const ctx = this.readyCtx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Rising dual-tone orbital lock sonar chime
+    this.playTone(ctx, 'sine', 587.33, 880.0, now, 0.14, 0.052);
+    this.playTone(ctx, 'triangle', 1174.66, 1760.0, now, 0.11, 0.026);
+    this.playTone(ctx, 'sine', 783.99, 1318.5, now + 0.13, 0.18, 0.054);
+    this.playTone(ctx, 'triangle', 1567.98, 2093.0, now + 0.15, 0.14, 0.024);
+  }
+
+  public playShieldDeflect(): void {
+    const ctx = this.readyCtx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (now - this.lastDeflectAt < 0.09) return;
+    this.lastDeflectAt = now;
+    // Crisp metallic ricochet ping
+    this.playTone(ctx, 'sine', 1480, 2200, now, 0.07, 0.042);
+    this.playTone(ctx, 'triangle', 1110, 1760, now + 0.008, 0.058, 0.028);
+  }
+
+  public playCampaignVictory(): void {
+    const ctx = this.readyCtx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Grand ascending synthwave campaign finale fanfare with lush chord bloom
+    const fanfare = [
+      { freq: 392.0, at: 0.0, dur: 0.16 },
+      { freq: 523.25, at: 0.12, dur: 0.18 },
+      { freq: 659.25, at: 0.24, dur: 0.18 },
+      { freq: 783.99, at: 0.36, dur: 0.22 },
+      { freq: 1046.5, at: 0.5, dur: 0.36 },
+      { freq: 1318.5, at: 0.68, dur: 0.95 },
+    ];
+    for (const note of fanfare) {
+      const t = now + note.at;
+      this.playTone(ctx, 'sawtooth', note.freq, note.freq * 1.004, t, note.dur, 0.062);
+      this.playTone(ctx, 'triangle', note.freq * 0.5, note.freq * 0.5, t, note.dur, 0.054);
+    }
+
+    // Sub bass resolution
+    this.playTone(ctx, 'triangle', 130.81, 130.81, now + 0.68, 1.15, 0.095);
+    this.playTone(ctx, 'sine', 65.41, 65.41, now + 0.68, 1.15, 0.08);
+
+    // Lush final Cmaj9 chord bloom
+    const bloomChord = [261.63, 329.63, 392.0, 493.88, 587.33, 783.99, 1046.5];
+    for (const freq of bloomChord) {
+      this.playTone(ctx, 'triangle', freq, freq * 1.002, now + 0.68, 1.15, 0.036);
+      this.playTone(ctx, 'sine', freq * 2, freq * 2, now + 0.72, 0.9, 0.014);
     }
   }
 }

@@ -1,4 +1,5 @@
 import { SoundFX } from './audio';
+import { getActConfig } from './config/acts';
 import {
   BALANCE,
   getLaneCenter,
@@ -13,6 +14,20 @@ import {
   WORLD_H,
 } from './config/balance';
 import { DRONE_CONFIGS, PASSIVE_AUGMENTS, WINGMAN_CONFIGS } from './config/classes';
+import {
+  COMBO_BOSS_HULL_SCALE,
+  COMBO_CONFIG,
+  COMBO_TARGET_ICD,
+  createEmptyComboCounts,
+  createEmptyEnemyStatus,
+  ELEMENT_IDS,
+  ELEMENT_META,
+  ELEMENT_STATUS_CONFIG,
+  ELEMENTAL_BARREL_CHANCE,
+  ELEMENTAL_BARREL_RADIUS,
+  KINETIC_DAMAGE_BONUS,
+  resolveComboPair,
+} from './config/elements';
 import {
   buildNodeEncounter,
   ENEMY_CONFIGS,
@@ -44,6 +59,7 @@ import {
   bumpRarity,
   clampEncounterFloor,
   cloneWeapon,
+  computeWeaponDps,
   createLootDroughtState,
   createStarterWeapon,
   generateSynthTerminalDraft,
@@ -53,6 +69,7 @@ import {
 } from './loot';
 import { SynthwaveRenderer } from './renderer';
 import type {
+  AcidPoolZone,
   BalanceConfig,
   BossPart,
   Bullet,
@@ -61,6 +78,7 @@ import type {
   CombatNodeKind,
   CombatNodeParams,
   CombatNodeResult,
+  ComboId,
   CrateKind,
   DamageNumber,
   DraftOption,
@@ -68,8 +86,10 @@ import type {
   DroneSlot,
   DropSource,
   EffectRing,
+  ElementId,
   Enemy,
   EnemyKind,
+  EnemyStatusState,
   ExplosiveBarrel,
   FlipGate,
   GameState,
@@ -80,7 +100,9 @@ import type {
   LootCrate,
   LootDrop,
   LootDroughtState,
+  ManufacturerId,
   NodeOutroKind,
+  OrbitalStrike,
   Particle,
   PlayerMods,
   Rarity,
@@ -89,6 +111,7 @@ import type {
   SectorBoss,
   ShieldBarrier,
   SniperBeam,
+  SolarPrismRay,
   SquadDisplayUnit,
   Weapon,
   WeaponArchetypeId,
@@ -204,16 +227,29 @@ export class LootLaneEngine {
   private activeBullets: Bullet[] = [];
   private enemies: Enemy[] = [];
   private sniperBeams: SniperBeam[] = [];
+  private orbitalStrikes: OrbitalStrike[] = [];
+  private prismRays: SolarPrismRay[] = [];
+  private biomeHazardCooldown = 5.0;
+  private mirrorDeflectToastCooldown = 0;
+  private aegisShieldBreachTimer = 0;
   private boss: SectorBoss | null = null;
   private gates: FlipGate[] = [];
   private crates: LootCrate[] = [];
   private barrels: ExplosiveBarrel[] = [];
   private barriers: ShieldBarrier[] = [];
+  private acidPools: AcidPoolZone[] = [];
   private drops: LootDrop[] = [];
   private dmgNumbers: DamageNumber[] = [];
   private particles: Particle[] = [];
   private rings: EffectRing[] = [];
   private zaps: LaserZap[] = [];
+
+  // Manufacturer & Drone status runtime state (P3-2 / P3-3)
+  private kestrelSpool = 0;
+  private meridianLockTargetId: number | null = null;
+  private meridianLockStacks = 0;
+  private meridianLockTimer = 0;
+  private magnetCorrCooldowns = new Map<number, number>();
 
   // Run telemetry
   private stats: RunStats = this.createEmptyStats();
@@ -239,6 +275,9 @@ export class LootLaneEngine {
         source: 'hero',
         archetype: 'pulse_repeater',
         rarity: 'common',
+        element: null,
+        manufacturer: undefined,
+        bounceStacks: 0,
         x: 0,
         y: 0,
         vx: 0,
@@ -267,6 +306,9 @@ export class LootLaneEngine {
       const b = this.bulletPool[i];
       if (!b.active) {
         b.active = true;
+        b.element = null;
+        b.manufacturer = undefined;
+        b.bounceStacks = 0;
         b.hitIds.clear();
         b.homingTargetId = undefined;
         b.bouncesLeft = 0;
@@ -340,6 +382,11 @@ export class LootLaneEngine {
     this.prevPlayerX = ROAD_CENTER;
     this.targetX = ROAD_CENTER;
     this.playerBankAngle = 0;
+    this.kestrelSpool = 0;
+    this.meridianLockTargetId = null;
+    this.meridianLockStacks = 0;
+    this.meridianLockTimer = 0;
+    this.magnetCorrCooldowns.clear();
 
     this.mods = {
       ...campaign.mods,
@@ -388,12 +435,17 @@ export class LootLaneEngine {
       this.currentSector,
       this.currentNodeKind
     );
+    const actInfo = getActConfig(this.currentSector);
+    const actBadge = this.formatActBadge(actInfo.act, actInfo.isEndless);
     this.elapsedSeconds = 0;
     this.timelineIndex = 0;
     this.fillerCooldown = Math.max(1.8, startDensity.fillerInterval * 0.85);
+    this.biomeHazardCooldown = 4.6;
+    this.mirrorDeflectToastCooldown = 0;
+    this.aegisShieldBreachTimer = 0;
     this.activeHordeLane = 2;
     this.laneWaveCounter = 0;
-    this.phaseLabel = `${this.currentEncounter.title} · LV.${this.getCurrentEnemyLevel()}`;
+    this.phaseLabel = `${actBadge} D${this.currentDepth} · ${actInfo.config.name.toUpperCase()} · LV.${this.getCurrentEnemyLevel()}`;
     this.bannerTimer = 0;
     this.trooperDmgBuffer.clear();
 
@@ -401,11 +453,14 @@ export class LootLaneEngine {
     this.activeBullets = [];
     this.enemies = [];
     this.sniperBeams = [];
+    this.orbitalStrikes = [];
+    this.prismRays = [];
     this.boss = null;
     this.gates = [];
     this.crates = [];
     this.barrels = [];
     this.barriers = [];
+    this.acidPools = [];
     this.drops = [];
     this.dmgNumbers = [];
     this.particles = [];
@@ -424,12 +479,23 @@ export class LootLaneEngine {
     this.activeBullets = [];
     this.enemies = [];
     this.sniperBeams = [];
+    this.orbitalStrikes = [];
+    this.prismRays = [];
+    this.biomeHazardCooldown = 5.0;
+    this.mirrorDeflectToastCooldown = 0;
+    this.aegisShieldBreachTimer = 0;
     this.boss = null;
     this.gates = [];
     this.crates = [];
     this.barrels = [];
     this.barriers = [];
+    this.acidPools = [];
     this.drops = [];
+    this.kestrelSpool = 0;
+    this.meridianLockTargetId = null;
+    this.meridianLockStacks = 0;
+    this.meridianLockTimer = 0;
+    this.magnetCorrCooldowns.clear();
     this.nodeOutroKind = 'none';
     this.nodeOutroTimer = 0;
     this.nodeOutroDuration = 0;
@@ -481,12 +547,17 @@ export class LootLaneEngine {
 
   // ==================== PLAYTEST / DEBUG CONTROLS (P1-7) ====================
 
-  public debugSpawnWeapon(archetype: WeaponArchetypeId, rarity: Rarity): void {
+  public debugSpawnWeapon(
+    archetype: WeaponArchetypeId,
+    rarity: Rarity,
+    forcedElement?: ElementId | 'none'
+  ): void {
     if (this.state === 'title') this.startNewRun();
     const w = generateWeapon({
       powerLevel: this.getPowerLevel(),
       forcedArchetype: archetype,
       forcedRarity: rarity,
+      forcedElement,
       lootLuckBonus: this.getTotalLootLuck(),
       depth: this.currentDepth,
       sector: this.currentSector,
@@ -494,13 +565,18 @@ export class LootLaneEngine {
     this.equipWeapon(w);
   }
 
-  public debugDropWeapon(rarity: Rarity, archetype?: WeaponArchetypeId): Weapon | null {
+  public debugDropWeapon(
+    rarity: Rarity,
+    archetype?: WeaponArchetypeId,
+    forcedElement?: ElementId | 'none'
+  ): Weapon | null {
     if (this.state === 'title') this.startNewRun();
     if (this.state !== 'playing') return null;
     const w = generateWeapon({
       powerLevel: this.getPowerLevel(),
       forcedRarity: rarity,
       forcedArchetype: archetype,
+      forcedElement,
       lootLuckBonus: this.getTotalLootLuck(),
       depth: this.currentDepth,
       sector: this.currentSector,
@@ -522,6 +598,41 @@ export class LootLaneEngine {
     return w;
   }
 
+  public debugSetWeaponElement(element: ElementId | null): void {
+    if (this.state === 'title') this.startNewRun();
+    const prev = this.weapon.element;
+    if (prev !== element) {
+      if (prev === null && element !== null) {
+        this.weapon.damage = Math.max(
+          1,
+          Math.round((this.weapon.damage / (1 + KINETIC_DAMAGE_BONUS)) * 10) / 10
+        );
+      } else if (prev !== null && element === null) {
+        this.weapon.damage = Math.max(
+          1,
+          Math.round(this.weapon.damage * (1 + KINETIC_DAMAGE_BONUS) * 10) / 10
+        );
+      }
+      this.weapon.element = element;
+      this.weapon.dps = computeWeaponDps(this.weapon);
+    }
+    const label = element ? `${ELEMENT_META[element].icon} ${ELEMENT_META[element].label}` : 'KINETIC (+8%)';
+    const color = element ? ELEMENT_META[element].color : '#e2e8f0';
+    this.callbacks.onLootToast(`WEAPON ELEMENT: ${label}`, color);
+    this.spawnFloatingText(this.playerX, PLAYER_Y - 52, label, color, 1.12, 1);
+    this.emitHud();
+  }
+
+  public debugSpawnElementalBarrel(element?: ElementId): void {
+    if (this.state === 'title') this.startNewRun();
+    if (this.state !== 'playing') return;
+    const el = element ?? ELEMENT_IDS[Math.floor(Math.random() * ELEMENT_IDS.length)];
+    this.spawnBarrel(this.playerX, 190, 1, el);
+    const meta = ELEMENT_META[el];
+    this.callbacks.onLootToast(`SPAWNED ${meta.icon} ${meta.label} BARREL`, meta.color);
+    this.spawnFloatingText(this.playerX, 165, `${meta.icon} ${meta.label} BARREL`, meta.color, 1.0, 0);
+  }
+
   public debugTriggerDraft(): void {
     if (this.state === 'title') this.startNewRun();
     if (this.state !== 'playing') return;
@@ -533,14 +644,78 @@ export class LootLaneEngine {
     if (this.state !== 'playing') return;
     this.enemies = [];
     this.sniperBeams = [];
+    this.orbitalStrikes = [];
+    this.prismRays = [];
     this.gates = [];
     this.crates = [];
     this.barrels = [];
     this.barriers = [];
+    this.acidPools = [];
     this.elapsedSeconds = this.currentNodeDuration;
     this.timelineIndex = this.currentTimeline.length;
     this.spawnSectorBoss();
     this.emitHud();
+  }
+
+  public debugJumpToActBoss(act: number, heliosPhase?: 1 | 2 | 3): void {
+    if (this.state === 'title') this.startNewRun();
+    if (this.state !== 'playing') return;
+    this.enemies = [];
+    this.sniperBeams = [];
+    this.orbitalStrikes = [];
+    this.prismRays = [];
+    this.gates = [];
+    this.crates = [];
+    this.barrels = [];
+    this.barriers = [];
+    this.acidPools = [];
+    this.drops = [];
+    this.nodeOutroKind = 'none';
+    this.nodeOutroTimer = 0;
+    this.nodeOutroDuration = 0;
+    this.currentSector = Math.max(1, Math.round(act));
+    this.currentDepth = 8;
+    this.currentNodeKind = 'boss_interchange';
+    this.currentEncounter = buildNodeEncounter('boss_interchange', 8, this.currentSector);
+    this.currentTimeline = this.currentEncounter.timeline;
+    this.currentNodeDuration = this.currentEncounter.durationSeconds;
+    this.elapsedSeconds = this.currentNodeDuration;
+    this.timelineIndex = this.currentTimeline.length;
+    this.spawnSectorBoss();
+    if (heliosPhase && this.boss && this.boss.kind === 'helios_zero' && heliosPhase >= 2) {
+      this.boss.y = this.boss.targetY;
+      if (heliosPhase === 2) {
+        this.boss.hp = Math.round(this.boss.maxHp * 0.65);
+        this.transitionHeliosPhase2(false);
+      } else {
+        this.boss.hp = Math.round(this.boss.maxHp * 0.32);
+        this.transitionHeliosPhase2(true);
+        this.transitionHeliosPhase3();
+      }
+    }
+    this.emitHud();
+  }
+
+  public debugSpawnBiomeEnemy(kind: EnemyKind | 'orbital_strike'): void {
+    if (this.state === 'title') this.startNewRun();
+    if (this.state !== 'playing') return;
+    if (kind === 'orbital_strike') {
+      const lane = this.getPlayerLane();
+      this.spawnOrbitalStrike(lane);
+      this.callbacks.onLootToast('SPAWNED ORBITAL STRIKE', '#38bdf8');
+      this.spawnFloatingText(
+        getLaneCenter(lane),
+        PLAYER_Y - 56,
+        'ORBITAL STRIKE!',
+        '#38bdf8',
+        1.08,
+        1
+      );
+      return;
+    }
+    this.spawnEnemy(kind, ROAD_CENTER, 120, this.getCurrentEnemyLevel());
+    const cfg = ENEMY_CONFIGS[kind];
+    this.callbacks.onLootToast(`SPAWNED ${cfg.name.toUpperCase()}`, cfg.accentColor);
   }
 
   public debugSpawnLootSpeeder(): void {
@@ -605,6 +780,7 @@ export class LootLaneEngine {
     const progress = this.boss
       ? 1
       : Math.min(1, this.elapsedSeconds / Math.max(1, this.currentNodeDuration));
+    const actInfo = getActConfig(this.currentSector);
 
     return {
       state: this.state,
@@ -624,9 +800,20 @@ export class LootLaneEngine {
       phaseLabel: this.phaseLabel,
       bossActive: Boolean(this.boss && !this.boss.defeated),
       bossHpPct: this.boss ? Math.max(0, this.boss.hp / this.boss.maxHp) : 0,
+      bossName: this.boss ? this.boss.name : '',
+      bossShieldPct:
+        this.boss && this.boss.maxShieldHp > 0
+          ? Math.max(0, this.boss.shieldHp / this.boss.maxShieldHp)
+          : 0,
       weapon: this.weapon,
       effectiveDps: this.getEffectiveTeamDps(),
       critChanceTotal: this.getTotalCritChance(),
+      combosTriggered: this.stats.combosTriggered,
+      spoolRatio: this.weapon.manufacturer === 'kestrel' ? this.kestrelSpool : 0,
+      meridianLockStacks:
+        this.weapon.manufacturer === 'meridian' && this.meridianLockTimer > 0
+          ? this.meridianLockStacks
+          : 0,
       wingmen: this.wingmen.map((wm) => {
         const cfg = WINGMAN_CONFIGS[wm.id];
         return {
@@ -635,6 +822,7 @@ export class LootLaneEngine {
           level: wm.level,
           side: wm.side,
           color: wm.level === 3 ? cfg.overdriveColor : cfg.color,
+          element: cfg.innateElement,
         };
       }),
       drones: this.drones.map((d) => {
@@ -644,12 +832,17 @@ export class LootLaneEngine {
           name: cfg.shortName,
           level: d.level,
           color: d.level === 3 ? cfg.overdriveColor : cfg.color,
+          element: cfg.innateElement,
         };
       }),
       mods: { ...this.mods },
       nodeBuffs: { ...this.nodeMods },
       depth: this.currentDepth,
       sector: this.currentSector,
+      act: actInfo.act,
+      biomeId: actInfo.config.biomeId,
+      biomeName: actInfo.config.name,
+      isEndless: actInfo.isEndless,
       enemyLevel: this.getCurrentEnemyLevel(),
       enemyTier: getEnemyTier(this.getCurrentEnemyLevel()),
       baseStartingTroopers: this.baseStartingTroopers,
@@ -673,6 +866,8 @@ export class LootLaneEngine {
       scrapCollected: 0,
       weaponsLooted: 0,
       score: 0,
+      combosTriggered: 0,
+      combosByType: createEmptyComboCounts(),
     };
   }
 
@@ -852,7 +1047,10 @@ export class LootLaneEngine {
   }
 
   private getTotalFireRateMult(): number {
-    return Math.max(0.55, this.mods.fireRateMult + this.nodeMods.fireRateAdd);
+    const base = Math.max(0.55, this.mods.fireRateMult + this.nodeMods.fireRateAdd);
+    return this.weapon.manufacturer === 'kestrel'
+      ? base * (1 + this.kestrelSpool * 0.24)
+      : base;
   }
 
   private getTotalCritChance(): number {
@@ -1241,6 +1439,27 @@ export class LootLaneEngine {
     const desiredBank = Math.max(-0.26, Math.min(0.26, vx * 0.00055));
     this.playerBankAngle += (desiredBank - this.playerBankAngle) * Math.min(1, dt * 16);
 
+    // Kestrel Overdrive Spool (ramps +24% ROF over 2s while holding lane, decays when dashing)
+    if (this.weapon.manufacturer === 'kestrel') {
+      if (Math.abs(vx) < 130) {
+        this.kestrelSpool = Math.min(1, this.kestrelSpool + dt / 2.0);
+      } else {
+        this.kestrelSpool = Math.max(0, this.kestrelSpool - dt * 1.15);
+      }
+    } else if (this.kestrelSpool > 0) {
+      this.kestrelSpool = Math.max(0, this.kestrelSpool - dt * 2.5);
+    }
+
+    // Meridian Smart-Lock decay
+    if (this.meridianLockTimer > 0) {
+      this.meridianLockTimer -= dt;
+      if (this.meridianLockTimer <= 0) {
+        this.meridianLockTimer = 0;
+        this.meridianLockTargetId = null;
+        this.meridianLockStacks = 0;
+      }
+    }
+
     // Timers
     if (this.muzzleFlashTimer > 0) this.muzzleFlashTimer -= dt;
     if (this.heroHurtFlash > 0) this.heroHurtFlash -= dt;
@@ -1279,6 +1498,8 @@ export class LootLaneEngine {
     this.updateEnemies(dt);
     this.updateSniperBeams(dt);
     this.updateBoss(dt);
+    this.updateBiomeHazards(dt);
+    this.updateStatusEffects(dt);
     this.updateVfx(dt);
 
     // Throttled HUD sync
@@ -1346,9 +1567,20 @@ export class LootLaneEngine {
       }
 
       const rarityTier = Math.floor(RARITY_ORDER.indexOf(this.weapon.rarity) / 2);
+      const nonCritColor =
+        this.weapon.element !== null
+          ? this.blendHexColor(
+              arch.projectileColor,
+              ELEMENT_META[this.weapon.element].color,
+              0.62
+            )
+          : arch.projectileColor;
       b.source = 'hero';
       b.archetype = this.weapon.archetype;
       b.rarity = this.weapon.rarity;
+      b.element = this.weapon.element;
+      b.manufacturer = this.weapon.manufacturer;
+      b.bounceStacks = 0;
       b.x = originX;
       b.y = PLAYER_Y - 24;
       b.vx = Math.sin(angle) * this.weapon.bulletSpeed;
@@ -1360,20 +1592,22 @@ export class LootLaneEngine {
       b.blastRadius = blastRadius;
       b.gateFlipMult = this.weapon.gateFlipMult * this.mods.gateFlipMult;
       b.vaultBreakerMult = this.weapon.vaultBreakerMult * this.mods.vaultBreakerMult;
-      b.knockback = 0;
+      b.knockback = this.weapon.manufacturer === 'caldera' ? 24 : 0;
       b.color =
         critTier === 2
           ? '#ff7b00'
           : critTier === 1
             ? '#fde047'
-            : arch.projectileColor;
+            : nonCritColor;
       b.width = arch.projectileWidth + (critTier === 2 ? 1.8 : critTier === 1 ? 0.8 : 0);
       b.length = arch.projectileLength + (critTier === 2 ? 6 : 0);
       b.life = this.weapon.archetype === 'ricochet_disc' ? 2.4 : 1.45;
       b.legendaryHook = this.weapon.legendaryHook;
       b.bouncesLeft = this.weapon.archetype === 'ricochet_disc' ? 2 + rarityTier : 0;
       b.hasSplit = false;
-      b.chainCount = this.weapon.archetype === 'arc_coil' ? 2 + rarityTier : 0;
+      b.chainCount =
+        (this.weapon.archetype === 'arc_coil' ? 2 + rarityTier : 0) +
+        (this.weapon.manufacturer === 'faraday' ? 1 : 0);
     }
 
     this.audio.playShot(this.weapon.archetype);
@@ -1417,6 +1651,7 @@ export class LootLaneEngine {
       b.source = isVeteran ? 'veteran' : 'trooper';
       b.archetype = 'pulse_repeater';
       b.rarity = this.weapon.rarity;
+      b.element = null;
       b.x = x;
       b.y = y - 14;
       b.vx = Math.sin(angle) * speed;
@@ -1484,6 +1719,9 @@ export class LootLaneEngine {
       const wx = this.playerX + (wm.side === 'left' ? -38 : 38);
       const wy = PLAYER_Y + 6;
       const color = wm.level === 3 ? cfg.overdriveColor : cfg.color;
+      const wmElement = cfg.innateElement;
+      const boltColor =
+        wmElement !== null ? this.blendHexColor(color, ELEMENT_META[wmElement].color, 0.45) : color;
 
       // Breacher Mech targets nearest Vault Crate / Heavy / Boss for micro-missiles
       let targetX: number | null = null;
@@ -1519,6 +1757,7 @@ export class LootLaneEngine {
         b.source = 'wingman';
         b.archetype = wm.id === 'breacher_mech' ? 'gyro_rocket_pod' : wm.id === 'vanguard_bruiser' ? 'prism_scattergun' : 'pulse_repeater';
         b.rarity = wm.level === 3 ? 'legendary' : wm.level === 2 ? 'epic' : 'rare';
+        b.element = wmElement;
         b.x = wx;
         b.y = wy - 16;
         b.vx = Math.sin(angle) * speed;
@@ -1531,7 +1770,7 @@ export class LootLaneEngine {
         b.gateFlipMult = st.gateMult * this.mods.gateFlipMult;
         b.vaultBreakerMult = st.vaultMult * this.mods.vaultBreakerMult;
         b.knockback = st.knockback;
-        b.color = color;
+        b.color = boltColor;
         b.width = wm.id === 'breacher_mech' ? 5 : 3;
         b.length = wm.id === 'heavy_gunner' ? 16 : 12;
         b.life = 1.35;
@@ -1551,6 +1790,40 @@ export class LootLaneEngine {
       d.y += (targetY - d.y) * Math.min(1, dt * 14);
 
       if (d.beamTimer > 0) d.beamTimer -= dt;
+
+      // Magnet/Scrap Bot Lv.2+ Corrosive aura ping (1.2s cooldown independent of zap cooldown)
+      if (d.id === 'magnet_scrap_bot' && d.level >= 2) {
+        const prevCd = this.magnetCorrCooldowns.get(d.slotIndex) ?? 0;
+        const nextCd = prevCd - dt;
+        if (nextCd <= 0) {
+          const pingRange = st.magnetRange * 0.65;
+          const pingTargets = this.enemies.filter(
+            (e) => !e.dead && e.hp > 0 && Math.hypot(e.x - d.x, e.y - d.y) <= pingRange
+          );
+          if (pingTargets.length > 0) {
+            this.magnetCorrCooldowns.set(d.slotIndex, 1.2);
+            const pingDmg = Math.max(4, Math.round(st.damage * 0.35 * slotScale));
+            this.rings.push({
+              x: d.x,
+              y: d.y,
+              radius: 12,
+              maxRadius: pingRange,
+              color: ELEMENT_META.corrosive.color,
+              life: 0.28,
+              maxLife: 0.28,
+              lineWidth: 2,
+            });
+            for (const e of pingTargets) {
+              this.applyElementalStatus(e, 'corrosive', pingDmg, 'drone', false, 1, false, 1);
+            }
+          } else {
+            this.magnetCorrCooldowns.set(d.slotIndex, 0.2);
+          }
+        } else {
+          this.magnetCorrCooldowns.set(d.slotIndex, nextCd);
+        }
+      }
+
       d.cooldown -= dt;
       if (d.cooldown > 0) continue;
 
@@ -1606,6 +1879,36 @@ export class LootLaneEngine {
             }
           }
           fired = true;
+        } else {
+          // Fallback: when no Flip-Gate is in range, Shock-chip closest visible threat!
+          const chipRange = st.range * 0.72;
+          let closestEnemy: Enemy | null = null;
+          let bestDist = chipRange;
+          for (const e of this.enemies) {
+            if (e.dead || e.hp <= 0 || e.y < -10) continue;
+            const dist = Math.hypot(e.x - d.x, e.y - d.y);
+            if (dist <= bestDist) {
+              bestDist = dist;
+              closestEnemy = e;
+            }
+          }
+          if (closestEnemy) {
+            const chipDmg = Math.round(14 * slotScale);
+            this.fireDroneBeam(d, closestEnemy.x, closestEnemy.y, ELEMENT_META.shock.color, 0.12);
+            this.hitEnemy(
+              closestEnemy,
+              chipDmg,
+              0,
+              closestEnemy.x,
+              closestEnemy.y,
+              'drone',
+              0,
+              false,
+              'shock'
+            );
+            this.spawnSparks(closestEnemy.x, closestEnemy.y, ELEMENT_META.shock.color, 3);
+            fired = true;
+          }
         }
       } else if (d.id === 'lockon_sniper') {
         // Priority lock: Boss Crit Core / Boss Part > Vault Crate > Mini-Boss > Barrier Bruiser > Armored Crate > Highest HP Enemy
@@ -1616,8 +1919,12 @@ export class LootLaneEngine {
             d.level === 3
               ? Math.max(1, Math.round(st.damage * slotScale * this.getTotalCritMult() * 1.35))
               : this.computeCritDamage(st.damage * slotScale, 1);
+          const heroEl = this.weapon.element;
           this.fireDroneBeam(d, prio.x, prio.y, beamColor, 0.18);
-          prio.applyDamage(dmg, critTier);
+          prio.applyDamage(dmg, critTier, heroEl);
+          if (d.level >= 2 && heroEl !== 'shock' && prio.applyExtraElement) {
+            prio.applyExtraElement('shock', Math.round(dmg * 0.45), critTier >= 1);
+          }
           this.audio.playHit(critTier);
           fired = true;
         }
@@ -1642,7 +1949,7 @@ export class LootLaneEngine {
               life: 0.14,
               maxLife: 0.14,
             });
-            this.hitEnemy(target, dmg, 0, target.x, target.y, 'drone', 22);
+            this.hitEnemy(target, dmg, 0, target.x, target.y, 'drone', 22, false, 'shock');
             fromX = target.x;
             fromY = target.y;
           }
@@ -1654,8 +1961,9 @@ export class LootLaneEngine {
         const prio = this.findPriorityTarget(d.x, d.y, st.range, false);
         if (prio) {
           const dmg = Math.round(st.damage * slotScale);
-          this.fireDroneBeam(d, prio.x, prio.y, beamColor, 0.12);
-          prio.applyDamage(dmg, 0);
+          const el: ElementId | null = d.level >= 2 ? 'corrosive' : null;
+          this.fireDroneBeam(d, prio.x, prio.y, el ? ELEMENT_META.corrosive.color : beamColor, 0.12);
+          prio.applyDamage(dmg, 0, el);
           fired = true;
         }
       }
@@ -1676,12 +1984,28 @@ export class LootLaneEngine {
     oy: number,
     range: number,
     prioritizeVaultsAndBoss: boolean
-  ): { x: number; y: number; applyDamage: (dmg: number, critTier: 0 | 1 | 2) => void } | null {
-    // 1. Sector Boss exposed Crit Core or active parts
+  ): {
+    x: number;
+    y: number;
+    applyDamage: (dmg: number, critTier: 0 | 1 | 2, element?: ElementId | null) => void;
+    applyExtraElement?: (element: ElementId, refDmg: number, isCrit: boolean) => void;
+  } | null {
+    // 1. Sector Boss exposed Crit/Carrier/Sovereign Core or active parts
     if (prioritizeVaultsAndBoss && this.boss && !this.boss.defeated) {
       const targetPart =
-        this.boss.parts.find((p) => p.kind === 'crit_core' && p.exposed && !p.destroyed) ??
-        this.boss.parts.find((p) => !p.destroyed && p.kind !== 'crit_core');
+        this.boss.parts.find(
+          (p) =>
+            (p.kind === 'crit_core' || p.kind === 'carrier_core' || p.kind === 'sovereign_core') &&
+            p.exposed &&
+            !p.destroyed
+        ) ??
+        this.boss.parts.find(
+          (p) =>
+            !p.destroyed &&
+            p.kind !== 'crit_core' &&
+            p.kind !== 'carrier_core' &&
+            p.kind !== 'sovereign_core'
+        );
       if (targetPart) {
         const px = this.boss.x + targetPart.offsetX;
         const py = this.boss.y + targetPart.offsetY;
@@ -1689,7 +2013,13 @@ export class LootLaneEngine {
           return {
             x: px,
             y: py,
-            applyDamage: (dmg, critTier) => this.hitBossPart(targetPart, dmg, critTier, px, py),
+            applyDamage: (dmg, critTier, element) =>
+              this.hitBossPart(targetPart, dmg, critTier, px, py, element ?? null, 'drone'),
+            applyExtraElement: (element, refDmg, isCrit) => {
+              if (this.boss && !this.boss.defeated && this.boss.hp > 0) {
+                this.applyElementToBoss(this.boss, element, refDmg, px, py, isCrit, 1.0, false);
+              }
+            },
           };
         }
       }
@@ -1702,13 +2032,14 @@ export class LootLaneEngine {
           return {
             x: c.x,
             y: c.y,
-            applyDamage: (dmg, critTier) => this.hitCrate(c, dmg, critTier, c.x, c.y),
+            applyDamage: (dmg, critTier, element) =>
+              this.hitCrate(c, dmg, critTier, c.x, c.y, element ?? null),
           };
         }
       }
     }
 
-    // 3. Highest-HP visible enemy (Loot-Speeder / Mini-Boss / Barrier Bruiser / etc.)
+    // 3. Highest-HP visible enemy (Loot-Speeder / Mini-Boss / Vault Guardian / Barrier Bruiser / etc.)
     let bestEnemy: Enemy | null = null;
     let bestWeight = -1;
     for (const e of this.enemies) {
@@ -1719,9 +2050,15 @@ export class LootLaneEngine {
           ? 2000
           : e.kind === 'mini_boss'
             ? 1400
-            : e.kind === 'barrier_bruiser'
-              ? 600
-              : 0;
+            : e.kind === 'vault_guardian_mech'
+              ? 850
+              : e.kind === 'barrier_bruiser'
+                ? 600
+                : e.kind === 'solar_prism_turret'
+                  ? 500
+                  : e.kind === 'shield_pylon_drone'
+                    ? 450
+                    : 0;
       const w = e.hp + bonus;
       if (w > bestWeight) {
         bestWeight = w;
@@ -1733,7 +2070,13 @@ export class LootLaneEngine {
       return {
         x: target.x,
         y: target.y,
-        applyDamage: (dmg, critTier) => this.hitEnemy(target, dmg, critTier, target.x, target.y, 'drone', 0, true),
+        applyDamage: (dmg, critTier, element) =>
+          this.hitEnemy(target, dmg, critTier, target.x, target.y, 'drone', 0, true, element ?? null),
+        applyExtraElement: (element, refDmg, isCrit) => {
+          if (!target.dead && target.hp > 0) {
+            this.applyElementalStatus(target, element, refDmg, 'drone', isCrit, 1.0, false);
+          }
+        },
       };
     }
 
@@ -1743,7 +2086,8 @@ export class LootLaneEngine {
         return {
           x: c.x,
           y: c.y,
-          applyDamage: (dmg, critTier) => this.hitCrate(c, dmg, critTier, c.x, c.y),
+          applyDamage: (dmg, critTier, element) =>
+            this.hitCrate(c, dmg, critTier, c.x, c.y, element ?? null),
         };
       }
     }
@@ -1786,6 +2130,11 @@ export class LootLaneEngine {
           b.vx = -b.vx;
           b.bouncesLeft -= 1;
           b.hitIds.clear();
+          // Parallax Kinetic Bank: +25% disc damage per guardrail bounce (max 3x)
+          if (b.manufacturer === 'parallax' && (b.bounceStacks ?? 0) < 3) {
+            b.bounceStacks = (b.bounceStacks ?? 0) + 1;
+            b.damage = Math.round(b.damage * 1.25);
+          }
           this.spawnSparks(b.x, b.y, '#00f0ff', 7);
           this.spawnSparks(b.x, b.y, '#ff2bd6', 4);
           this.rings.push({
@@ -1826,7 +2175,11 @@ export class LootLaneEngine {
         ) {
           b.hitIds.add(bar.id);
           bar.hitFlash = 0.08;
-          bar.hp -= b.damage;
+          const barDmg =
+            b.element === 'shock'
+              ? Math.round(b.damage * ELEMENT_STATUS_CONFIG.shock.shieldMult)
+              : b.damage;
+          bar.hp -= barDmg;
           this.spawnSparks(b.x, b.y, '#38bdf8', b.piercesShields ? 4 : 3);
           if (bar.hp <= 0) {
             bar.broken = true;
@@ -1897,7 +2250,8 @@ export class LootLaneEngine {
                 b.chainCount,
                 -1,
                 barrel.id,
-                b.legendaryHook === 'arc_overload_burst'
+                b.legendaryHook === 'arc_overload_burst',
+                b.element
               )
             ) {
               triggerMiniBossDraft = true;
@@ -1928,11 +2282,24 @@ export class LootLaneEngine {
           b.y <= c.y + c.h / 2
         ) {
           b.hitIds.add(c.id);
-          const dmg = Math.round(b.damage * b.vaultBreakerMult);
-          this.hitCrate(c, dmg, b.critTier, b.x, b.y);
+          const redlineMult = this.getRedlineFlakMult(b.manufacturer, c.y);
+          const meridianMult = this.registerMeridianHit(b.source, b.manufacturer, c.id, b.critTier);
+          const dmg = Math.round(b.damage * b.vaultBreakerMult * redlineMult * meridianMult);
+          this.hitCrate(c, dmg, b.critTier, b.x, b.y, b.element);
           if (b.blastRadius > 0) {
             const ratio = b.source === 'hero' ? this.getHeroBlastRatio() : 0.6;
-            if (this.triggerBlastAoE(b.x, b.y, b.blastRadius, Math.round(dmg * ratio), -1)) {
+            const allowCaldera = b.source === 'hero' && b.manufacturer === 'caldera';
+            if (
+              this.triggerBlastAoE(
+                b.x,
+                b.y,
+                b.blastRadius,
+                Math.round(dmg * ratio),
+                -1,
+                b.element,
+                allowCaldera
+              )
+            ) {
               triggerMiniBossDraft = true;
             }
           }
@@ -1955,7 +2322,14 @@ export class LootLaneEngine {
         let hitBoss = false;
         for (const part of this.boss.parts) {
           if (part.destroyed || b.hitIds.has(part.id)) continue;
-          if (part.kind === 'crit_core' && !part.exposed) continue;
+          if (
+            (part.kind === 'crit_core' ||
+              part.kind === 'carrier_core' ||
+              part.kind === 'sovereign_core') &&
+            !part.exposed
+          ) {
+            continue;
+          }
           const px = this.boss.x + part.offsetX;
           const py = this.boss.y + part.offsetY;
           if (
@@ -1965,14 +2339,59 @@ export class LootLaneEngine {
             b.y <= py + part.h / 2
           ) {
             b.hitIds.add(part.id);
-            const dmg = Math.round(b.damage * b.vaultBreakerMult);
-            this.hitBossPart(part, dmg, b.critTier, b.x, b.y);
+            let mirrorGlancing = false;
+            if (part.kind === 'mirror_shield' && !part.destroyed) {
+              const bypassesMirror =
+                b.piercesShields ||
+                b.blastRadius > 0 ||
+                (b.bounceStacks ?? 0) > 0 ||
+                b.element !== null;
+              if (!bypassesMirror) {
+                mirrorGlancing = true;
+                part.deflectFlash = 0.18;
+                this.audio.playShieldDeflect();
+                this.spawnSparks(b.x, b.y, '#fde047', 5);
+                if (this.mirrorDeflectToastCooldown <= 0) {
+                  this.mirrorDeflectToastCooldown = 0.85;
+                  this.spawnFloatingText(b.x, b.y - 14, 'DEFLECT!', '#fde047', 0.96, 1);
+                }
+              }
+            }
+            const redlineMult = this.getRedlineFlakMult(b.manufacturer, py);
+            const meridianMult = this.registerMeridianHit(
+              b.source,
+              b.manufacturer,
+              part.id,
+              b.critTier
+            );
+            const rawDmg = Math.round(b.damage * b.vaultBreakerMult * redlineMult * meridianMult);
+            const dmg = mirrorGlancing ? Math.max(1, Math.round(rawDmg * 0.25)) : rawDmg;
+            this.hitBossPart(
+              part,
+              dmg,
+              b.critTier,
+              b.x,
+              b.y,
+              b.element,
+              b.source,
+              false,
+              b.piercesShields
+            );
             if (b.blastRadius > 0) {
               const ratio = b.source === 'hero' ? this.getHeroBlastRatio() * 0.72 : 0.45;
-              this.triggerBlastAoE(b.x, b.y, b.blastRadius, Math.round(dmg * ratio), -1);
+              const allowCaldera = b.source === 'hero' && b.manufacturer === 'caldera';
+              this.triggerBlastAoE(
+                b.x,
+                b.y,
+                b.blastRadius,
+                Math.round(dmg * ratio),
+                -1,
+                b.element,
+                allowCaldera
+              );
             }
             if (b.legendaryHook === 'crit_split_3' && b.critTier >= 1) {
-              this.spawnCritSplitBolts(b.x, b.y, b.damage * 0.55, part.id);
+              this.spawnCritSplitBolts(b.x, b.y, b.damage * 0.55, part.id, b.element, b.manufacturer);
             }
             hitBoss = true;
             if (b.pierceLeft > 0) {
@@ -1987,7 +2406,7 @@ export class LootLaneEngine {
             }
           }
         }
-        // Fallback hull hit if inside main War-Rig chassis
+        // Fallback hull hit if inside main boss chassis
         if (
           !hitBoss &&
           !consumed &&
@@ -1998,11 +2417,36 @@ export class LootLaneEngine {
           b.y <= this.boss.y + this.boss.h / 2
         ) {
           b.hitIds.add(this.boss.id);
-          const dmg = Math.round(b.damage * b.vaultBreakerMult * 0.65);
-          this.damageBossHull(dmg, b.critTier, b.x, b.y);
+          const redlineMult = this.getRedlineFlakMult(b.manufacturer, this.boss.y);
+          const meridianMult = this.registerMeridianHit(
+            b.source,
+            b.manufacturer,
+            this.boss.id,
+            b.critTier
+          );
+          const dmg = Math.round(b.damage * b.vaultBreakerMult * 0.65 * redlineMult * meridianMult);
+          this.damageBossHull(
+            dmg,
+            b.critTier,
+            b.x,
+            b.y,
+            b.element,
+            b.source,
+            false,
+            b.piercesShields
+          );
           if (b.blastRadius > 0) {
             const ratio = b.source === 'hero' ? this.getHeroBlastRatio() * 0.8 : 0.5;
-            this.triggerBlastAoE(b.x, b.y, b.blastRadius, Math.round(dmg * ratio), -1);
+            const allowCaldera = b.source === 'hero' && b.manufacturer === 'caldera';
+            this.triggerBlastAoE(
+              b.x,
+              b.y,
+              b.blastRadius,
+              Math.round(dmg * ratio),
+              -1,
+              b.element,
+              allowCaldera
+            );
           }
           consumed = true;
         }
@@ -2022,8 +2466,16 @@ export class LootLaneEngine {
         const hitR = e.radius + 7;
         if (dx * dx + dy * dy <= hitR * hitR) {
           b.hitIds.add(e.id);
-          const isHeavy = e.kind === 'mini_boss' || e.kind === 'barrier_bruiser';
-          const finalDmg = Math.round(b.damage * (isHeavy ? b.vaultBreakerMult : 1));
+          const isHeavy =
+            e.kind === 'mini_boss' ||
+            e.kind === 'barrier_bruiser' ||
+            e.kind === 'vault_guardian_mech';
+          const redlineMult = this.getRedlineFlakMult(b.manufacturer, e.y);
+          const meridianMult = this.registerMeridianHit(b.source, b.manufacturer, e.id, b.critTier);
+          const allowCaldera = b.source === 'hero' && b.manufacturer === 'caldera';
+          const finalDmg = Math.round(
+            b.damage * (isHeavy ? b.vaultBreakerMult : 1) * redlineMult * meridianMult
+          );
           const killedMini = this.hitEnemy(
             e,
             finalDmg,
@@ -2032,13 +2484,26 @@ export class LootLaneEngine {
             b.y,
             b.source,
             b.knockback,
-            b.piercesShields
+            b.piercesShields,
+            b.element,
+            false,
+            allowCaldera
           );
           if (killedMini) triggerMiniBossDraft = true;
 
           if (b.blastRadius > 0) {
             const ratio = b.source === 'hero' ? this.getHeroBlastRatio() : 0.62;
-            if (this.triggerBlastAoE(b.x, b.y, b.blastRadius, Math.round(finalDmg * ratio), e.id)) {
+            if (
+              this.triggerBlastAoE(
+                b.x,
+                b.y,
+                b.blastRadius,
+                Math.round(finalDmg * ratio),
+                e.id,
+                b.element,
+                allowCaldera
+              )
+            ) {
               triggerMiniBossDraft = true;
             }
           }
@@ -2052,16 +2517,17 @@ export class LootLaneEngine {
                 b.chainCount,
                 e.id,
                 -1,
-                b.legendaryHook === 'arc_overload_burst'
+                b.legendaryHook === 'arc_overload_burst',
+                b.element
               )
             ) {
               triggerMiniBossDraft = true;
             }
           }
           if (b.legendaryHook === 'crit_split_3' && b.critTier >= 1) {
-            this.spawnCritSplitBolts(b.x, b.y, finalDmg * 0.55, e.id);
+            this.spawnCritSplitBolts(b.x, b.y, finalDmg * 0.55, e.id, b.element, b.manufacturer);
           } else if (b.legendaryHook === 'gyro_cluster_mini') {
-            this.spawnGyroClusterRockets(b.x, b.y, finalDmg * 0.45, e.id);
+            this.spawnGyroClusterRockets(b.x, b.y, finalDmg * 0.45, e.id, b.element, b.manufacturer);
           }
 
           if (b.pierceLeft > 0) {
@@ -2100,6 +2566,9 @@ export class LootLaneEngine {
     nb.source = 'hero';
     nb.archetype = 'ricochet_disc';
     nb.rarity = src.rarity;
+    nb.element = src.element;
+    nb.manufacturer = src.manufacturer;
+    nb.bounceStacks = src.bounceStacks ?? 0;
     nb.x = src.x;
     nb.y = src.y;
     nb.vx = src.vx * 1.15;
@@ -2130,7 +2599,8 @@ export class LootLaneEngine {
     chains: number,
     excludeEnemyId: number,
     excludeBarrelId: number,
-    isHyperdrive: boolean
+    isHyperdrive: boolean,
+    element: ElementId | null = null
   ): boolean {
     let curX = originX;
     let curY = originY;
@@ -2143,7 +2613,14 @@ export class LootLaneEngine {
     if (excludeBarrelId >= 0) hitBarrels.add(excludeBarrelId);
 
     const arcRange = 165;
-    const arcColor = critTier === 2 ? '#ff7b00' : critTier === 1 ? '#fde047' : '#a855f7';
+    const arcColor =
+      critTier === 2
+        ? '#ff7b00'
+        : critTier === 1
+          ? '#fde047'
+          : element
+            ? ELEMENT_META[element].color
+            : '#a855f7';
 
     while (remaining > 0) {
       remaining -= 1;
@@ -2206,7 +2683,21 @@ export class LootLaneEngine {
         });
         const chainDmg = Math.max(1, Math.round(baseDmg * 0.68));
         const wasAlive = bestEnemy.hp > 0 && !bestEnemy.dead;
-        if (this.hitEnemy(bestEnemy, chainDmg, critTier, bestEnemy.x, bestEnemy.y, 'hero', 0, false)) {
+        if (
+          this.hitEnemy(
+            bestEnemy,
+            chainDmg,
+            critTier,
+            bestEnemy.x,
+            bestEnemy.y,
+            'hero',
+            0,
+            false,
+            element,
+            false,
+            false
+          )
+        ) {
           killedMini = true;
         }
         curX = bestEnemy.x;
@@ -2225,7 +2716,17 @@ export class LootLaneEngine {
             maxLife: 0.24,
             lineWidth: 3,
           });
-          if (this.triggerBlastAoE(curX, curY, 105, Math.round(baseDmg * 0.55), bestEnemy.id)) {
+          if (
+            this.triggerBlastAoE(
+              curX,
+              curY,
+              105,
+              Math.round(baseDmg * 0.55),
+              bestEnemy.id,
+              element,
+              false
+            )
+          ) {
             killedMini = true;
           }
           if (bonusUsed < 2) {
@@ -2239,7 +2740,14 @@ export class LootLaneEngine {
     return killedMini;
   }
 
-  private spawnCritSplitBolts(x: number, y: number, dmg: number, ignoreId: number): void {
+  private spawnCritSplitBolts(
+    x: number,
+    y: number,
+    dmg: number,
+    ignoreId: number,
+    element: ElementId | null = null,
+    manufacturer?: ManufacturerId
+  ): void {
     const angles = [-0.45, 0, 0.45];
     for (const a of angles) {
       const b = this.acquireBullet();
@@ -2247,6 +2755,9 @@ export class LootLaneEngine {
       b.source = 'hero';
       b.archetype = 'pulse_repeater';
       b.rarity = 'legendary';
+      b.element = element;
+      b.manufacturer = manufacturer;
+      b.bounceStacks = 0;
       b.x = x;
       b.y = y;
       b.vx = Math.sin(a) * 760;
@@ -2268,7 +2779,14 @@ export class LootLaneEngine {
     }
   }
 
-  private spawnGyroClusterRockets(x: number, y: number, dmg: number, ignoreId: number): void {
+  private spawnGyroClusterRockets(
+    x: number,
+    y: number,
+    dmg: number,
+    ignoreId: number,
+    element: ElementId | null = null,
+    manufacturer?: ManufacturerId
+  ): void {
     const candidates = this.enemies
       .filter((e) => !e.dead && e.hp > 0 && e.id !== ignoreId)
       .slice(0, 3);
@@ -2279,6 +2797,9 @@ export class LootLaneEngine {
       b.source = 'hero';
       b.archetype = 'gyro_rocket_pod';
       b.rarity = 'legendary';
+      b.element = element;
+      b.manufacturer = manufacturer;
+      b.bounceStacks = 0;
       b.x = x;
       b.y = y;
       b.vx = Math.sin(angles[i]) * 520;
@@ -2313,6 +2834,950 @@ export class LootLaneEngine {
     }
   }
 
+  // ==================== ELEMENTAL STATUS & COMBO ENGINE (P3-1 / P3-3) ====================
+
+  private ensureEnemyStatus(e: Enemy): EnemyStatusState {
+    if (!e.status) {
+      e.status = createEmptyEnemyStatus();
+    }
+    return e.status;
+  }
+
+  private ensureBossStatus(boss: SectorBoss): EnemyStatusState {
+    if (!boss.status) {
+      boss.status = createEmptyEnemyStatus();
+    }
+    return boss.status;
+  }
+
+  private registerRecentElement(status: EnemyStatusState, el: ElementId): void {
+    const idx = status.recentElements.indexOf(el);
+    if (idx !== -1) {
+      status.recentElements.splice(idx, 1);
+    }
+    status.recentElements.unshift(el);
+    if (status.recentElements.length > 4) {
+      status.recentElements.length = 4;
+    }
+  }
+
+  private pruneRecentElements(status: EnemyStatusState): void {
+    status.recentElements = status.recentElements.filter((el) => {
+      if (el === 'cryo') return status.cryoTimer > 0;
+      if (el === 'shock') return status.shockTimer > 0;
+      if (el === 'plasma') return status.plasmaStacks > 0 && status.plasmaTimer > 0;
+      if (el === 'corrosive') return status.corrosiveStacks > 0 && status.corrosiveTimer > 0;
+      return false;
+    });
+  }
+
+  private getActiveElements(status: EnemyStatusState): ElementId[] {
+    const active: ElementId[] = [];
+    if (status.cryoTimer > 0) active.push('cryo');
+    if (status.shockTimer > 0) active.push('shock');
+    if (status.plasmaStacks > 0 && status.plasmaTimer > 0) active.push('plasma');
+    if (status.corrosiveStacks > 0 && status.corrosiveTimer > 0) active.push('corrosive');
+    return active;
+  }
+
+  private getStatusPotencyMult(source: BulletSource): number {
+    return source === 'hero' && this.weapon.manufacturer === 'faraday' ? 1.35 : 1.0;
+  }
+
+  private getComboBurstMult(): number {
+    return this.weapon.manufacturer === 'faraday' ? 1.2 : 1.0;
+  }
+
+  private getExpectedComboRefDmg(hitDmg: number): number {
+    return Math.max(hitDmg * 1.4, this.weapon.damage * this.weapon.fireRate * 0.35);
+  }
+
+  private getRedlineFlakMult(
+    manufacturer: ManufacturerId | undefined,
+    targetY: number
+  ): number {
+    if (manufacturer !== 'redline' || targetY <= 380) return 1;
+    return 1 + 0.15 + 0.15 * Math.min(1, (targetY - 380) / 140);
+  }
+
+  private registerMeridianHit(
+    source: BulletSource,
+    manufacturer: ManufacturerId | undefined,
+    targetId: number,
+    critTier: 0 | 1 | 2
+  ): number {
+    if (source !== 'hero' || manufacturer !== 'meridian') return 1;
+    if (this.meridianLockTargetId === targetId) {
+      this.meridianLockStacks = Math.min(3, this.meridianLockStacks + 1);
+    } else {
+      this.meridianLockTargetId = targetId;
+      this.meridianLockStacks = 1;
+    }
+    this.meridianLockTimer = 2.2;
+    return critTier >= 1 ? 1 + this.meridianLockStacks * 0.1 : 1;
+  }
+
+  private blendHexColor(hexA: string, hexB: string, t: number): string {
+    const parse = (hex: string): [number, number, number] | null => {
+      const clean = hex.replace('#', '');
+      if (clean.length !== 6) return null;
+      const n = parseInt(clean, 16);
+      if (Number.isNaN(n)) return null;
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    };
+    const a = parse(hexA);
+    const b = parse(hexB);
+    if (!a || !b) return hexB;
+    const clamped = Math.max(0, Math.min(1, t));
+    const r = Math.round(a[0] + (b[0] - a[0]) * clamped);
+    const g = Math.round(a[1] + (b[1] - a[1]) * clamped);
+    const bl = Math.round(a[2] + (b[2] - a[2]) * clamped);
+    return `#${((1 << 24) + (r << 16) + (g << 8) + bl).toString(16).slice(1)}`;
+  }
+
+  private applyComboSplashDamage(
+    other: Enemy,
+    rawDmg: number,
+    critTier: 0 | 1 | 2,
+    color: string
+  ): boolean {
+    if (other.dead || other.hp <= 0) return false;
+    let dmg = rawDmg;
+    if (other.status) {
+      if (other.status.corrosiveStacks > 0) {
+        dmg = Math.round(
+          dmg * (1 + other.status.corrosiveStacks * ELEMENT_STATUS_CONFIG.corrosive.vulnPerStack)
+        );
+      }
+      if (critTier >= 1 && other.status.superconductVulnTimer > 0) {
+        dmg = Math.round(dmg * (1 + (COMBO_CONFIG.superconduct.critDmgVulnAdd ?? 0.25)));
+      }
+    }
+    if (other.shieldHp > 0) {
+      const absorbed = Math.min(other.shieldHp, dmg);
+      other.shieldHp -= absorbed;
+      const overflow = dmg - absorbed;
+      if (overflow > 0) other.hp -= overflow;
+    } else {
+      other.hp -= dmg;
+    }
+    other.hitFlash = 0.1;
+    this.recordDamage(dmg, critTier);
+    this.spawnDamageNumber(other.x, other.y - 10, dmg, critTier, color);
+    if (other.hp <= 0) {
+      return this.killEnemy(other);
+    }
+    return false;
+  }
+
+  private applyDirectComboDamageToBoss(
+    boss: SectorBoss,
+    rawDmg: number,
+    critTier: 0 | 1 | 2,
+    hitX: number,
+    hitY: number,
+    color: string
+  ): void {
+    if (boss.defeated || boss.hp <= 0) return;
+    let dmg = rawDmg;
+    if (boss.status) {
+      if (boss.status.corrosiveStacks > 0) {
+        dmg = Math.round(
+          dmg * (1 + boss.status.corrosiveStacks * ELEMENT_STATUS_CONFIG.corrosive.vulnPerStack)
+        );
+      }
+      if (critTier >= 1 && boss.status.superconductVulnTimer > 0) {
+        dmg = Math.round(dmg * (1 + (COMBO_CONFIG.superconduct.critDmgVulnAdd ?? 0.25)));
+      }
+    }
+    if (boss.shieldHp > 0) {
+      const absorbed = Math.min(boss.shieldHp, dmg);
+      boss.shieldHp -= absorbed;
+      const overflow = dmg - absorbed;
+      if (overflow > 0) boss.hp = Math.max(0, boss.hp - overflow);
+    } else {
+      boss.hp = Math.max(0, boss.hp - dmg);
+    }
+    boss.hitFlash = 0.1;
+    this.recordDamage(dmg, critTier);
+    this.spawnDamageNumber(hitX, hitY - 12, dmg, critTier, color, critTier === 2 ? 1.05 : 1);
+    if (boss.hp <= 0) {
+      this.defeatBoss();
+    }
+  }
+
+  private applyElementalStatus(
+    target: Enemy,
+    element: ElementId,
+    hitDmg: number,
+    source: BulletSource,
+    isCrit: boolean,
+    potencyMult: number,
+    fromCombo = false,
+    extraStacks = 1
+  ): boolean {
+    if (target.dead || target.hp <= 0) return false;
+    const status = this.ensureEnemyStatus(target);
+    let killedMini = false;
+    let skipBaseStatus = false;
+
+    // 1. Check Signature Combo pairing against already-active elements
+    if (!fromCombo && status.comboIcd <= 0) {
+      const activeEls = this.getActiveElements(status);
+      let matchedCombo: ComboId | null = null;
+      for (let i = 0; i < activeEls.length; i++) {
+        const pair = resolveComboPair(element, activeEls[i]);
+        if (pair) {
+          matchedCombo = pair;
+          break;
+        }
+      }
+
+      if (matchedCombo) {
+        status.comboIcd = COMBO_TARGET_ICD;
+        this.stats.combosTriggered += 1;
+        this.stats.combosByType[matchedCombo] += 1;
+        this.audio.playComboStinger(matchedCombo);
+
+        const refDmg = this.getExpectedComboRefDmg(hitDmg);
+        const comboMult = this.getComboBurstMult();
+
+        if (matchedCombo === 'superconduct') {
+          const cfg = COMBO_CONFIG.superconduct;
+          const radius = cfg.radius ?? 96;
+          status.superconductVulnTimer = cfg.vulnDuration ?? 2.5;
+          this.rings.push({
+            x: target.x,
+            y: target.y,
+            radius: 10,
+            maxRadius: radius,
+            color: cfg.color,
+            life: 0.34,
+            maxLife: 0.34,
+            lineWidth: 3.5,
+          });
+          this.spawnFloatingText(target.x, target.y - 22, cfg.label, cfg.color, 1.3, 2);
+          this.spawnSparks(target.x, target.y, cfg.color, 16);
+          this.spawnSparks(target.x, target.y, '#00f0ff', 8);
+
+          const burstDmg = Math.max(1, Math.round(refDmg * 1.2 * comboMult));
+          const shredPct = cfg.shieldShredPct ?? 0.4;
+          for (let i = 0; i < this.enemies.length; i++) {
+            const other = this.enemies[i];
+            if (!other || other.dead || other.hp <= 0) continue;
+            if (Math.hypot(other.x - target.x, other.y - target.y) <= radius + other.radius) {
+              if (other.shieldHp > 0) {
+                other.shieldHp = Math.max(0, Math.floor(other.shieldHp * (1 - shredPct)));
+              }
+              if (this.applyComboSplashDamage(other, burstDmg, 1, cfg.color)) {
+                killedMini = true;
+              }
+            }
+          }
+        } else if (matchedCombo === 'meltdown') {
+          const cfg = COMBO_CONFIG.meltdown;
+          const radius = cfg.radius ?? 104;
+          const consumedStacks = status.plasmaStacks + status.corrosiveStacks;
+          status.plasmaStacks = 0;
+          status.plasmaTimer = 0;
+          status.corrosiveStacks = 0;
+          status.corrosiveTimer = 0;
+          this.pruneRecentElements(status);
+          skipBaseStatus = true;
+
+          this.rings.push({
+            x: target.x,
+            y: target.y,
+            radius: 12,
+            maxRadius: radius,
+            color: cfg.color,
+            life: 0.38,
+            maxLife: 0.38,
+            lineWidth: 4,
+          });
+          this.spawnFloatingText(target.x, target.y - 22, cfg.label, cfg.color, 1.34, 2);
+          this.spawnSparks(target.x, target.y, cfg.color, 18);
+          this.spawnSparks(target.x, target.y, '#ff5e3a', 10);
+
+          const aoeDmg = Math.max(
+            1,
+            Math.round(refDmg * 1.5 * (1 + consumedStacks * 0.12) * comboMult)
+          );
+          for (let i = 0; i < this.enemies.length; i++) {
+            const other = this.enemies[i];
+            if (!other || other.dead || other.hp <= 0) continue;
+            if (Math.hypot(other.x - target.x, other.y - target.y) <= radius + other.radius) {
+              if (this.applyComboSplashDamage(other, aoeDmg, 1, cfg.color)) {
+                killedMini = true;
+              }
+            }
+          }
+
+          if (this.acidPools.length >= 6) this.acidPools.shift();
+          this.acidPools.push({
+            id: this.nextEntityId++,
+            x: target.x,
+            y: target.y,
+            radius: cfg.poolRadius ?? 74,
+            life: cfg.poolDuration ?? 2.2,
+            maxLife: cfg.poolDuration ?? 2.2,
+            tickTimer: 0.2,
+            dpsRef: refDmg * 0.45,
+          });
+        } else if (matchedCombo === 'thermal_shatter') {
+          const cfg = COMBO_CONFIG.thermal_shatter;
+          this.rings.push({
+            x: target.x,
+            y: target.y,
+            radius: 10,
+            maxRadius: cfg.radius ?? 64,
+            color: cfg.color,
+            life: 0.32,
+            maxLife: 0.32,
+            lineWidth: 3.5,
+          });
+          this.spawnFloatingText(target.x, target.y - 24, cfg.label, cfg.color, 1.34, 2);
+          this.spawnSparks(target.x, target.y, cfg.color, 14);
+          this.spawnSparks(target.x, target.y, '#38e8ff', 10);
+          this.addShake(4.5, 0.12);
+
+          const burstDmg = Math.max(1, Math.round(refDmg * 1.8 * comboMult));
+          if (this.applyComboSplashDamage(target, burstDmg, 2, cfg.color)) {
+            killedMini = true;
+          }
+          if (!target.dead && target.kind !== 'mini_boss' && target.kind !== 'loot_speeder') {
+            target.y = Math.max(40, target.y - (cfg.knockbackPx ?? 38));
+            target.knockbackTimer = 0.25;
+            if (target.engaged && target.y < PLAYER_Y - 46) {
+              target.engaged = false;
+            }
+          }
+        } else if (matchedCombo === 'acid_arc') {
+          const cfg = COMBO_CONFIG.acid_arc;
+          const jumpRange = cfg.chainRange ?? 165;
+          const maxJumps = cfg.chainTargets ?? 4;
+          const spreadStacks = cfg.corrosiveStacksSpread ?? 2;
+
+          this.rings.push({
+            x: target.x,
+            y: target.y,
+            radius: 10,
+            maxRadius: 72,
+            color: cfg.color,
+            life: 0.3,
+            maxLife: 0.3,
+            lineWidth: 3,
+          });
+          this.spawnFloatingText(target.x, target.y - 22, cfg.label, cfg.color, 1.3, 2);
+          this.spawnSparks(target.x, target.y, cfg.color, 14);
+
+          const arcDmg = Math.max(1, Math.round(refDmg * 0.95 * comboMult));
+          if (this.applyComboSplashDamage(target, arcDmg, 1, cfg.color)) {
+            killedMini = true;
+          } else if (!target.dead && target.hp > 0) {
+            if (
+              this.applyElementalStatus(
+                target,
+                'corrosive',
+                refDmg * 0.4,
+                source,
+                false,
+                potencyMult,
+                true,
+                spreadStacks
+              )
+            ) {
+              killedMini = true;
+            }
+          }
+
+          let curX = target.x;
+          let curY = target.y;
+          const visited = new Set<number>([target.id]);
+          const hitBarrels = new Set<number>();
+
+          for (let j = 0; j < maxJumps; j++) {
+            // Detonate adjacent un-detonated barrels within chain range
+            for (const bar of this.barrels) {
+              if (bar.detonated || hitBarrels.has(bar.id)) continue;
+              if (Math.hypot(bar.x - curX, bar.y - curY) <= jumpRange) {
+                hitBarrels.add(bar.id);
+                this.zaps.push({
+                  x1: curX,
+                  y1: curY,
+                  x2: bar.x,
+                  y2: bar.y,
+                  color: cfg.color,
+                  width: 3,
+                  life: 0.2,
+                  maxLife: 0.2,
+                });
+                if (this.detonateBarrel(bar)) killedMini = true;
+              }
+            }
+
+            let bestDist = jumpRange;
+            let nextEnemy: Enemy | null = null;
+            for (const other of this.enemies) {
+              if (other.dead || other.hp <= 0 || visited.has(other.id)) continue;
+              const d = Math.hypot(other.x - curX, other.y - curY);
+              if (d <= bestDist) {
+                bestDist = d;
+                nextEnemy = other;
+              }
+            }
+            if (!nextEnemy) break;
+
+            visited.add(nextEnemy.id);
+            this.zaps.push({
+              x1: curX,
+              y1: curY,
+              x2: nextEnemy.x,
+              y2: nextEnemy.y,
+              color: cfg.color,
+              width: 3.2,
+              life: 0.2,
+              maxLife: 0.2,
+            });
+            this.spawnSparks(nextEnemy.x, nextEnemy.y, cfg.color, 6);
+            curX = nextEnemy.x;
+            curY = nextEnemy.y;
+
+            if (this.applyComboSplashDamage(nextEnemy, arcDmg, 1, cfg.color)) {
+              killedMini = true;
+            } else if (!nextEnemy.dead && nextEnemy.hp > 0) {
+              if (
+                this.applyElementalStatus(
+                  nextEnemy,
+                  'corrosive',
+                  refDmg * 0.4,
+                  source,
+                  false,
+                  potencyMult,
+                  true,
+                  spreadStacks
+                )
+              ) {
+                killedMini = true;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (skipBaseStatus || target.dead || target.hp <= 0) {
+      return killedMini;
+    }
+
+    // 2. Apply base elemental status (unpaired elements coexist cleanly)
+    if (element === 'cryo') {
+      const cfg = ELEMENT_STATUS_CONFIG.cryo;
+      status.cryoTimer = Math.max(status.cryoTimer, cfg.duration * potencyMult);
+      if (source === 'hero' && isCrit && status.brittleIcd <= 0) {
+        status.brittleIcd = cfg.brittleIcd;
+        const shatterDmg = Math.max(1, Math.round(hitDmg * cfg.brittleShatterDmgRatio));
+        this.rings.push({
+          x: target.x,
+          y: target.y,
+          radius: 8,
+          maxRadius: cfg.brittleRadius,
+          color: ELEMENT_META.cryo.color,
+          life: 0.24,
+          maxLife: 0.24,
+          lineWidth: 2.5,
+        });
+        this.spawnFloatingText(target.x, target.y - 16, 'SHATTER!', ELEMENT_META.cryo.color, 1.0, 1);
+        this.spawnSparks(target.x, target.y, ELEMENT_META.cryo.glowColor, 10);
+        this.audio.playElementProc('cryo');
+        for (let i = 0; i < this.enemies.length; i++) {
+          const other = this.enemies[i];
+          if (!other || other.dead || other.hp <= 0) continue;
+          if (Math.hypot(other.x - target.x, other.y - target.y) <= cfg.brittleRadius + other.radius) {
+            if (this.applyComboSplashDamage(other, shatterDmg, 0, ELEMENT_META.cryo.color)) {
+              killedMini = true;
+            }
+          }
+        }
+      }
+    } else if (element === 'shock') {
+      const cfg = ELEMENT_STATUS_CONFIG.shock;
+      status.shockTimer = Math.max(status.shockTimer, cfg.duration * potencyMult);
+      if (!fromCombo && status.shockChainIcd <= 0) {
+        status.shockChainIcd = cfg.chainIcd;
+        const chainDmg = Math.max(1, Math.round(hitDmg * cfg.chainDmgRatio * potencyMult));
+        const nearby = this.enemies
+          .filter(
+            (other) =>
+              !other.dead &&
+              other.hp > 0 &&
+              other.id !== target.id &&
+              Math.hypot(other.x - target.x, other.y - target.y) <= cfg.chainRadius
+          )
+          .sort(
+            (a, b) =>
+              Math.hypot(a.x - target.x, a.y - target.y) -
+              Math.hypot(b.x - target.x, b.y - target.y)
+          )
+          .slice(0, cfg.chainMaxTargets);
+
+        if (nearby.length > 0) {
+          this.audio.playElementProc('shock');
+          for (const other of nearby) {
+            this.zaps.push({
+              x1: target.x,
+              y1: target.y,
+              x2: other.x,
+              y2: other.y,
+              color: ELEMENT_META.shock.color,
+              width: 2.2,
+              life: 0.14,
+              maxLife: 0.14,
+            });
+            if (
+              this.hitEnemy(
+                other,
+                chainDmg,
+                0,
+                other.x,
+                other.y,
+                source,
+                0,
+                false,
+                'shock',
+                true,
+                false
+              )
+            ) {
+              killedMini = true;
+            }
+          }
+        }
+      }
+    } else if (element === 'plasma') {
+      const cfg = ELEMENT_STATUS_CONFIG.plasma;
+      status.plasmaStacks = Math.min(cfg.maxStacks, status.plasmaStacks + extraStacks);
+      status.plasmaTimer = Math.max(status.plasmaTimer, cfg.duration * potencyMult);
+      status.plasmaRefDmg = Math.max(status.plasmaRefDmg * 0.7, hitDmg * potencyMult);
+    } else if (element === 'corrosive') {
+      const cfg = ELEMENT_STATUS_CONFIG.corrosive;
+      status.corrosiveStacks = Math.min(cfg.maxStacks, status.corrosiveStacks + extraStacks);
+      status.corrosiveTimer = Math.max(status.corrosiveTimer, cfg.duration * potencyMult);
+    }
+
+    this.registerRecentElement(status, element);
+    return killedMini;
+  }
+
+  private applyElementToBoss(
+    boss: SectorBoss,
+    element: ElementId,
+    hitDmg: number,
+    hitX: number,
+    hitY: number,
+    isCrit: boolean,
+    potencyMult: number,
+    fromCombo = false,
+    extraStacks = 1
+  ): void {
+    if (boss.defeated || boss.hp <= 0) return;
+    const status = this.ensureBossStatus(boss);
+    let skipBaseStatus = false;
+
+    if (!fromCombo && status.comboIcd <= 0) {
+      const activeEls = this.getActiveElements(status);
+      let matchedCombo: ComboId | null = null;
+      for (let i = 0; i < activeEls.length; i++) {
+        const pair = resolveComboPair(element, activeEls[i]);
+        if (pair) {
+          matchedCombo = pair;
+          break;
+        }
+      }
+
+      if (matchedCombo) {
+        status.comboIcd = COMBO_TARGET_ICD;
+        this.stats.combosTriggered += 1;
+        this.stats.combosByType[matchedCombo] += 1;
+        this.audio.playComboStinger(matchedCombo);
+
+        const refDmg = this.getExpectedComboRefDmg(hitDmg);
+        const comboScale = this.getComboBurstMult() * COMBO_BOSS_HULL_SCALE;
+
+        if (matchedCombo === 'superconduct') {
+          const cfg = COMBO_CONFIG.superconduct;
+          status.superconductVulnTimer = cfg.vulnDuration ?? 2.5;
+          if (boss.shieldHp > 0) {
+            boss.shieldHp = Math.max(
+              0,
+              Math.floor(boss.shieldHp * (1 - (cfg.shieldShredPct ?? 0.4)))
+            );
+          }
+          const burstDmg = Math.max(1, Math.round(refDmg * 1.2 * comboScale));
+          this.rings.push({
+            x: hitX,
+            y: hitY,
+            radius: 12,
+            maxRadius: cfg.radius ?? 96,
+            color: cfg.color,
+            life: 0.34,
+            maxLife: 0.34,
+            lineWidth: 3.5,
+          });
+          this.spawnFloatingText(hitX, hitY - 24, cfg.label, cfg.color, 1.32, 2);
+          this.spawnSparks(hitX, hitY, cfg.color, 16);
+          this.applyDirectComboDamageToBoss(boss, burstDmg, 1, hitX, hitY, cfg.color);
+        } else if (matchedCombo === 'meltdown') {
+          const cfg = COMBO_CONFIG.meltdown;
+          const consumedStacks = status.plasmaStacks + status.corrosiveStacks;
+          status.plasmaStacks = 0;
+          status.plasmaTimer = 0;
+          status.corrosiveStacks = 0;
+          status.corrosiveTimer = 0;
+          this.pruneRecentElements(status);
+          skipBaseStatus = true;
+
+          const burstDmg = Math.max(
+            1,
+            Math.round(refDmg * 1.5 * (1 + consumedStacks * 0.12) * comboScale)
+          );
+          this.rings.push({
+            x: hitX,
+            y: hitY,
+            radius: 12,
+            maxRadius: cfg.radius ?? 104,
+            color: cfg.color,
+            life: 0.38,
+            maxLife: 0.38,
+            lineWidth: 4,
+          });
+          this.spawnFloatingText(hitX, hitY - 24, cfg.label, cfg.color, 1.34, 2);
+          this.spawnSparks(hitX, hitY, cfg.color, 18);
+          this.applyDirectComboDamageToBoss(boss, burstDmg, 1, hitX, hitY, cfg.color);
+
+          if (this.acidPools.length >= 6) this.acidPools.shift();
+          this.acidPools.push({
+            id: this.nextEntityId++,
+            x: hitX,
+            y: hitY,
+            radius: cfg.poolRadius ?? 74,
+            life: cfg.poolDuration ?? 2.2,
+            maxLife: cfg.poolDuration ?? 2.2,
+            tickTimer: 0.2,
+            dpsRef: refDmg * 0.45,
+          });
+        } else if (matchedCombo === 'thermal_shatter') {
+          const cfg = COMBO_CONFIG.thermal_shatter;
+          const burstDmg = Math.max(1, Math.round(refDmg * 1.8 * comboScale));
+          this.rings.push({
+            x: hitX,
+            y: hitY,
+            radius: 12,
+            maxRadius: cfg.radius ?? 64,
+            color: cfg.color,
+            life: 0.32,
+            maxLife: 0.32,
+            lineWidth: 3.5,
+          });
+          this.spawnFloatingText(hitX, hitY - 24, cfg.label, cfg.color, 1.36, 2);
+          this.spawnSparks(hitX, hitY, cfg.color, 14);
+          this.addShake(4.5, 0.12);
+          this.applyDirectComboDamageToBoss(boss, burstDmg, 2, hitX, hitY, cfg.color);
+        } else if (matchedCombo === 'acid_arc') {
+          const cfg = COMBO_CONFIG.acid_arc;
+          const burstDmg = Math.max(1, Math.round(refDmg * 0.95 * comboScale));
+          this.rings.push({
+            x: hitX,
+            y: hitY,
+            radius: 10,
+            maxRadius: 72,
+            color: cfg.color,
+            life: 0.3,
+            maxLife: 0.3,
+            lineWidth: 3,
+          });
+          this.spawnFloatingText(hitX, hitY - 24, cfg.label, cfg.color, 1.3, 2);
+          this.spawnSparks(hitX, hitY, cfg.color, 14);
+          this.applyDirectComboDamageToBoss(boss, burstDmg, 1, hitX, hitY, cfg.color);
+
+          // Chain emerald arcs onto nearby escort enemies
+          const jumpRange = cfg.chainRange ?? 165;
+          const maxJumps = cfg.chainTargets ?? 4;
+          const spreadStacks = cfg.corrosiveStacksSpread ?? 2;
+          const enemyArcDmg = Math.max(1, Math.round(refDmg * 0.95 * this.getComboBurstMult()));
+          let curX = hitX;
+          let curY = hitY;
+          const visited = new Set<number>();
+          for (let j = 0; j < maxJumps; j++) {
+            let bestDist = jumpRange;
+            let nextEnemy: Enemy | null = null;
+            for (const other of this.enemies) {
+              if (other.dead || other.hp <= 0 || visited.has(other.id)) continue;
+              const d = Math.hypot(other.x - curX, other.y - curY);
+              if (d <= bestDist) {
+                bestDist = d;
+                nextEnemy = other;
+              }
+            }
+            if (!nextEnemy) break;
+            visited.add(nextEnemy.id);
+            this.zaps.push({
+              x1: curX,
+              y1: curY,
+              x2: nextEnemy.x,
+              y2: nextEnemy.y,
+              color: cfg.color,
+              width: 3.2,
+              life: 0.2,
+              maxLife: 0.2,
+            });
+            curX = nextEnemy.x;
+            curY = nextEnemy.y;
+            this.applyComboSplashDamage(nextEnemy, enemyArcDmg, 1, cfg.color);
+            if (!nextEnemy.dead && nextEnemy.hp > 0) {
+              this.applyElementalStatus(
+                nextEnemy,
+                'corrosive',
+                refDmg * 0.4,
+                'hero',
+                false,
+                potencyMult,
+                true,
+                spreadStacks
+              );
+            }
+          }
+        }
+      }
+    }
+
+    if (skipBaseStatus || boss.defeated || boss.hp <= 0) return;
+
+    if (element === 'cryo') {
+      const cfg = ELEMENT_STATUS_CONFIG.cryo;
+      status.cryoTimer = Math.max(status.cryoTimer, cfg.duration * potencyMult);
+      if (isCrit && status.brittleIcd <= 0) {
+        status.brittleIcd = cfg.brittleIcd;
+        const shatterDmg = Math.max(1, Math.round(hitDmg * cfg.brittleShatterDmgRatio * COMBO_BOSS_HULL_SCALE));
+        this.rings.push({
+          x: hitX,
+          y: hitY,
+          radius: 8,
+          maxRadius: cfg.brittleRadius,
+          color: ELEMENT_META.cryo.color,
+          life: 0.24,
+          maxLife: 0.24,
+          lineWidth: 2.5,
+        });
+        this.spawnFloatingText(hitX, hitY - 16, 'SHATTER!', ELEMENT_META.cryo.color, 1.0, 1);
+        this.audio.playElementProc('cryo');
+        this.applyDirectComboDamageToBoss(boss, shatterDmg, 0, hitX, hitY, ELEMENT_META.cryo.color);
+      }
+    } else if (element === 'shock') {
+      const cfg = ELEMENT_STATUS_CONFIG.shock;
+      status.shockTimer = Math.max(status.shockTimer, cfg.duration * potencyMult);
+      if (!fromCombo && status.shockChainIcd <= 0) {
+        status.shockChainIcd = cfg.chainIcd;
+        const chainDmg = Math.max(1, Math.round(hitDmg * cfg.chainDmgRatio * potencyMult));
+        const nearby = this.enemies
+          .filter(
+            (other) =>
+              !other.dead &&
+              other.hp > 0 &&
+              Math.hypot(other.x - hitX, other.y - hitY) <= cfg.chainRadius + 45
+          )
+          .slice(0, cfg.chainMaxTargets);
+        if (nearby.length > 0) {
+          this.audio.playElementProc('shock');
+          for (const other of nearby) {
+            this.zaps.push({
+              x1: hitX,
+              y1: hitY,
+              x2: other.x,
+              y2: other.y,
+              color: ELEMENT_META.shock.color,
+              width: 2.2,
+              life: 0.14,
+              maxLife: 0.14,
+            });
+            this.hitEnemy(other, chainDmg, 0, other.x, other.y, 'hero', 0, false, 'shock', true, false);
+          }
+        }
+      }
+    } else if (element === 'plasma') {
+      const cfg = ELEMENT_STATUS_CONFIG.plasma;
+      status.plasmaStacks = Math.min(cfg.maxStacks, status.plasmaStacks + extraStacks);
+      status.plasmaTimer = Math.max(status.plasmaTimer, cfg.duration * potencyMult);
+      status.plasmaRefDmg = Math.max(status.plasmaRefDmg * 0.7, hitDmg * potencyMult);
+    } else if (element === 'corrosive') {
+      const cfg = ELEMENT_STATUS_CONFIG.corrosive;
+      status.corrosiveStacks = Math.min(cfg.maxStacks, status.corrosiveStacks + extraStacks);
+      status.corrosiveTimer = Math.max(status.corrosiveTimer, cfg.duration * potencyMult);
+    }
+
+    this.registerRecentElement(status, element);
+  }
+
+  private tickStatusTimers(status: EnemyStatusState, dt: number): void {
+    if (status.cryoTimer > 0) status.cryoTimer = Math.max(0, status.cryoTimer - dt);
+    if (status.brittleIcd > 0) status.brittleIcd = Math.max(0, status.brittleIcd - dt);
+    if (status.shockTimer > 0) status.shockTimer = Math.max(0, status.shockTimer - dt);
+    if (status.shockChainIcd > 0) status.shockChainIcd = Math.max(0, status.shockChainIcd - dt);
+    if (status.comboIcd > 0) status.comboIcd = Math.max(0, status.comboIcd - dt);
+    if (status.superconductVulnTimer > 0) {
+      status.superconductVulnTimer = Math.max(0, status.superconductVulnTimer - dt);
+    }
+    if (status.plasmaTimer > 0) {
+      status.plasmaTimer = Math.max(0, status.plasmaTimer - dt);
+      if (status.plasmaTimer <= 0) {
+        status.plasmaStacks = 0;
+        status.plasmaRefDmg = 0;
+      }
+    }
+    if (status.corrosiveTimer > 0) {
+      status.corrosiveTimer = Math.max(0, status.corrosiveTimer - dt);
+      if (status.corrosiveTimer <= 0) {
+        status.corrosiveStacks = 0;
+      }
+    }
+    this.pruneRecentElements(status);
+  }
+
+  private updateStatusEffects(dt: number): void {
+    let triggerMiniBossDraft = false;
+
+    // 1. Update enemy statuses & rolled-up Plasma Burn DoT
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e || e.dead || !e.status) continue;
+      const st = e.status;
+      this.tickStatusTimers(st, dt);
+
+      if (st.plasmaStacks > 0 && st.plasmaTimer > 0 && e.hp > 0) {
+        const corrMult = 1 + st.corrosiveStacks * ELEMENT_STATUS_CONFIG.corrosive.vulnPerStack;
+        const tickDmg =
+          st.plasmaRefDmg *
+          ELEMENT_STATUS_CONFIG.plasma.burnDpsRatio *
+          st.plasmaStacks *
+          dt *
+          corrMult;
+        e.hp -= tickDmg;
+        st.burnAccumDmg += tickDmg;
+        st.burnTickTimer -= dt;
+        if (st.burnTickTimer <= 0) {
+          st.burnTickTimer = ELEMENT_STATUS_CONFIG.plasma.dotRollupInterval;
+          const shown = Math.round(st.burnAccumDmg);
+          if (shown >= 1) {
+            this.recordDamage(shown, 0);
+            this.spawnDamageNumber(e.x, e.y - 12, shown, 0, ELEMENT_META.plasma.color, 0.84);
+          }
+          st.burnAccumDmg = 0;
+        }
+        if (e.hp <= 0) {
+          const shown = Math.round(st.burnAccumDmg);
+          if (shown >= 1) {
+            this.recordDamage(shown, 0);
+            this.spawnDamageNumber(e.x, e.y - 12, shown, 0, ELEMENT_META.plasma.color, 0.84);
+            st.burnAccumDmg = 0;
+          }
+          if (this.killEnemy(e)) triggerMiniBossDraft = true;
+        }
+      }
+    }
+
+    // 2. Update Boss status & rolled-up Plasma Burn DoT
+    const activeBoss = this.boss;
+    if (activeBoss && !activeBoss.defeated && activeBoss.status) {
+      const boss = activeBoss;
+      const st = activeBoss.status;
+      this.tickStatusTimers(st, dt);
+      if (st.plasmaStacks > 0 && st.plasmaTimer > 0 && boss.hp > 0) {
+        const corrMult = 1 + st.corrosiveStacks * ELEMENT_STATUS_CONFIG.corrosive.vulnPerStack;
+        const tickDmg =
+          st.plasmaRefDmg *
+          ELEMENT_STATUS_CONFIG.plasma.burnDpsRatio *
+          st.plasmaStacks *
+          dt *
+          corrMult *
+          COMBO_BOSS_HULL_SCALE;
+        if (boss.shieldHp > 0) {
+          const absorbed = Math.min(boss.shieldHp, tickDmg);
+          boss.shieldHp -= absorbed;
+          const overflow = tickDmg - absorbed;
+          if (overflow > 0) boss.hp = Math.max(0, boss.hp - overflow);
+        } else {
+          boss.hp = Math.max(0, boss.hp - tickDmg);
+        }
+        st.burnAccumDmg += tickDmg;
+        st.burnTickTimer -= dt;
+        if (st.burnTickTimer <= 0) {
+          st.burnTickTimer = ELEMENT_STATUS_CONFIG.plasma.dotRollupInterval;
+          const shown = Math.round(st.burnAccumDmg);
+          if (shown >= 1) {
+            this.recordDamage(shown, 0);
+            this.spawnDamageNumber(boss.x, boss.y - 10, shown, 0, ELEMENT_META.plasma.color, 0.9);
+          }
+          st.burnAccumDmg = 0;
+        }
+        if (boss.hp <= 0) {
+          const shown = Math.round(st.burnAccumDmg);
+          if (shown >= 1) {
+            this.recordDamage(shown, 0);
+            this.spawnDamageNumber(boss.x, boss.y - 10, shown, 0, ELEMENT_META.plasma.color, 0.9);
+            st.burnAccumDmg = 0;
+          }
+          this.defeatBoss();
+        }
+      }
+    }
+
+    // 3. Update Meltdown Acid Pools
+    for (let i = this.acidPools.length - 1; i >= 0; i--) {
+      const pool = this.acidPools[i];
+      pool.life -= dt;
+      pool.tickTimer -= dt;
+      if (pool.tickTimer <= 0) {
+        pool.tickTimer = 0.4;
+        const baseTick = Math.max(2, Math.round(pool.dpsRef * 0.4));
+        for (let ei = 0; ei < this.enemies.length; ei++) {
+          const e = this.enemies[ei];
+          if (!e || e.dead || e.hp <= 0) continue;
+          if (Math.hypot(e.x - pool.x, e.y - pool.y) <= pool.radius + e.radius) {
+            const corrMult = e.status
+              ? 1 + e.status.corrosiveStacks * ELEMENT_STATUS_CONFIG.corrosive.vulnPerStack
+              : 1;
+            const dmg = Math.max(1, Math.round(baseTick * corrMult));
+            e.hp -= dmg;
+            this.recordDamage(dmg, 0);
+            this.spawnDamageNumber(e.x, e.y - 8, dmg, 0, '#d9ff00', 0.78);
+            if (e.hp <= 0) {
+              if (this.killEnemy(e)) triggerMiniBossDraft = true;
+            } else {
+              if (this.applyElementalStatus(e, 'plasma', baseTick, 'hero', false, 1, true, 1)) {
+                triggerMiniBossDraft = true;
+              }
+              if (!e.dead && e.hp > 0) {
+                if (
+                  this.applyElementalStatus(e, 'corrosive', baseTick, 'hero', false, 1, true, 1)
+                ) {
+                  triggerMiniBossDraft = true;
+                }
+              }
+            }
+          }
+        }
+      }
+      if (pool.life <= 0) {
+        this.acidPools.splice(i, 1);
+      }
+    }
+
+    this.enemies = this.enemies.filter((e) => !e.dead);
+    if (triggerMiniBossDraft && this.state === 'playing') {
+      this.openSynthTerminalDraft('MINI-BOSS DEFEATED // SYNTH-TERMINAL', 'elite');
+    }
+  }
+
   private hitEnemy(
     e: Enemy,
     dmg: number,
@@ -2321,40 +3786,76 @@ export class LootLaneEngine {
     hitY: number,
     source: BulletSource,
     knockback = 0,
-    piercesShields = false
+    piercesShields = false,
+    element: ElementId | null = null,
+    fromCombo = false,
+    allowCalderaChain = false
   ): boolean {
     if (e.dead) return false;
     e.hitFlash = 0.085;
 
+    let finalDmg = dmg;
+    let finalCrit = critTier;
+
+    if (element === 'corrosive' && e.kind === 'vault_guardian_mech') {
+      finalDmg = Math.round(finalDmg * ELEMENT_STATUS_CONFIG.corrosive.armorCrateMult);
+    }
+
+    if (e.status) {
+      if (
+        e.status.shockTimer > 0 &&
+        finalCrit === 0 &&
+        Math.random() < ELEMENT_STATUS_CONFIG.shock.overloadedCritAdd
+      ) {
+        finalCrit = 1;
+        finalDmg = Math.round(finalDmg * 1.45);
+      }
+      if (e.status.corrosiveStacks > 0) {
+        finalDmg = Math.round(
+          finalDmg * (1 + e.status.corrosiveStacks * ELEMENT_STATUS_CONFIG.corrosive.vulnPerStack)
+        );
+      }
+      if (e.status.superconductVulnTimer > 0 && finalCrit >= 1) {
+        finalDmg = Math.round(
+          finalDmg * (1 + (COMBO_CONFIG.superconduct.critDmgVulnAdd ?? 0.25))
+        );
+      }
+    }
+
     // Barrier Bruiser frontal energy shield absorbs non-piercing shots first!
     if (e.shieldHp > 0 && !piercesShields) {
-      const absorbed = Math.min(e.shieldHp, dmg);
+      const shieldDmg =
+        element === 'shock'
+          ? Math.round(finalDmg * ELEMENT_STATUS_CONFIG.shock.shieldMult)
+          : finalDmg;
+      const absorbed = Math.min(e.shieldHp, shieldDmg);
       e.shieldHp -= absorbed;
-      const overflow = dmg - absorbed;
-      this.recordDamage(dmg, critTier);
+      const overflowRatio = shieldDmg > 0 ? Math.max(0, (shieldDmg - absorbed) / shieldDmg) : 0;
+      const overflow = Math.round(finalDmg * overflowRatio);
+      this.recordDamage(finalDmg, finalCrit);
       this.spawnSparks(hitX, hitY, '#38bdf8', 3);
       if (overflow > 0) {
         e.hp -= overflow;
       }
-      this.emitDamageNumber(e.id, hitX, hitY - 8, dmg, critTier, source, '#38bdf8');
-      this.audio.playHit(critTier);
+      this.emitDamageNumber(e.id, hitX, hitY - 8, finalDmg, finalCrit, source, '#38bdf8');
+      this.audio.playHit(finalCrit);
     } else {
-      e.hp -= dmg;
-      this.recordDamage(dmg, critTier);
-      this.emitDamageNumber(e.id, hitX, hitY - 8, dmg, critTier, source);
+      e.hp -= finalDmg;
+      this.recordDamage(finalDmg, finalCrit);
+      this.emitDamageNumber(e.id, hitX, hitY - 8, finalDmg, finalCrit, source);
       this.spawnSparks(
         hitX,
         hitY,
-        critTier === 2 ? '#ff7b00' : critTier === 1 ? '#fde047' : '#ff2e63',
-        critTier === 2 ? 7 : critTier === 1 ? 4 : 2
+        finalCrit === 2 ? '#ff7b00' : finalCrit === 1 ? '#fde047' : '#ff2e63',
+        finalCrit === 2 ? 7 : finalCrit === 1 ? 4 : 2
       );
-      this.audio.playHit(critTier);
-      if (critTier === 2) {
+      this.audio.playHit(finalCrit);
+      if (finalCrit === 2) {
         this.addShake(5.5, 0.14);
       }
     }
 
-    // Knockback pulse (e.g. Vanguard Bruiser Wingman)
+    // Knockback pulse (e.g. Vanguard Bruiser Wingman / Caldera)
     if (knockback > 0 && e.kind !== 'mini_boss' && e.kind !== 'loot_speeder') {
       e.y = Math.max(40, e.y - knockback * 0.48);
       e.knockbackTimer = 0.16;
@@ -2363,10 +3864,54 @@ export class LootLaneEngine {
       }
     }
 
+    let killedMini = false;
     if (e.hp <= 0) {
-      return this.killEnemy(e);
+      killedMini = this.killEnemy(e);
+      if (allowCalderaChain) {
+        this.rings.push({
+          x: e.x,
+          y: e.y,
+          radius: 8,
+          maxRadius: 46,
+          color: '#fb923c',
+          life: 0.22,
+          maxLife: 0.22,
+          lineWidth: 2.8,
+        });
+        if (
+          this.triggerBlastAoE(
+            e.x,
+            e.y,
+            46,
+            Math.max(1, Math.round(finalDmg * 0.4)),
+            e.id,
+            null,
+            false
+          )
+        ) {
+          killedMini = true;
+        }
+      }
+      return killedMini;
     }
-    return false;
+
+    if (element !== null && !e.dead && e.hp > 0) {
+      if (
+        this.applyElementalStatus(
+          e,
+          element,
+          finalDmg,
+          source,
+          finalCrit >= 1,
+          this.getStatusPotencyMult(source),
+          fromCombo
+        )
+      ) {
+        killedMini = true;
+      }
+    }
+
+    return killedMini;
   }
 
   private killEnemy(e: Enemy): boolean {
@@ -2374,10 +3919,20 @@ export class LootLaneEngine {
     e.dead = true;
     this.stats.kills += 1;
     this.stats.score += e.score;
+    let killedMini = false;
 
-    const isHeavy = e.kind === 'mini_boss' || e.kind === 'loot_speeder' || e.kind === 'barrier_bruiser';
-    this.audio.playExplosion(e.kind === 'mini_boss' || e.kind === 'bomb_bot');
-    this.addShake(e.kind === 'mini_boss' ? 11 : e.kind === 'bomb_bot' ? 6 : 2.5, e.kind === 'mini_boss' ? 0.3 : 0.12);
+    const isHeavy =
+      e.kind === 'mini_boss' ||
+      e.kind === 'loot_speeder' ||
+      e.kind === 'barrier_bruiser' ||
+      e.kind === 'vault_guardian_mech';
+    this.audio.playExplosion(
+      e.kind === 'mini_boss' || e.kind === 'bomb_bot' || e.kind === 'vault_guardian_mech'
+    );
+    this.addShake(
+      e.kind === 'mini_boss' ? 11 : e.kind === 'bomb_bot' || e.kind === 'vault_guardian_mech' ? 6 : 2.5,
+      e.kind === 'mini_boss' ? 0.3 : 0.12
+    );
     this.spawnSparks(e.x, e.y, ENEMY_CONFIGS[e.kind].primaryColor, isHeavy ? 22 : 10);
     this.rings.push({
       x: e.x,
@@ -2388,6 +3943,27 @@ export class LootLaneEngine {
       life: 0.24,
       maxLife: 0.24,
     });
+
+    // Plasma Ember Pop on burning enemy death!
+    if (e.status && e.status.plasmaStacks > 0) {
+      const cfg = ELEMENT_STATUS_CONFIG.plasma;
+      const popDmg = Math.max(1, Math.round(e.status.plasmaRefDmg * cfg.emberPopRatio));
+      this.rings.push({
+        x: e.x,
+        y: e.y,
+        radius: 6,
+        maxRadius: cfg.emberPopRadius,
+        color: ELEMENT_META.plasma.color,
+        life: 0.24,
+        maxLife: 0.24,
+        lineWidth: 2.5,
+      });
+      this.spawnSparks(e.x, e.y, ELEMENT_META.plasma.color, 8);
+      this.audio.playElementProc('plasma');
+      if (this.triggerBlastAoE(e.x, e.y, cfg.emberPopRadius, popDmg, e.id, null, false)) {
+        killedMini = true;
+      }
+    }
 
     // Drop Run Scrap shard
     const scrapAmt = Math.round(e.scrapReward * this.getTotalScrapMult());
@@ -2448,15 +4024,44 @@ export class LootLaneEngine {
       });
     }
 
+    // Act 3 Vault Guardian Mech bonus golden Scrap orbs!
+    if (e.kind === 'vault_guardian_mech') {
+      const orbAmt = Math.round(10 * this.getTotalScrapMult());
+      for (let k = 0; k < 3; k++) {
+        this.drops.push({
+          id: this.nextEntityId++,
+          kind: 'scrap',
+          x: e.x + (k - 1) * 18,
+          y: e.y + (Math.random() - 0.5) * 16,
+          vx: (k - 1) * 48 + (Math.random() - 0.5) * 20,
+          vy: 110 + Math.random() * 35,
+          scrapAmount: orbAmt,
+          rarity: 'legendary',
+          pulse: Math.random() * 6,
+          collected: false,
+          magnetized: false,
+        });
+      }
+      this.spawnSparks(e.x, e.y, '#fbbf24', 18);
+      this.spawnFloatingText(e.x, e.y - 14, '+VAULT GUARDIAN!', '#fde047', 1.22, 1);
+    }
+
     // Bomb-Bot explodes in AoE on death — scaled to 2.2x Runner HP so chain pops stay punchy at every level!
     if (e.kind === 'bomb_bot') {
       const blastDmg = Math.round(getEnemyStatsForLevel('swarm_runner', e.level).hp * 2.2);
-      this.triggerBlastAoE(e.x, e.y, 92, blastDmg, e.id);
+      if (this.triggerBlastAoE(e.x, e.y, 92, blastDmg, e.id)) {
+        killedMini = true;
+      }
     }
 
     // Remove any sniper beam tied to this sniper
     if (e.kind === 'lane_sniper') {
       this.sniperBeams = this.sniperBeams.filter((beam) => beam.enemyId !== e.id);
+    }
+
+    // Remove any solar prism ray tied to this turret
+    if (e.kind === 'solar_prism_turret') {
+      this.prismRays = this.prismRays.filter((ray) => ray.enemyId !== e.id);
     }
 
     if (e.kind === 'mini_boss') {
@@ -2465,7 +4070,7 @@ export class LootLaneEngine {
       this.spawnFloatingText(e.x, e.y, 'ENFORCER DESTROYED!', '#fbbf24', 1.35, 2);
       return true;
     }
-    return false;
+    return killedMini;
   }
 
   private detonateBarrel(barrel: ExplosiveBarrel): boolean {
@@ -2473,21 +4078,83 @@ export class LootLaneEngine {
     barrel.detonated = true;
     this.audio.playExplosion(true);
     this.addShake(8, 0.2);
-    this.spawnSparks(barrel.x, barrel.y, '#ff7b00', 22);
+
+    const elemMeta = barrel.element ? ELEMENT_META[barrel.element] : null;
+    const primaryColor = elemMeta ? elemMeta.color : '#ff7b00';
+    this.spawnSparks(barrel.x, barrel.y, primaryColor, 22);
+    if (elemMeta) {
+      this.spawnSparks(barrel.x, barrel.y, elemMeta.glowColor, 10);
+      this.audio.playElementProc(barrel.element!);
+    }
     this.rings.push({
       x: barrel.x,
       y: barrel.y,
       radius: 12,
       maxRadius: barrel.blastRadius,
-      color: '#ff7b00',
+      color: primaryColor,
       life: 0.28,
       maxLife: 0.28,
       lineWidth: 4,
     });
-    this.spawnFloatingText(barrel.x, barrel.y - 12, 'BOOM!', '#fbbf24', 1.15, 1);
+    this.spawnFloatingText(
+      barrel.x,
+      barrel.y - 12,
+      elemMeta ? `${elemMeta.icon} ${elemMeta.label} BOOM!` : 'BOOM!',
+      elemMeta ? elemMeta.color : '#fbbf24',
+      1.18,
+      1
+    );
+
+    let killedMini = false;
+
+    // Elemental Barrel applies FULL status stacks BEFORE blast damage so primed packs pop combos cleanly!
+    if (barrel.element) {
+      const barrelEl = barrel.element;
+      for (let i = 0; i < this.enemies.length; i++) {
+        const target = this.enemies[i];
+        if (!target || target.dead || target.hp <= 0) continue;
+        if (Math.hypot(target.x - barrel.x, target.y - barrel.y) <= barrel.blastRadius + target.radius) {
+          if (
+            this.applyElementalStatus(
+              target,
+              barrelEl,
+              barrel.blastDamage * 0.5,
+              'hero',
+              false,
+              1.0,
+              false,
+              2
+            )
+          ) {
+            killedMini = true;
+          }
+        }
+      }
+      if (
+        this.boss &&
+        !this.boss.defeated &&
+        Math.hypot(this.boss.x - barrel.x, this.boss.y - barrel.y) <=
+          barrel.blastRadius + this.boss.w * 0.45
+      ) {
+        this.applyElementToBoss(
+          this.boss,
+          barrelEl,
+          barrel.blastDamage * 0.6,
+          this.boss.x,
+          this.boss.y + 16,
+          false,
+          1.0,
+          false,
+          2
+        );
+      }
+    }
+
+    if (this.triggerBlastAoE(barrel.x, barrel.y, barrel.blastRadius, barrel.blastDamage, -1, null, false)) {
+      killedMini = true;
+    }
 
     // Chain-detonate adjacent barrels!
-    let killedMini = this.triggerBlastAoE(barrel.x, barrel.y, barrel.blastRadius, barrel.blastDamage, -1);
     for (const other of this.barrels) {
       if (other.detonated || other.id === barrel.id) continue;
       if (Math.hypot(other.x - barrel.x, other.y - barrel.y) <= barrel.blastRadius + other.radius) {
@@ -2502,15 +4169,18 @@ export class LootLaneEngine {
     y: number,
     radius: number,
     blastDmg: number,
-    ignoreEnemyId: number
+    ignoreEnemyId: number,
+    element: ElementId | null = null,
+    allowCalderaChain = false
   ): boolean {
     let killedMini = false;
+    const ringColor = element ? ELEMENT_META[element].color : '#fb923c';
     this.rings.push({
       x,
       y,
       radius: 10,
       maxRadius: radius,
-      color: '#fb923c',
+      color: ringColor,
       life: 0.22,
       maxLife: 0.22,
     });
@@ -2519,26 +4189,82 @@ export class LootLaneEngine {
       const target = this.enemies[i];
       if (!target || target.dead || target.id === ignoreEnemyId || target.hp <= 0) continue;
       if (Math.hypot(target.x - x, target.y - y) <= radius + target.radius) {
-        target.hp -= blastDmg;
+        let dmg = blastDmg;
+        if (target.status && target.status.corrosiveStacks > 0) {
+          dmg = Math.round(
+            dmg * (1 + target.status.corrosiveStacks * ELEMENT_STATUS_CONFIG.corrosive.vulnPerStack)
+          );
+        }
+        target.hp -= dmg;
         target.hitFlash = 0.08;
-        this.recordDamage(blastDmg, 0);
-        this.spawnDamageNumber(target.x, target.y - 10, blastDmg, 0, '#fb923c');
+        this.recordDamage(dmg, 0);
+        this.spawnDamageNumber(target.x, target.y - 10, dmg, 0, ringColor);
         if (target.hp <= 0) {
           if (this.killEnemy(target)) killedMini = true;
+          if (allowCalderaChain) {
+            this.rings.push({
+              x: target.x,
+              y: target.y,
+              radius: 8,
+              maxRadius: 46,
+              color: '#fb923c',
+              life: 0.22,
+              maxLife: 0.22,
+              lineWidth: 2.8,
+            });
+            if (
+              this.triggerBlastAoE(
+                target.x,
+                target.y,
+                46,
+                Math.max(1, Math.round(dmg * 0.4)),
+                target.id,
+                null,
+                false
+              )
+            ) {
+              killedMini = true;
+            }
+          }
+        } else if (element !== null) {
+          if (
+            this.applyElementalStatus(
+              target,
+              element,
+              dmg,
+              'hero',
+              false,
+              this.getStatusPotencyMult('hero'),
+              false
+            )
+          ) {
+            killedMini = true;
+          }
         }
       }
     }
     return killedMini;
   }
 
-  private hitCrate(c: LootCrate, dmg: number, critTier: 0 | 1 | 2, hitX: number, hitY: number): void {
+  private hitCrate(
+    c: LootCrate,
+    dmg: number,
+    critTier: 0 | 1 | 2,
+    hitX: number,
+    hitY: number,
+    element: ElementId | null = null
+  ): void {
     if (c.broken) return;
+    const finalDmg =
+      element === 'corrosive'
+        ? Math.round(dmg * ELEMENT_STATUS_CONFIG.corrosive.armorCrateMult)
+        : dmg;
 
     if (c.unlocked) {
       if (!c.overclockEligible || c.overclocked) return;
-      c.overclockCharge = Math.min(c.overclockNeeded, c.overclockCharge + dmg);
+      c.overclockCharge = Math.min(c.overclockNeeded, c.overclockCharge + finalDmg);
       c.hitFlash = 0.08;
-      this.recordDamage(dmg, critTier);
+      this.recordDamage(finalDmg, critTier);
       this.spawnSparks(hitX, hitY, '#ff2bd6', 3);
       this.audio.playHit(critTier);
 
@@ -2573,10 +4299,10 @@ export class LootLaneEngine {
     }
 
     if (c.hp <= 0) return;
-    c.hp -= dmg;
+    c.hp -= finalDmg;
     c.hitFlash = 0.08;
-    this.recordDamage(dmg, critTier);
-    this.spawnDamageNumber(hitX, hitY - 8, dmg, critTier);
+    this.recordDamage(finalDmg, critTier);
+    this.spawnDamageNumber(hitX, hitY - 8, finalDmg, critTier);
     this.spawnSparks(hitX, hitY, RARITY_TABLE[c.rarity].color, 3);
     this.audio.playHit(critTier);
 
@@ -2890,6 +4616,8 @@ export class LootLaneEngine {
     this.finishGateY = -48;
     this.finishGateCrossed = false;
     this.sniperBeams = [];
+    this.orbitalStrikes = [];
+    this.prismRays = [];
     this.gates = [];
     this.crates = [];
     this.barriers = [];
@@ -2977,7 +4705,12 @@ export class LootLaneEngine {
         this.bossBlastCooldown = 0.24;
         const ox = this.boss.x + (Math.random() - 0.5) * 180;
         const oy = this.boss.y + (Math.random() - 0.5) * 65;
-        const palette = ['#ff7b00', '#fde047', '#f43f8e'];
+        const palette =
+          this.boss.kind === 'helios_zero'
+            ? ['#fbbf24', '#fde047', '#c084fc']
+            : this.boss.kind === 'aegis_carrier'
+              ? ['#14b8a6', '#38bdf8', '#2563eb']
+              : ['#ff7b00', '#fde047', '#f43f8e'];
         const col = palette[Math.floor(Math.random() * palette.length)];
         this.rings.push({
           x: ox,
@@ -3051,11 +4784,16 @@ export class LootLaneEngine {
         elitesDefeated: this.nodeElitesDefeated,
         bossDefeated: Boolean(this.boss?.defeated),
         lootGuard: { ...this.lootGuard },
-        stats: { ...this.stats },
+        stats: { ...this.stats, combosByType: { ...this.stats.combosByType } },
       };
       this.callbacks.onNodeComplete(result);
     } else {
-      this.callbacks.onRunEnd({ ...this.stats }, this.weapon, hud.wingmen, hud.drones);
+      this.callbacks.onRunEnd(
+        { ...this.stats, combosByType: { ...this.stats.combosByType } },
+        this.weapon,
+        hud.wingmen,
+        hud.drones
+      );
     }
   }
 
@@ -3324,10 +5062,18 @@ export class LootLaneEngine {
       if (e.knockbackTimer > 0) e.knockbackTimer -= dt;
       if (e.attackFlash && e.attackFlash > 0) e.attackFlash = Math.max(0, e.attackFlash - dt);
 
+      const cryoSlow =
+        e.status && e.status.cryoTimer > 0
+          ? e.kind === 'mini_boss'
+            ? 1 - ELEMENT_STATUS_CONFIG.cryo.bossSlowPct
+            : 1 - ELEMENT_STATUS_CONFIG.cryo.slowPct
+          : 1;
+      const effDt = dt * cryoSlow;
+
       if (e.kind === 'loot_speeder') {
         const dir = e.speederDir ?? 1;
-        e.x += dir * 82 * speedScale * dt;
-        e.y += Math.sin(e.wobblePhase * 0.6) * 24 * dt;
+        e.x += dir * 82 * speedScale * effDt;
+        e.y += Math.sin(e.wobblePhase * 0.6) * 24 * effDt;
         if (e.x < ROAD_LEFT - 55 || e.x > ROAD_RIGHT + 55) {
           this.spawnFloatingText(ROAD_CENTER, e.y, 'SPEEDER ESCAPED!', '#94a3b8', 1.0, 0);
           this.enemies.splice(i, 1);
@@ -3336,7 +5082,7 @@ export class LootLaneEngine {
       }
 
       if (e.kind === 'lane_sniper') {
-        this.updateLaneSniper(e, dt);
+        this.updateLaneSniper(e, effDt);
         if (e.y > WORLD_H + 55) {
           this.sniperBeams = this.sniperBeams.filter((beam) => beam.enemyId !== e.id);
           this.enemies.splice(i, 1);
@@ -3344,19 +5090,29 @@ export class LootLaneEngine {
         continue;
       }
 
+      if (e.kind === 'shield_pylon_drone') {
+        this.updateShieldPylonDrone(e, effDt, speedScale);
+        continue;
+      }
+
+      if (e.kind === 'solar_prism_turret') {
+        this.updateSolarPrismTurret(e, effDt, speedScale);
+        continue;
+      }
+
       if (e.kind === 'bomb_bot') {
-        e.y += e.vy * speedScale * dt;
+        e.y += e.vy * speedScale * effDt;
         // Bomb-Bots funnel aggressively toward the squad below enemyConvergeY!
         if (e.y >= BALANCE.enemyConvergeY) {
           const dx = this.playerX - e.x;
           const t = Math.min(1, (e.y - BALANCE.enemyConvergeY) / Math.max(1, engageLineY - BALANCE.enemyConvergeY));
           const chaseSpeed = (75 + 130 * t) * speedScale;
-          e.x += Math.sign(dx) * Math.min(Math.abs(dx), chaseSpeed * dt);
+          e.x += Math.sign(dx) * Math.min(Math.abs(dx), chaseSpeed * effDt);
         }
         if (e.y >= engageLineY) {
           e.y = engageLineY;
           const dx = this.playerX - e.x;
-          e.x += Math.sign(dx) * Math.min(Math.abs(dx), 215 * speedScale * dt);
+          e.x += Math.sign(dx) * Math.min(Math.abs(dx), 215 * speedScale * effDt);
         }
         e.x = Math.max(ROAD_LEFT + e.radius, Math.min(ROAD_RIGHT - e.radius, e.x));
 
@@ -3379,20 +5135,20 @@ export class LootLaneEngine {
         continue;
       }
 
-      // Marching Horde Units: swarm_runner, barrier_bruiser, mini_boss
-      // Mobs (runners & bruisers) are LANE-LOCKED: they march straight down their own lane and never
+      // Marching Horde Units: swarm_runner, barrier_bruiser, vault_guardian_mech, mini_boss
+      // Mobs (runners, bruisers & vault guardians) are LANE-LOCKED: they march straight down their own lane and never
       // drift toward the squad, so you must slide into that lane to clear them. Only the Mini-Boss
       // still homes in. On reaching the Defense Line they dig in and keep attacking until gunned down.
       const laneLocked = e.kind !== 'mini_boss' && e.laneX !== undefined;
       if (!e.engaged) {
-        e.y += e.vy * speedScale * dt;
+        e.y += e.vy * speedScale * effDt;
         if (e.kind === 'mini_boss') {
           const targetX = e.y >= BALANCE.enemyConvergeY ? this.playerX : ROAD_CENTER + Math.sin(e.wobblePhase * 0.35) * 85;
           const dx = targetX - e.x;
-          e.x += Math.sign(dx) * Math.min(Math.abs(dx), 85 * speedScale * dt);
+          e.x += Math.sign(dx) * Math.min(Math.abs(dx), 85 * speedScale * effDt);
         } else if (laneLocked) {
           const slotX = (e.laneX ?? e.x) + (e.laneOffsetX ?? 0) + Math.sin(e.wobblePhase * 0.4) * 3;
-          e.x += (slotX - e.x) * Math.min(1, dt * 6);
+          e.x += (slotX - e.x) * Math.min(1, effDt * 6);
         }
         e.x = Math.max(ROAD_LEFT + e.radius, Math.min(ROAD_RIGHT - e.radius, e.x));
 
@@ -3406,18 +5162,19 @@ export class LootLaneEngine {
         // Dug in at the Defense Line inside THEIR lane. They hold position (staggered rows so the pile
         // reads clearly) and never leave until killed.
         const row = e.id % 3;
-        const holdY = PLAYER_Y - 30 - row * 16 - (e.kind === 'barrier_bruiser' ? 10 : 0);
-        e.y += (holdY - e.y) * Math.min(1, dt * 8);
+        const isHeavyBruiser = e.kind === 'barrier_bruiser' || e.kind === 'vault_guardian_mech';
+        const holdY = PLAYER_Y - 30 - row * 16 - (isHeavyBruiser ? 10 : 0);
+        e.y += (holdY - e.y) * Math.min(1, effDt * 8);
         const slotX = (e.laneX ?? e.x) + (e.laneOffsetX ?? 0);
-        e.x += (slotX - e.x) * Math.min(1, dt * 8);
+        e.x += (slotX - e.x) * Math.min(1, effDt * 8);
 
-        e.attackCooldown = (e.attackCooldown ?? BALANCE.enemyAttackInterval) - dt;
+        e.attackCooldown = (e.attackCooldown ?? BALANCE.enemyAttackInterval) - effDt;
         const inStrikeRange = Math.abs(e.x - this.playerX) <= squadRadius + e.radius + 14;
         if (e.attackCooldown <= 0) {
           e.attackFlash = 0.22;
           if (inStrikeRange) {
             // You're in their lane: full-strength melee.
-            e.attackCooldown = BALANCE.enemyAttackInterval * (e.kind === 'barrier_bruiser' ? 1.2 : 1.0);
+            e.attackCooldown = BALANCE.enemyAttackInterval * (isHeavyBruiser ? 1.2 : 1.0);
             this.applySquadDamage(e.trooperDamage, e.heroDamage, false);
             this.spawnSparks(e.x, e.y + e.radius * 0.6, '#ff2e63', 10);
           } else {
@@ -3444,7 +5201,7 @@ export class LootLaneEngine {
       } else {
         // Mini-Boss engaged at the Defense Line: relentlessly closes onto playerX and melee-attacks your squad!
         const meleeY = PLAYER_Y - 44;
-        e.y += (meleeY - e.y) * Math.min(1, dt * 8);
+        e.y += (meleeY - e.y) * Math.min(1, effDt * 8);
 
         const desiredOffset = ((e.id % 5) - 2) * 14;
         const targetX = Math.max(
@@ -3453,9 +5210,9 @@ export class LootLaneEngine {
         );
         const dx = targetX - e.x;
         const chaseSpeed = 115 * speedScale;
-        e.x += Math.sign(dx) * Math.min(Math.abs(dx), chaseSpeed * dt);
+        e.x += Math.sign(dx) * Math.min(Math.abs(dx), chaseSpeed * effDt);
 
-        e.attackCooldown = (e.attackCooldown ?? BALANCE.enemyAttackInterval) - dt;
+        e.attackCooldown = (e.attackCooldown ?? BALANCE.enemyAttackInterval) - effDt;
         const inStrikeRange = Math.abs(e.x - this.playerX) <= squadRadius + e.radius + 14;
         if (inStrikeRange && e.attackCooldown <= 0) {
           e.attackCooldown = BALANCE.enemyAttackInterval;
@@ -3526,6 +5283,181 @@ export class LootLaneEngine {
     }
   }
 
+  private formatActBadge(act: number, isEndless: boolean): string {
+    return isEndless ? `ACT ${act} OD` : `ACT ${act}`;
+  }
+
+  private getPlayerLane(): LaneIndex {
+    return Math.max(0, Math.min(2, Math.floor((this.playerX - ROAD_LEFT) / LANE_W))) as LaneIndex;
+  }
+
+  private countEnemiesByKind(kind: EnemyKind): number {
+    let count = 0;
+    for (const e of this.enemies) {
+      if (!e.dead && e.hp > 0 && e.kind === kind) count += 1;
+    }
+    return count;
+  }
+
+  private pickSafeLanesForStrike(count: number, preferPlayerLane = true): LaneIndex[] {
+    const clamped = Math.max(1, Math.min(2, count));
+    const all: LaneIndex[] = [0, 1, 2];
+    const picked: LaneIndex[] = [];
+    if (preferPlayerLane) {
+      picked.push(this.getPlayerLane());
+    } else {
+      picked.push(all[Math.floor(Math.random() * all.length)]);
+    }
+    if (clamped === 2) {
+      const remaining = all.filter((l) => !picked.includes(l));
+      picked.push(remaining[Math.floor(Math.random() * remaining.length)]);
+    }
+    return picked;
+  }
+
+  private spawnOrbitalStrike(lane: LaneIndex, damageScale = 1): void {
+    this.orbitalStrikes.push({
+      id: this.nextEntityId++,
+      x: getLaneCenter(lane),
+      y: PLAYER_Y,
+      radius: 46,
+      timer: 1.5,
+      duration: 1.5,
+      phase: 'telegraph',
+      damage: Math.round(20 * (1 + (this.currentSector - 1) * 0.2) * damageScale),
+      hasHit: false,
+    });
+    this.audio.playOrbitalWarning();
+  }
+
+  private updateShieldPylonDrone(e: Enemy, dt: number, speedScale: number): void {
+    const stopY = 170 + (e.id % 4) * 20;
+    if (e.y < stopY) {
+      e.y = Math.min(stopY, e.y + e.vy * speedScale * dt);
+    }
+    // Gentle strafe across lanes (respects Cryo slow via effDt)
+    e.x += Math.sin(e.wobblePhase * 0.35 + e.id * 1.1) * 44 * speedScale * dt;
+    e.x = Math.max(ROAD_LEFT + e.radius + 6, Math.min(ROAD_RIGHT - e.radius - 6, e.x));
+
+    // Find up to 3 living nearby non-pylon allies within 155px
+    const candidates: Array<{ ally: Enemy; dist: number }> = [];
+    for (const ally of this.enemies) {
+      if (
+        ally.dead ||
+        ally.hp <= 0 ||
+        ally.id === e.id ||
+        ally.kind === 'shield_pylon_drone' ||
+        ally.kind === 'loot_speeder'
+      ) {
+        continue;
+      }
+      const dist = Math.hypot(ally.x - e.x, ally.y - e.y);
+      if (dist <= 155) {
+        candidates.push({ ally, dist });
+      }
+    }
+    candidates.sort((a, b) => a.dist - b.dist);
+    const tethered = candidates.slice(0, 3).map((c) => c.ally);
+    e.pylonTargets = tethered.map((a) => a.id);
+
+    e.pylonCooldown = (e.pylonCooldown ?? 1.5) - dt;
+    if (e.pylonCooldown <= 0) {
+      e.pylonCooldown = 1.5;
+      for (const ally of tethered) {
+        const cap = Math.round(ally.maxHp * 0.5);
+        const bonus = Math.round(ally.maxHp * 0.25);
+        ally.maxShieldHp = Math.max(ally.maxShieldHp, cap);
+        ally.shieldHp = Math.min(cap, ally.shieldHp + bonus);
+        this.spawnSparks(ally.x, ally.y, '#5eead4', 4);
+        this.zaps.push({
+          x1: e.x,
+          y1: e.y,
+          x2: ally.x,
+          y2: ally.y,
+          color: '#5eead4',
+          width: 2.0,
+          life: 0.2,
+          maxLife: 0.2,
+        });
+      }
+    }
+  }
+
+  private updateSolarPrismTurret(e: Enemy, dt: number, speedScale: number): void {
+    const stopY = e.prismStopY ?? 220;
+    const state = e.prismState ?? 'entering';
+    if (state === 'entering') {
+      e.y += e.vy * speedScale * dt;
+      if (e.y >= stopY) {
+        e.y = stopY;
+        e.prismState = 'aiming';
+        e.prismTimer = 1.3;
+        const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+        e.prismSweepDir = dir;
+        e.prismAngle = -dir * 0.34;
+        this.prismRays = this.prismRays.filter((r) => r.enemyId !== e.id);
+        this.prismRays.push({
+          id: this.nextEntityId++,
+          enemyId: e.id,
+          x: e.x,
+          y: e.y + 18,
+          angle: e.prismAngle,
+          length: 560,
+          width: 24,
+          phase: 'telegraph',
+          progress: 0,
+          damage: e.heroDamage,
+          hitCooldown: 0,
+        });
+        this.audio.playSniperTelegraph();
+      }
+    } else if (state === 'aiming') {
+      e.prismTimer = (e.prismTimer ?? 0) - dt;
+      const ray = this.prismRays.find((r) => r.enemyId === e.id);
+      if (ray) {
+        ray.x = e.x;
+        ray.y = e.y + 18;
+        ray.angle = e.prismAngle ?? 0;
+        ray.progress = Math.min(1, Math.max(0, 1 - (e.prismTimer ?? 0) / 1.3));
+      }
+      if ((e.prismTimer ?? 0) <= 0) {
+        e.prismState = 'sweeping';
+        e.prismTimer = 0.95;
+        if (ray) {
+          ray.phase = 'fire';
+          ray.progress = 1;
+          ray.hitCooldown = 0;
+        }
+        this.audio.playLaserFire();
+      }
+    } else if (state === 'sweeping') {
+      e.prismTimer = (e.prismTimer ?? 0) - dt;
+      const dir = e.prismSweepDir ?? 1;
+      const p = Math.min(1, Math.max(0, 1 - (e.prismTimer ?? 0) / 0.95));
+      e.prismAngle = -dir * 0.34 + dir * 0.68 * p;
+      const ray = this.prismRays.find((r) => r.enemyId === e.id);
+      if (ray) {
+        ray.x = e.x;
+        ray.y = e.y + 18;
+        ray.angle = e.prismAngle;
+      }
+      if ((e.prismTimer ?? 0) <= 0) {
+        e.prismState = 'cooldown';
+        e.prismTimer = 1.8;
+        this.prismRays = this.prismRays.filter((r) => r.enemyId !== e.id);
+      }
+    } else {
+      // Cooldown: drift gently toward player's lane then re-enter aiming
+      e.prismTimer = (e.prismTimer ?? 0) - dt;
+      const dx = getLaneCenter(this.getPlayerLane()) - e.x;
+      e.x += Math.sign(dx) * Math.min(Math.abs(dx), 72 * speedScale * dt);
+      e.x = Math.max(ROAD_LEFT + e.radius + 4, Math.min(ROAD_RIGHT - e.radius - 4, e.x));
+      if ((e.prismTimer ?? 0) <= 0) {
+        e.prismState = 'entering';
+      }
+    }
+  }
+
   private updateSniperBeams(_dt: number): void {
     for (const beam of this.sniperBeams) {
       if (beam.phase === 'fire' && !beam.hasHit) {
@@ -3538,10 +5470,358 @@ export class LootLaneEngine {
     }
   }
 
-  // ==================== MULTI-PART SECTOR BOSS (P1-6) ====================
+  private updateBiomeHazards(dt: number): void {
+    if (this.mirrorDeflectToastCooldown > 0) {
+      this.mirrorDeflectToastCooldown = Math.max(0, this.mirrorDeflectToastCooldown - dt);
+    }
+    if (this.aegisShieldBreachTimer > 0) {
+      this.aegisShieldBreachTimer = Math.max(0, this.aegisShieldBreachTimer - dt);
+    }
+
+    // Act 2 Orbital Causeway ambient telegraphed Orbital Strikes (always leave >= 1 lane clear!)
+    if (
+      getActConfig(this.currentSector).biomeAct === 2 &&
+      !this.boss &&
+      !this.nodeTimelineDone &&
+      this.nodeOutroKind === 'none'
+    ) {
+      this.biomeHazardCooldown -= dt;
+      if (this.biomeHazardCooldown <= 0) {
+        this.biomeHazardCooldown = 6.2 + Math.random() * 1.8;
+        const strikeCount = this.currentDepth >= 4 ? 2 : 1;
+        const targetLanes = this.pickSafeLanesForStrike(strikeCount, true);
+        for (const lane of targetLanes) {
+          this.spawnOrbitalStrike(lane, 1);
+        }
+      }
+    }
+
+    // Update Orbital Strikes
+    for (let i = this.orbitalStrikes.length - 1; i >= 0; i--) {
+      const s = this.orbitalStrikes[i];
+      if (s.phase === 'telegraph') {
+        s.timer -= dt;
+        if (s.timer <= 0) {
+          s.phase = 'impact';
+          s.timer = 0.24;
+          s.duration = 0.24;
+          this.audio.playLaserFire();
+          this.rings.push({
+            x: s.x,
+            y: s.y,
+            radius: 10,
+            maxRadius: s.radius + 20,
+            color: '#38bdf8',
+            life: 0.24,
+            maxLife: 0.24,
+            lineWidth: 3.5,
+          });
+          this.spawnSparks(s.x, s.y, '#38bdf8', 12);
+          this.spawnSparks(s.x, s.y, '#5eead4', 8);
+          this.addShake(5, 0.16);
+          if (!s.hasHit && Math.hypot(this.playerX - s.x, PLAYER_Y - s.y) <= s.radius + 14) {
+            s.hasHit = true;
+            this.applySquadDamage(1, s.damage, true);
+          }
+        }
+      } else {
+        s.timer -= dt;
+        if (s.timer <= 0) {
+          this.orbitalStrikes.splice(i, 1);
+        }
+      }
+    }
+
+    // Update Solar Prism Rays
+    for (let i = this.prismRays.length - 1; i >= 0; i--) {
+      const ray = this.prismRays[i];
+      const owner = this.enemies.find((en) => en.id === ray.enemyId && !en.dead && en.hp > 0);
+      if (!owner) {
+        this.prismRays.splice(i, 1);
+        continue;
+      }
+      ray.x = owner.x;
+      ray.y = owner.y + 18;
+
+      if (ray.phase === 'fire') {
+        if (ray.hitCooldown > 0) ray.hitCooldown -= dt;
+        if (ray.hitCooldown <= 0) {
+          const dx = Math.sin(ray.angle);
+          const dy = Math.cos(ray.angle);
+          const px = this.playerX - ray.x;
+          const py = PLAYER_Y - ray.y;
+          const t = px * dx + py * dy;
+          const perp = Math.abs(px * dy - py * dx);
+          if (t >= 0 && t <= ray.length && perp <= ray.width * 0.5 + 12) {
+            ray.hitCooldown = 0.45;
+            this.applySquadDamage(0, ray.damage, true);
+          }
+        }
+      }
+    }
+  }
+
+  // ==================== MULTI-PART ACT BOSSES (P1-6 / P3-8 / P3-9) ====================
 
   private spawnSectorBoss(): void {
+    const actInfo = getActConfig(this.currentSector);
+    const actBadge = this.formatActBadge(actInfo.act, actInfo.isEndless);
+    const bossKind = actInfo.config.bossKind;
     const bossCfg = getSectorBossHpForSector(this.currentSector);
+    const totalMaxHp = bossCfg.totalHp;
+
+    this.orbitalStrikes = [];
+    this.prismRays = [];
+    this.aegisShieldBreachTimer = 0;
+    this.audio.setMusicMode('boss');
+
+    if (bossKind === 'aegis_carrier') {
+      const pylonHp = Math.round(totalMaxHp * 0.14);
+      const pylonShield = Math.round(totalMaxHp * 0.06);
+      const podHp = Math.round(totalMaxHp * 0.11);
+      const coreHp = Math.round(totalMaxHp * 0.28);
+      const parts: BossPart[] = [
+        {
+          id: this.nextEntityId++,
+          kind: 'left_shield_pylon',
+          label: 'L-PYLON',
+          offsetX: -102,
+          offsetY: 18,
+          w: 48,
+          h: 52,
+          hp: pylonHp,
+          maxHp: pylonHp,
+          shieldHp: pylonShield,
+          maxShieldHp: pylonShield,
+          exposed: true,
+          destroyed: false,
+          hitFlash: 0,
+        },
+        {
+          id: this.nextEntityId++,
+          kind: 'right_shield_pylon',
+          label: 'R-PYLON',
+          offsetX: 102,
+          offsetY: 18,
+          w: 48,
+          h: 52,
+          hp: pylonHp,
+          maxHp: pylonHp,
+          shieldHp: pylonShield,
+          maxShieldHp: pylonShield,
+          exposed: true,
+          destroyed: false,
+          hitFlash: 0,
+        },
+        {
+          id: this.nextEntityId++,
+          kind: 'left_missile_pod',
+          label: 'L-POD',
+          offsetX: -54,
+          offsetY: 26,
+          w: 44,
+          h: 36,
+          hp: podHp,
+          maxHp: podHp,
+          exposed: true,
+          destroyed: false,
+          hitFlash: 0,
+        },
+        {
+          id: this.nextEntityId++,
+          kind: 'right_missile_pod',
+          label: 'R-POD',
+          offsetX: 54,
+          offsetY: 26,
+          w: 44,
+          h: 36,
+          hp: podHp,
+          maxHp: podHp,
+          exposed: true,
+          destroyed: false,
+          hitFlash: 0,
+        },
+        {
+          id: this.nextEntityId++,
+          kind: 'carrier_core',
+          label: 'CARRIER CORE',
+          offsetX: 0,
+          offsetY: -6,
+          w: 66,
+          h: 44,
+          hp: coreHp,
+          maxHp: coreHp,
+          exposed: false,
+          destroyed: false,
+          hitFlash: 0,
+        },
+      ];
+
+      const bossName = `${actInfo.config.bossName}${actInfo.isEndless ? ' OD' : ''} · LV.${bossCfg.level}`;
+      this.phaseLabel = `${actBadge} · ${actInfo.config.bossShortName} LV.${bossCfg.level}`;
+      this.boss = {
+        id: this.nextEntityId++,
+        kind: 'aegis_carrier',
+        act: this.currentSector,
+        name: bossName,
+        x: ROAD_CENTER,
+        y: -102,
+        targetY: 170,
+        w: 280,
+        h: 102,
+        hp: totalMaxHp,
+        maxHp: totalMaxHp,
+        shieldHp: bossCfg.shieldHp,
+        maxShieldHp: bossCfg.shieldHp,
+        phase: 1,
+        strafePhase: 0,
+        attackCooldown: 3.4,
+        supplyGateCooldown: 7.5,
+        spawnAddCooldown: 6.4,
+        missileCooldown: 5.2,
+        parts,
+        laser: {
+          active: false,
+          phase: 'telegraph',
+          timer: 0,
+          duration: 1.45,
+          laneX: getLaneCenter(0),
+          startX: getLaneCenter(0),
+          endX: getLaneCenter(0),
+          width: 58,
+          damagePerHit: bossCfg.laserDamage,
+          hitCooldown: 0,
+        },
+        secondaryLaser: {
+          active: false,
+          phase: 'telegraph',
+          timer: 0,
+          duration: 1.45,
+          laneX: getLaneCenter(2),
+          startX: getLaneCenter(2),
+          endX: getLaneCenter(2),
+          width: 58,
+          damagePerHit: bossCfg.laserDamage,
+          hitCooldown: 0,
+        },
+        status: createEmptyEnemyStatus(),
+        hitFlash: 0,
+        defeated: false,
+      };
+      this.showBanner(
+        `⚠ ${actBadge} BOSS: ${actInfo.config.bossShortName}`,
+        actInfo.config.bossSubtitle,
+        '#38bdf8',
+        3.2
+      );
+      this.audio.playOrbitalWarning();
+      return;
+    }
+
+    if (bossKind === 'helios_zero') {
+      const mirrorHp = Math.round(totalMaxHp * 0.11);
+      const coreHp = Math.round(totalMaxHp * 0.42);
+      const mirrorLabels = ['MIRROR I', 'MIRROR II', 'MIRROR III'];
+      const parts: BossPart[] = mirrorLabels.map((label, idx) => {
+        const angle = (idx * 2 * Math.PI) / 3;
+        const rx = 98;
+        const ry = 34;
+        return {
+          id: this.nextEntityId++,
+          kind: 'mirror_shield',
+          label,
+          offsetX: Math.cos(angle) * rx,
+          offsetY: Math.sin(angle) * ry + 18,
+          w: 44,
+          h: 38,
+          hp: mirrorHp,
+          maxHp: mirrorHp,
+          exposed: true,
+          destroyed: false,
+          hitFlash: 0,
+          orbitAngle: angle,
+          orbitRadiusX: rx,
+          orbitRadiusY: ry,
+          deflectFlash: 0,
+        };
+      });
+      parts.push({
+        id: this.nextEntityId++,
+        kind: 'sovereign_core',
+        label: 'SOVEREIGN CORE',
+        offsetX: 0,
+        offsetY: 0,
+        w: 72,
+        h: 52,
+        hp: coreHp,
+        maxHp: coreHp,
+        exposed: false,
+        destroyed: false,
+        hitFlash: 0,
+      });
+
+      const bossName = `${actInfo.config.bossShortName}${actInfo.isEndless ? ' OD' : ''} · LV.${bossCfg.level}`;
+      this.phaseLabel = `${actBadge} · ${actInfo.config.bossShortName} LV.${bossCfg.level}`;
+      this.boss = {
+        id: this.nextEntityId++,
+        kind: 'helios_zero',
+        act: this.currentSector,
+        name: bossName,
+        x: ROAD_CENTER,
+        y: -108,
+        targetY: 168,
+        w: 288,
+        h: 108,
+        hp: totalMaxHp,
+        maxHp: totalMaxHp,
+        shieldHp: 0,
+        maxShieldHp: 0,
+        phase: 1,
+        strafePhase: 0,
+        attackCooldown: 3.1,
+        supplyGateCooldown: 7.5,
+        spawnAddCooldown: 6.8,
+        singularityTimer: 3.6,
+        parts,
+        laser: {
+          active: false,
+          phase: 'telegraph',
+          timer: 0,
+          duration: 1.3,
+          laneX: ROAD_CENTER,
+          startX: ROAD_CENTER,
+          endX: ROAD_CENTER,
+          width: 60,
+          damagePerHit: bossCfg.laserDamage,
+          hitCooldown: 0,
+        },
+        secondaryLaser: {
+          active: false,
+          phase: 'telegraph',
+          timer: 0,
+          duration: 1.3,
+          laneX: ROAD_CENTER,
+          startX: ROAD_CENTER,
+          endX: ROAD_CENTER,
+          width: 60,
+          damagePerHit: bossCfg.laserDamage,
+          hitCooldown: 0,
+        },
+        status: createEmptyEnemyStatus(),
+        hitFlash: 0,
+        defeated: false,
+      };
+      this.showBanner(
+        `⚠ ${actBadge} BOSS: ${actInfo.config.bossShortName}`,
+        actInfo.config.bossSubtitle,
+        '#fbbf24',
+        3.4
+      );
+      this.audio.playSniperTelegraph();
+      return;
+    }
+
+    // Default: Act 1 (and Endless Act 4, 7...) Outrun War-Rig Mk-IV
     const turretHp = bossCfg.turretHp;
     const armorHp = bossCfg.armorHp;
     const coreHp = bossCfg.coreHp;
@@ -3605,12 +5885,12 @@ export class LootLaneEngine {
       },
     ];
 
-    const totalMaxHp = bossCfg.totalHp;
-    const bossName = `OUTRUN WAR-RIG MK-${this.currentSector + 3}${this.currentSector >= 2 ? ' OD' : ''} · LV.${bossCfg.level}`;
-    this.phaseLabel = `S${this.currentSector} · BOSS LV.${bossCfg.level}`;
-    this.audio.setMusicMode('boss');
+    const bossName = `OUTRUN WAR-RIG MK-${this.currentSector + 3}${actInfo.isEndless ? ' OD' : ''} · LV.${bossCfg.level}`;
+    this.phaseLabel = `${actBadge} · ${actInfo.config.bossShortName} LV.${bossCfg.level}`;
     this.boss = {
       id: this.nextEntityId++,
+      kind: 'war_rig',
+      act: this.currentSector,
       name: bossName,
       x: ROAD_CENTER,
       y: -95,
@@ -3619,6 +5899,8 @@ export class LootLaneEngine {
       h: SECTOR_BOSS_CONFIG.height,
       hp: totalMaxHp,
       maxHp: totalMaxHp,
+      shieldHp: 0,
+      maxShieldHp: 0,
       phase: 1,
       strafePhase: 0,
       attackCooldown: 3.0,
@@ -3637,38 +5919,197 @@ export class LootLaneEngine {
         damagePerHit: bossCfg.laserDamage,
         hitCooldown: 0,
       },
+      status: createEmptyEnemyStatus(),
       hitFlash: 0,
       defeated: false,
     };
 
     this.showBanner(
-      '⚠ SECTOR BOSS: OUTRUN WAR-RIG',
-      'BREAK TURRETS & ARMOR PROW TO EXPOSE CRIT CORE',
+      `⚠ ${actBadge} BOSS: OUTRUN WAR-RIG`,
+      actInfo.config.bossSubtitle,
       '#ff2e63',
       3.2
     );
     this.audio.playSniperTelegraph();
   }
 
-  private hitBossPart(part: BossPart, dmg: number, critTier: 0 | 1 | 2, hitX: number, hitY: number): void {
+  private transitionHeliosPhase2(silent = false): void {
+    const boss = this.boss;
+    if (!boss || boss.kind !== 'helios_zero' || boss.phase >= 2) return;
+    boss.phase = 2;
+    for (const p of boss.parts) {
+      if (p.kind === 'mirror_shield' && !p.destroyed) {
+        p.destroyed = true;
+        p.hp = 0;
+        if (!silent) {
+          const px = boss.x + p.offsetX;
+          const py = boss.y + p.offsetY;
+          this.spawnSparks(px, py, '#fde047', 16);
+          this.rings.push({
+            x: px,
+            y: py,
+            radius: 10,
+            maxRadius: 56,
+            color: '#fbbf24',
+            life: 0.28,
+            maxLife: 0.28,
+          });
+        }
+      } else if (p.kind === 'sovereign_core') {
+        p.exposed = true;
+      }
+    }
+    boss.supplyGateCooldown = Math.min(boss.supplyGateCooldown, 3.0);
+    if (!silent) {
+      this.addShake(10, 0.3);
+      this.audio.playExplosion(true);
+      this.showBanner(
+        'PHASE 2: CORONA SURGE!',
+        'SOLAR FLARES & SUPPLY GATES ACTIVE',
+        '#fbbf24',
+        2.6
+      );
+    }
+  }
+
+  private transitionHeliosPhase3(): void {
+    const boss = this.boss;
+    if (!boss || boss.kind !== 'helios_zero' || boss.phase >= 3) return;
+    boss.phase = 3;
+    for (const p of boss.parts) {
+      if (p.kind === 'mirror_shield' && !p.destroyed) {
+        p.destroyed = true;
+        p.hp = 0;
+      } else if (p.kind === 'sovereign_core') {
+        p.exposed = true;
+      }
+    }
+    boss.singularityTimer = 2.4;
+    this.addShake(13, 0.35);
+    this.audio.playExplosion(true);
+    this.rings.push({
+      x: boss.x,
+      y: boss.y,
+      radius: 14,
+      maxRadius: 155,
+      color: '#c084fc',
+      life: 0.48,
+      maxLife: 0.48,
+      lineWidth: 4.5,
+    });
+    this.showBanner(
+      'PHASE 3: DYSON SINGULARITY!',
+      'SOVEREIGN CORE VULNERABLE — SHATTER IT!',
+      '#c084fc',
+      2.8
+    );
+  }
+
+  private hitBossPart(
+    part: BossPart,
+    dmg: number,
+    critTier: 0 | 1 | 2,
+    hitX: number,
+    hitY: number,
+    element: ElementId | null = null,
+    source: BulletSource = 'hero',
+    fromCombo = false,
+    piercesShields = false
+  ): void {
     if (!this.boss || this.boss.defeated || part.destroyed) return;
 
+    const status = this.ensureBossStatus(this.boss);
     let finalDmg = dmg;
     let finalCrit = critTier;
+
     if (part.kind === 'crit_core') {
       // Exposed Crit Core guarantees Crit / escalates to Overcrit + bonus multiplier!
-      finalDmg = Math.round(dmg * SECTOR_BOSS_CONFIG.critCoreDamageMult);
+      finalDmg = Math.round(finalDmg * SECTOR_BOSS_CONFIG.critCoreDamageMult);
+      finalCrit = critTier >= 1 ? 2 : 1;
+    } else if (part.kind === 'carrier_core') {
+      finalDmg = Math.round(finalDmg * 1.7);
+      finalCrit = critTier >= 1 ? 2 : 1;
+    } else if (part.kind === 'sovereign_core') {
+      const mult = this.boss.phase >= 3 ? 1.85 : 1.55;
+      finalDmg = Math.round(finalDmg * mult);
       finalCrit = critTier >= 1 ? 2 : 1;
     }
 
-    part.hp = Math.max(0, part.hp - finalDmg);
+    if (
+      (element === 'corrosive' && (part.kind === 'armor_pod' || part.kind === 'mirror_shield')) ||
+      (element === 'shock' && part.kind === 'mirror_shield')
+    ) {
+      finalDmg = Math.round(finalDmg * ELEMENT_STATUS_CONFIG.corrosive.armorCrateMult);
+    }
+
+    if (
+      status.shockTimer > 0 &&
+      finalCrit === 0 &&
+      Math.random() < ELEMENT_STATUS_CONFIG.shock.overloadedCritAdd
+    ) {
+      finalCrit = 1;
+      finalDmg = Math.round(finalDmg * 1.45);
+    }
+
+    if (status.corrosiveStacks > 0) {
+      finalDmg = Math.round(
+        finalDmg * (1 + status.corrosiveStacks * ELEMENT_STATUS_CONFIG.corrosive.vulnPerStack)
+      );
+    }
+
+    if (status.superconductVulnTimer > 0 && finalCrit >= 1) {
+      finalDmg = Math.round(finalDmg * (1 + (COMBO_CONFIG.superconduct.critDmgVulnAdd ?? 0.25)));
+    }
+
+    const isShieldPylon =
+      part.kind === 'left_shield_pylon' || part.kind === 'right_shield_pylon';
+    let partHpDmg = finalDmg;
+    let hitColor: string | undefined = undefined;
+    if (part.shieldHp && part.shieldHp > 0 && !piercesShields) {
+      const shieldDmg =
+        element === 'shock'
+          ? Math.round(finalDmg * ELEMENT_STATUS_CONFIG.shock.shieldMult)
+          : finalDmg;
+      const absorbed = Math.min(part.shieldHp, shieldDmg);
+      part.shieldHp -= absorbed;
+      const overflowRatio = shieldDmg > 0 ? Math.max(0, (shieldDmg - absorbed) / shieldDmg) : 0;
+      partHpDmg = Math.round(finalDmg * overflowRatio);
+      if (element === 'shock' && isShieldPylon && partHpDmg > 0) {
+        partHpDmg = Math.round(partHpDmg * ELEMENT_STATUS_CONFIG.shock.shieldMult);
+      }
+      hitColor = '#38bdf8';
+    } else if (part.kind === 'carrier_core' && this.boss.shieldHp > 0 && !piercesShields) {
+      const shieldDmg =
+        element === 'shock'
+          ? Math.round(finalDmg * ELEMENT_STATUS_CONFIG.shock.shieldMult)
+          : finalDmg;
+      const absorbed = Math.min(this.boss.shieldHp, shieldDmg);
+      this.boss.shieldHp -= absorbed;
+      const overflowRatio = shieldDmg > 0 ? Math.max(0, (shieldDmg - absorbed) / shieldDmg) : 0;
+      partHpDmg = Math.round(finalDmg * overflowRatio);
+      hitColor = '#38bdf8';
+      if (this.boss.shieldHp <= 0) {
+        this.aegisShieldBreachTimer = 3.5;
+      }
+    } else if (element === 'shock' && isShieldPylon) {
+      partHpDmg = Math.round(finalDmg * ELEMENT_STATUS_CONFIG.shock.shieldMult);
+    }
+
+    part.hp = Math.max(0, part.hp - partHpDmg);
     part.hitFlash = 0.08;
-    this.boss.hp = Math.max(0, this.boss.hp - finalDmg);
+    this.boss.hp = Math.max(0, this.boss.hp - partHpDmg);
     this.boss.hitFlash = 0.06;
 
+    const isCore =
+      part.kind === 'crit_core' || part.kind === 'carrier_core' || part.kind === 'sovereign_core';
     this.recordDamage(finalDmg, finalCrit);
-    this.spawnDamageNumber(hitX, hitY - 8, finalDmg, finalCrit);
-    this.spawnSparks(hitX, hitY, part.kind === 'crit_core' ? '#ff7b00' : '#fde047', finalCrit === 2 ? 7 : 3);
+    this.spawnDamageNumber(hitX, hitY - 8, finalDmg, finalCrit, hitColor);
+    this.spawnSparks(
+      hitX,
+      hitY,
+      hitColor ?? (isCore ? '#ff7b00' : '#fde047'),
+      finalCrit === 2 ? 7 : 3
+    );
     this.audio.playHit(finalCrit);
 
     if (part.hp <= 0 && !part.destroyed) {
@@ -3677,90 +6118,314 @@ export class LootLaneEngine {
       this.addShake(11, 0.28);
       const px = this.boss.x + part.offsetX;
       const py = this.boss.y + part.offsetY;
-      this.spawnSparks(px, py, '#ff7b00', 26);
+      const breakColor =
+        this.boss.kind === 'aegis_carrier'
+          ? '#38bdf8'
+          : this.boss.kind === 'helios_zero'
+            ? '#fbbf24'
+            : '#ff7b00';
+      this.spawnSparks(px, py, breakColor, 26);
       this.rings.push({
         x: px,
         y: py,
         radius: 12,
         maxRadius: 72,
-        color: '#ff7b00',
+        color: breakColor,
         life: 0.32,
         maxLife: 0.32,
       });
       this.spawnFloatingText(px, py, `${part.label} BROKEN!`, '#fbbf24', 1.25, 2);
 
-      // Expose Crit Core when Armor Prow breaks OR both turrets are destroyed!
-      const core = this.boss.parts.find((p) => p.kind === 'crit_core');
-      const armor = this.boss.parts.find((p) => p.kind === 'armor_pod');
-      const turretsAlive = this.boss.parts.filter(
-        (p) => (p.kind === 'left_turret' || p.kind === 'right_turret') && !p.destroyed
-      ).length;
+      if (this.boss.kind === 'war_rig') {
+        const core = this.boss.parts.find((p) => p.kind === 'crit_core');
+        const armor = this.boss.parts.find((p) => p.kind === 'armor_pod');
+        const turretsAlive = this.boss.parts.filter(
+          (p) => (p.kind === 'left_turret' || p.kind === 'right_turret') && !p.destroyed
+        ).length;
 
-      if (core && !core.exposed && (armor?.destroyed || turretsAlive === 0)) {
-        core.exposed = true;
-        this.boss.phase = 2;
-        this.showBanner('CRIT CORE EXPOSED!', 'FOCUS CENTER FOR MASSIVE OVERCRITS', '#ff7b00', 2.4);
-      }
+        if (core && !core.exposed && (armor?.destroyed || turretsAlive === 0)) {
+          core.exposed = true;
+          this.boss.phase = 2;
+          this.showBanner('CRIT CORE EXPOSED!', 'FOCUS CENTER FOR MASSIVE OVERCRITS', '#ff7b00', 2.4);
+        }
 
-      if (part.kind === 'crit_core') {
-        // Destroying Crit Core finishes off a huge chunk of War-Rig hull
-        this.boss.hp = Math.max(0, this.boss.hp - Math.round(this.boss.maxHp * 0.25));
+        if (part.kind === 'crit_core') {
+          this.boss.hp = Math.max(0, this.boss.hp - Math.round(this.boss.maxHp * 0.25));
+        }
+      } else if (this.boss.kind === 'aegis_carrier') {
+        const pylonsAlive = this.boss.parts.filter(
+          (p) =>
+            (p.kind === 'left_shield_pylon' || p.kind === 'right_shield_pylon') && !p.destroyed
+        ).length;
+        const core = this.boss.parts.find((p) => p.kind === 'carrier_core');
+        if (pylonsAlive === 0 && this.boss.phase < 2) {
+          this.boss.shieldHp = 0;
+          this.boss.phase = 2;
+          if (core) core.exposed = true;
+          this.showBanner(
+            'SHIELD PYLONS DOWN — CORE EXPOSED!',
+            'REGEN OFFLINE · FOCUS CARRIER CORE',
+            '#38bdf8',
+            2.6
+          );
+        }
+        if (part.kind === 'carrier_core') {
+          this.boss.hp = Math.max(0, this.boss.hp - Math.round(this.boss.maxHp * 0.25));
+        }
+      } else if (this.boss.kind === 'helios_zero') {
+        const mirrorsAlive = this.boss.parts.filter(
+          (p) => p.kind === 'mirror_shield' && !p.destroyed
+        ).length;
+        if (this.boss.phase === 1 && mirrorsAlive === 0) {
+          this.transitionHeliosPhase2(false);
+        }
+        if (part.kind === 'sovereign_core') {
+          this.boss.hp = Math.max(0, this.boss.hp - Math.round(this.boss.maxHp * 0.3));
+        }
       }
     }
 
-    if (this.boss.hp <= 0) {
+    if (this.boss && !this.boss.defeated && this.boss.kind === 'helios_zero') {
+      if (this.boss.phase === 1 && this.boss.hp <= this.boss.maxHp * 0.68) {
+        this.transitionHeliosPhase2(false);
+      }
+      if (this.boss.phase < 3 && this.boss.hp <= this.boss.maxHp * 0.35 && this.boss.hp > 0) {
+        this.transitionHeliosPhase3();
+      }
+    }
+
+    if (element !== null && !this.boss.defeated && this.boss.hp > 0) {
+      this.applyElementToBoss(
+        this.boss,
+        element,
+        finalDmg,
+        hitX,
+        hitY,
+        finalCrit >= 1,
+        this.getStatusPotencyMult(source),
+        fromCombo
+      );
+    }
+
+    if (this.boss && !this.boss.defeated && this.boss.hp <= 0) {
       this.defeatBoss();
     }
   }
 
-  private damageBossHull(dmg: number, critTier: 0 | 1 | 2, hitX: number, hitY: number): void {
+  private damageBossHull(
+    dmg: number,
+    critTier: 0 | 1 | 2,
+    hitX: number,
+    hitY: number,
+    element: ElementId | null = null,
+    source: BulletSource = 'hero',
+    fromCombo = false,
+    piercesShields = false
+  ): void {
     if (!this.boss || this.boss.defeated) return;
-    this.boss.hp = Math.max(0, this.boss.hp - dmg);
-    this.boss.hitFlash = 0.06;
-    this.recordDamage(dmg, critTier);
-    this.spawnDamageNumber(hitX, hitY - 8, dmg, critTier);
-    this.spawnSparks(hitX, hitY, '#cbd5e1', 2);
-    this.audio.playHit(critTier);
+    const status = this.ensureBossStatus(this.boss);
+    let finalDmg = dmg;
+    let finalCrit = critTier;
 
-    if (this.boss.hp <= 0) {
+    if (
+      status.shockTimer > 0 &&
+      finalCrit === 0 &&
+      Math.random() < ELEMENT_STATUS_CONFIG.shock.overloadedCritAdd
+    ) {
+      finalCrit = 1;
+      finalDmg = Math.round(finalDmg * 1.45);
+    }
+
+    if (status.corrosiveStacks > 0) {
+      finalDmg = Math.round(
+        finalDmg * (1 + status.corrosiveStacks * ELEMENT_STATUS_CONFIG.corrosive.vulnPerStack)
+      );
+    }
+
+    if (status.superconductVulnTimer > 0 && finalCrit >= 1) {
+      finalDmg = Math.round(finalDmg * (1 + (COMBO_CONFIG.superconduct.critDmgVulnAdd ?? 0.25)));
+    }
+
+    let hitColor: string | undefined = undefined;
+    if (this.boss.shieldHp > 0 && !piercesShields) {
+      const shieldDmg =
+        element === 'shock'
+          ? Math.round(finalDmg * ELEMENT_STATUS_CONFIG.shock.shieldMult)
+          : finalDmg;
+      const absorbed = Math.min(this.boss.shieldHp, shieldDmg);
+      this.boss.shieldHp -= absorbed;
+      const overflowRatio = shieldDmg > 0 ? Math.max(0, (shieldDmg - absorbed) / shieldDmg) : 0;
+      const overflow = Math.round(finalDmg * overflowRatio);
+      this.boss.hp = Math.max(0, this.boss.hp - overflow);
+      hitColor = '#38bdf8';
+      if (this.boss.kind === 'aegis_carrier' && this.boss.shieldHp <= 0) {
+        this.aegisShieldBreachTimer = 3.5;
+        const core = this.boss.parts.find((p) => p.kind === 'carrier_core');
+        if (core && !core.exposed) {
+          core.exposed = true;
+          this.spawnFloatingText(this.boss.x, this.boss.y - 24, 'SHIELDS BREACHED!', '#38bdf8', 1.15, 1);
+        }
+      }
+    } else {
+      this.boss.hp = Math.max(0, this.boss.hp - finalDmg);
+    }
+
+    this.boss.hitFlash = 0.06;
+    this.recordDamage(finalDmg, finalCrit);
+    this.spawnDamageNumber(hitX, hitY - 8, finalDmg, finalCrit, hitColor);
+    this.spawnSparks(hitX, hitY, hitColor ?? '#cbd5e1', 2);
+    this.audio.playHit(finalCrit);
+
+    if (this.boss && !this.boss.defeated && this.boss.kind === 'helios_zero') {
+      if (this.boss.phase === 1 && this.boss.hp <= this.boss.maxHp * 0.68) {
+        this.transitionHeliosPhase2(false);
+      }
+      if (this.boss.phase < 3 && this.boss.hp <= this.boss.maxHp * 0.35 && this.boss.hp > 0) {
+        this.transitionHeliosPhase3();
+      }
+    }
+
+    if (element !== null && !this.boss.defeated && this.boss.hp > 0) {
+      this.applyElementToBoss(
+        this.boss,
+        element,
+        finalDmg,
+        hitX,
+        hitY,
+        finalCrit >= 1,
+        this.getStatusPotencyMult(source),
+        fromCombo
+      );
+    }
+
+    if (this.boss && !this.boss.defeated && this.boss.hp <= 0) {
       this.defeatBoss();
     }
   }
 
   private defeatBoss(): void {
     if (!this.boss || this.boss.defeated) return;
-    this.boss.defeated = true;
-    this.boss.laser.active = false;
+    const boss = this.boss;
+    boss.defeated = true;
+    boss.laser.active = false;
+    if (boss.secondaryLaser) boss.secondaryLaser.active = false;
     this.sniperBeams = [];
+    this.orbitalStrikes = [];
+    this.prismRays = [];
     for (const enemy of this.enemies) {
       this.spawnSparks(enemy.x, enemy.y, '#ff7b00', 8);
     }
     this.enemies = [];
-    this.magnetizeAllDrops();
 
-    this.stats.score += 2500;
+    this.stats.score += boss.kind === 'helios_zero' ? 5000 : boss.kind === 'aegis_carrier' ? 3500 : 2500;
     this.addScrap(Math.round(120 * this.getTotalScrapMult()));
     this.audio.playExplosion(true);
-    this.addShake(15, 0.45);
-    this.spawnSparks(this.boss.x, this.boss.y, '#ff7b00', 48);
-    this.rings.push({
-      x: this.boss.x,
-      y: this.boss.y,
-      radius: 16,
-      maxRadius: 150,
-      color: '#ff7b00',
-      life: 0.45,
-      maxLife: 0.45,
-      lineWidth: 5,
-    });
+    this.addShake(boss.kind === 'helios_zero' ? 18 : 15, 0.45);
 
-    this.nodeOutroKind = 'boss_explode';
-    this.nodeOutroDuration = 2.2;
-    this.nodeOutroTimer = 2.2;
-    this.bossBlastCooldown = 0.22;
-    this.phaseLabel = 'WAR-RIG DESTROYED';
-    this.showBanner('WAR-RIG DESTROYED!', 'INTERCHANGE SECURED', '#ff7b00', 2.2);
-    this.audio.playVictory();
+    if (boss.kind === 'helios_zero') {
+      this.spawnSparks(boss.x, boss.y, '#fbbf24', 52);
+      this.spawnSparks(boss.x, boss.y, '#c084fc', 36);
+      this.rings.push({
+        x: boss.x,
+        y: boss.y,
+        radius: 18,
+        maxRadius: 190,
+        color: '#fbbf24',
+        life: 0.55,
+        maxLife: 0.55,
+        lineWidth: 6,
+      });
+      // Shower 14 golden Scrap orbs (+25 each) + 1 guaranteed Legendary weapon fountain!
+      const orbScrap = Math.round(25 * this.getTotalScrapMult());
+      for (let k = 0; k < 14; k++) {
+        const angle = (k / 14) * Math.PI * 2;
+        this.drops.push({
+          id: this.nextEntityId++,
+          kind: 'scrap',
+          x: Math.max(ROAD_LEFT + 28, Math.min(ROAD_RIGHT - 28, boss.x + Math.cos(angle) * 44)),
+          y: boss.y + Math.sin(angle) * 24,
+          vx: Math.cos(angle) * 95,
+          vy: 75 + Math.sin(angle) * 40,
+          scrapAmount: orbScrap,
+          rarity: 'legendary',
+          pulse: Math.random() * 6,
+          collected: false,
+          magnetized: false,
+        });
+      }
+      const legWeapon = generateWeapon({
+        powerLevel: this.getPowerLevel() + 0.5,
+        forcedRarity: 'legendary',
+        source: 'boss',
+        depth: this.currentDepth,
+        sector: this.currentSector,
+        lootLuckBonus: this.getTotalLootLuck(),
+        lootGuard: this.lootGuard,
+      });
+      this.drops.push({
+        id: this.nextEntityId++,
+        kind: 'weapon',
+        x: Math.max(ROAD_LEFT + 44, Math.min(ROAD_RIGHT - 44, boss.x)),
+        y: boss.y,
+        vx: 0,
+        vy: 82,
+        weapon: legWeapon,
+        scrapAmount: legWeapon.salvageValue,
+        rarity: 'legendary',
+        pulse: 0,
+        collected: false,
+        magnetized: false,
+      });
+
+      this.nodeOutroKind = 'boss_explode';
+      this.nodeOutroDuration = 2.8;
+      this.nodeOutroTimer = 2.8;
+      this.bossBlastCooldown = 0.2;
+      this.phaseLabel = 'HELIOS-ZERO SHATTERED';
+      this.showBanner('HELIOS-ZERO SHATTERED!', 'THE SOLAR VAULT IS YOURS', '#fbbf24', 2.8);
+      this.audio.playCampaignVictory();
+    } else if (boss.kind === 'aegis_carrier') {
+      this.spawnSparks(boss.x, boss.y, '#38bdf8', 48);
+      this.spawnSparks(boss.x, boss.y, '#5eead4', 28);
+      this.rings.push({
+        x: boss.x,
+        y: boss.y,
+        radius: 16,
+        maxRadius: 155,
+        color: '#38bdf8',
+        life: 0.45,
+        maxLife: 0.45,
+        lineWidth: 5,
+      });
+      this.nodeOutroKind = 'boss_explode';
+      this.nodeOutroDuration = 2.2;
+      this.nodeOutroTimer = 2.2;
+      this.bossBlastCooldown = 0.22;
+      this.phaseLabel = 'AEGIS CARRIER DESTROYED';
+      this.showBanner('AEGIS CARRIER DESTROYED!', 'ORBITAL CAUSEWAY SECURED', '#38bdf8', 2.2);
+      this.audio.playVictory();
+    } else {
+      this.spawnSparks(boss.x, boss.y, '#ff7b00', 48);
+      this.rings.push({
+        x: boss.x,
+        y: boss.y,
+        radius: 16,
+        maxRadius: 150,
+        color: '#ff7b00',
+        life: 0.45,
+        maxLife: 0.45,
+        lineWidth: 5,
+      });
+      this.nodeOutroKind = 'boss_explode';
+      this.nodeOutroDuration = 2.2;
+      this.nodeOutroTimer = 2.2;
+      this.bossBlastCooldown = 0.22;
+      this.phaseLabel = 'WAR-RIG DESTROYED';
+      this.showBanner('WAR-RIG DESTROYED!', 'INTERCHANGE SECURED', '#ff7b00', 2.2);
+      this.audio.playVictory();
+    }
+
+    this.magnetizeAllDrops();
     this.victorySoundPlayed = true;
     this.emitHud();
   }
@@ -3772,7 +6437,16 @@ export class LootLaneEngine {
     if (boss.hitFlash > 0) boss.hitFlash -= dt;
     for (const part of boss.parts) {
       if (part.hitFlash > 0) part.hitFlash -= dt;
+      if (part.deflectFlash && part.deflectFlash > 0) {
+        part.deflectFlash = Math.max(0, part.deflectFlash - dt);
+      }
     }
+
+    const cryoSlow =
+      boss.status && boss.status.cryoTimer > 0
+        ? 1 - ELEMENT_STATUS_CONFIG.cryo.bossSlowPct
+        : 1;
+    const effDt = dt * cryoSlow;
 
     // Enter smoothly to targetY
     if (boss.y < boss.targetY) {
@@ -3781,11 +6455,297 @@ export class LootLaneEngine {
       return;
     }
 
-    // Gentle strafe across the upper highway
-    boss.strafePhase += dt * (boss.phase >= 2 ? 1.15 : 0.8);
+    // Gentle strafe across the upper highway (Cryo slows boss strafe by 20%)
+    boss.strafePhase += effDt * (boss.phase >= 2 ? 1.15 : 0.8);
     boss.x = ROAD_CENTER + Math.sin(boss.strafePhase) * 38;
 
-    // Sweeping telegraphed lane laser attack
+    // -------- ACT 2 BOSS: AEGIS ORBITAL CARRIER --------
+    if (boss.kind === 'aegis_carrier') {
+      const pylonsAlive = boss.parts.filter(
+        (p) =>
+          (p.kind === 'left_shield_pylon' || p.kind === 'right_shield_pylon') && !p.destroyed
+      ).length;
+      const podsAlive = boss.parts.filter(
+        (p) => (p.kind === 'left_missile_pod' || p.kind === 'right_missile_pod') && !p.destroyed
+      ).length;
+      const core = boss.parts.find((p) => p.kind === 'carrier_core');
+
+      if (pylonsAlive > 0 && !boss.defeated && this.aegisShieldBreachTimer <= 0) {
+        boss.shieldHp = Math.min(boss.maxShieldHp, boss.shieldHp + boss.maxShieldHp * 0.045 * dt);
+      }
+      if (core) {
+        if (pylonsAlive === 0) {
+          core.exposed = true;
+          if (boss.phase < 2) {
+            boss.phase = 2;
+            boss.shieldHp = 0;
+            this.showBanner(
+              'SHIELD PYLONS DOWN — CORE EXPOSED!',
+              'REGEN OFFLINE · FOCUS CARRIER CORE',
+              '#38bdf8',
+              2.6
+            );
+          }
+        } else {
+          core.exposed = boss.shieldHp <= 0;
+        }
+      }
+
+      // Broadside Missile Pods fire 2 telegraphed Orbital Strikes (leaving 1 lane safe!)
+      if (podsAlive > 0) {
+        boss.missileCooldown = (boss.missileCooldown ?? 5.2) - effDt;
+        if (boss.missileCooldown <= 0) {
+          boss.missileCooldown = boss.phase >= 2 ? 4.4 : 5.2;
+          const lanes = this.pickSafeLanesForStrike(2, true);
+          for (const lane of lanes) {
+            this.spawnOrbitalStrike(lane, 1.0);
+          }
+        }
+      }
+
+      // Alternating Dual-Lane Stationary Orbital Ion Beams (always leaving 1 lane safe!)
+      const laser = boss.laser;
+      const secLaser = boss.secondaryLaser;
+      if (laser.active) {
+        laser.timer -= dt;
+        if (secLaser && secLaser.active) secLaser.timer = laser.timer;
+        if (laser.phase === 'telegraph') {
+          if (laser.timer <= 0) {
+            laser.phase = 'firing';
+            laser.duration = 1.0;
+            laser.timer = 1.0;
+            laser.hitCooldown = 0;
+            if (secLaser && secLaser.active) {
+              secLaser.phase = 'firing';
+              secLaser.duration = 1.0;
+              secLaser.timer = 1.0;
+              secLaser.hitCooldown = 0;
+            }
+            this.audio.playLaserFire();
+            this.addShake(6, 0.22);
+          }
+        } else {
+          const beams = secLaser && secLaser.active ? [laser, secLaser] : [laser];
+          for (const beam of beams) {
+            if (beam.hitCooldown > 0) beam.hitCooldown -= dt;
+            if (
+              beam.hitCooldown <= 0 &&
+              Math.abs(this.playerX - beam.laneX) <= beam.width / 2 + 12
+            ) {
+              beam.hitCooldown = 0.45;
+              this.applySquadDamage(0, beam.damagePerHit, true);
+            }
+          }
+          if (laser.timer <= 0) {
+            laser.active = false;
+            if (secLaser) secLaser.active = false;
+            boss.attackCooldown = boss.phase >= 2 ? 3.2 : 4.0;
+          }
+        }
+      } else {
+        boss.attackCooldown -= effDt;
+        if (boss.attackCooldown <= 0) {
+          const [l1, l2] = this.pickSafeLanesForStrike(2, true);
+          const x1 = getLaneCenter(l1);
+          const x2 = getLaneCenter(l2);
+          laser.active = true;
+          laser.phase = 'telegraph';
+          laser.duration = 1.45;
+          laser.timer = 1.45;
+          laser.startX = x1;
+          laser.endX = x1;
+          laser.laneX = x1;
+          laser.width = 58;
+          if (secLaser) {
+            secLaser.active = true;
+            secLaser.phase = 'telegraph';
+            secLaser.duration = 1.45;
+            secLaser.timer = 1.45;
+            secLaser.startX = x2;
+            secLaser.endX = x2;
+            secLaser.laneX = x2;
+            secLaser.width = 58;
+          }
+          this.audio.playOrbitalWarning();
+        }
+      }
+
+      boss.supplyGateCooldown -= dt;
+      if (boss.supplyGateCooldown <= 0) {
+        boss.supplyGateCooldown = SECTOR_BOSS_CONFIG.supplyGateInterval;
+        const lane: LaneIndex = Math.random() < 0.5 ? 0 : 2;
+        const kind: GateKind = Math.random() < 0.55 ? 'troopers' : 'crit_chance';
+        this.spawnFlipGate(lane, kind, null, true);
+      }
+
+      boss.spawnAddCooldown -= effDt;
+      if (boss.spawnAddCooldown <= 0 && (pylonsAlive > 0 || podsAlive > 0)) {
+        boss.spawnAddCooldown = 6.8;
+        const sideLane: LaneIndex = Math.random() < 0.5 ? 0 : 2;
+        const sideX = getLaneCenter(sideLane);
+        const addLevel = this.getCurrentEnemyLevel();
+        this.spawnEnemy('swarm_runner', sideX - 18, boss.y + 42, addLevel);
+        this.spawnEnemy(Math.random() < 0.35 ? 'bomb_bot' : 'swarm_runner', sideX + 18, boss.y + 52, addLevel);
+      }
+      return;
+    }
+
+    // -------- ACT 3 BOSS: HELIOS-ZERO: THE VAULT SOVEREIGN --------
+    if (boss.kind === 'helios_zero') {
+      // Orbiting Mirror Shields
+      for (const part of boss.parts) {
+        if (part.kind === 'mirror_shield' && !part.destroyed) {
+          const nextAngle = (part.orbitAngle ?? 0) + effDt * 1.15;
+          part.orbitAngle = nextAngle;
+          part.offsetX = Math.cos(nextAngle) * (part.orbitRadiusX ?? 98);
+          part.offsetY = Math.sin(nextAngle) * (part.orbitRadiusY ?? 34) + 18;
+        }
+      }
+
+      // Guard HP-threshold phase transitions (catches DoTs/combo splashes too)
+      if (boss.phase === 1 && boss.hp <= boss.maxHp * 0.68) {
+        this.transitionHeliosPhase2(false);
+      }
+      if (boss.phase < 3 && boss.hp <= boss.maxHp * 0.35 && boss.hp > 0) {
+        this.transitionHeliosPhase3();
+      }
+
+      // Phase 3 Dyson Singularity expanding ring + Orbital Strikes
+      if (boss.phase >= 3) {
+        boss.singularityTimer = (boss.singularityTimer ?? 3.6) - effDt;
+        if (boss.singularityTimer <= 0) {
+          boss.singularityTimer = 3.6;
+          this.rings.push({
+            x: boss.x,
+            y: boss.y,
+            radius: 16,
+            maxRadius: 185,
+            color: '#fbbf24',
+            life: 0.55,
+            maxLife: 0.55,
+            lineWidth: 5,
+          });
+          this.rings.push({
+            x: boss.x,
+            y: boss.y,
+            radius: 10,
+            maxRadius: 120,
+            color: '#c084fc',
+            life: 0.42,
+            maxLife: 0.42,
+            lineWidth: 3.5,
+          });
+          this.addShake(6, 0.2);
+          const strikeCount = Math.random() < 0.6 ? 2 : 1;
+          for (const lane of this.pickSafeLanesForStrike(strikeCount, true)) {
+            this.spawnOrbitalStrike(lane, 1.05);
+          }
+        }
+      }
+
+      // Solar Flare Lasers (Phase 1 sweeping, Phase 2 faster golden-amber, Phase 3 sweeping or dual-lane!)
+      const laser = boss.laser;
+      const secLaser = boss.secondaryLaser;
+      if (laser.active) {
+        laser.timer -= dt;
+        if (secLaser && secLaser.active) secLaser.timer = laser.timer;
+        if (laser.phase === 'telegraph') {
+          if (laser.timer <= 0) {
+            laser.phase = 'firing';
+            const fireDur = boss.phase >= 2 ? 0.95 : 1.15;
+            laser.duration = fireDur;
+            laser.timer = fireDur;
+            laser.hitCooldown = 0;
+            if (secLaser && secLaser.active) {
+              secLaser.phase = 'firing';
+              secLaser.duration = fireDur;
+              secLaser.timer = fireDur;
+              secLaser.hitCooldown = 0;
+            }
+            this.audio.playLaserFire();
+            this.addShake(boss.phase >= 3 ? 7 : 5, 0.2);
+          }
+        } else {
+          const progress = 1 - Math.max(0, laser.timer / Math.max(0.01, laser.duration));
+          laser.laneX = laser.startX + (laser.endX - laser.startX) * progress;
+          if (secLaser && secLaser.active) {
+            secLaser.laneX = secLaser.startX + (secLaser.endX - secLaser.startX) * progress;
+          }
+          const beams = secLaser && secLaser.active ? [laser, secLaser] : [laser];
+          for (const beam of beams) {
+            if (beam.hitCooldown > 0) beam.hitCooldown -= dt;
+            if (
+              beam.hitCooldown <= 0 &&
+              Math.abs(this.playerX - beam.laneX) <= beam.width / 2 + 12
+            ) {
+              beam.hitCooldown = 0.45;
+              this.applySquadDamage(0, beam.damagePerHit, true);
+            }
+          }
+          if (laser.timer <= 0) {
+            laser.active = false;
+            if (secLaser) secLaser.active = false;
+            boss.attackCooldown = boss.phase >= 3 ? 2.15 : boss.phase === 2 ? 2.5 : 3.6;
+          }
+        }
+      } else {
+        boss.attackCooldown -= effDt;
+        if (boss.attackCooldown <= 0) {
+          const useDualLane = boss.phase >= 3 && Math.random() < 0.5;
+          if (useDualLane && secLaser) {
+            const [l1, l2] = this.pickSafeLanesForStrike(2, true);
+            const x1 = getLaneCenter(l1);
+            const x2 = getLaneCenter(l2);
+            laser.active = true;
+            laser.phase = 'telegraph';
+            laser.duration = 1.25;
+            laser.timer = 1.25;
+            laser.startX = x1;
+            laser.endX = x1;
+            laser.laneX = x1;
+            laser.width = 58;
+            secLaser.active = true;
+            secLaser.phase = 'telegraph';
+            secLaser.duration = 1.25;
+            secLaser.timer = 1.25;
+            secLaser.startX = x2;
+            secLaser.endX = x2;
+            secLaser.laneX = x2;
+            secLaser.width = 58;
+            this.audio.playOrbitalWarning();
+          } else {
+            const leftToRight = Math.random() < 0.5;
+            laser.active = true;
+            laser.phase = 'telegraph';
+            laser.duration = boss.phase >= 2 ? 1.15 : 1.35;
+            laser.timer = laser.duration;
+            laser.startX = leftToRight ? ROAD_LEFT + 62 : ROAD_RIGHT - 62;
+            laser.endX = leftToRight ? ROAD_RIGHT - 78 : ROAD_LEFT + 78;
+            laser.laneX = laser.startX;
+            laser.width = boss.phase >= 2 ? 60 : 56;
+            if (secLaser) secLaser.active = false;
+            this.audio.playSniperTelegraph();
+          }
+        }
+      }
+
+      // Overclockable Supply Gates in Phase 2+ (every 7.5s); lighter cadence in Phase 1
+      boss.supplyGateCooldown -= dt;
+      if (boss.supplyGateCooldown <= 0) {
+        boss.supplyGateCooldown = boss.phase >= 2 ? 7.5 : 10.0;
+        const lane: LaneIndex = Math.random() < 0.5 ? 0 : 2;
+        const kind: GateKind = Math.random() < 0.55 ? 'troopers' : 'crit_chance';
+        this.spawnFlipGate(lane, kind, null, true);
+        if (boss.phase >= 2) {
+          const spawned = this.gates[this.gates.length - 1];
+          if (spawned) spawned.overclockEligible = true;
+        }
+      }
+
+      return;
+    }
+
+    // -------- ACT 1 BOSS: OUTRUN WAR-RIG MK-IV --------
     const laser = boss.laser;
     if (laser.active) {
       laser.timer -= dt;
@@ -3816,7 +6776,7 @@ export class LootLaneEngine {
         }
       }
     } else {
-      boss.attackCooldown -= dt;
+      boss.attackCooldown -= effDt;
       if (boss.attackCooldown <= 0) {
         const leftToRight = Math.random() < 0.5;
         laser.active = true;
@@ -3843,7 +6803,7 @@ export class LootLaneEngine {
     const turretsAlive = boss.parts.filter(
       (p) => (p.kind === 'left_turret' || p.kind === 'right_turret') && !p.destroyed
     ).length;
-    boss.spawnAddCooldown -= dt;
+    boss.spawnAddCooldown -= effDt;
     if (boss.spawnAddCooldown <= 0 && turretsAlive > 0) {
       boss.spawnAddCooldown = SECTOR_BOSS_CONFIG.addSpawnInterval;
       const sideLane: LaneIndex = Math.random() < 0.5 ? 0 : 2;
@@ -3917,7 +6877,9 @@ export class LootLaneEngine {
       this.elapsedSeconds >= Math.max(0, this.currentNodeDuration - 10)
     ) {
       this.finishWarningShown = true;
-      this.phaseLabel = `${this.currentEncounter.title} · FINAL STRETCH · LV.${this.getCurrentEnemyLevel()}`;
+      const actInfo = getActConfig(this.currentSector);
+      const actBadge = this.formatActBadge(actInfo.act, actInfo.isEndless);
+      this.phaseLabel = `${actBadge} D${this.currentDepth} · FINAL STRETCH · LV.${this.getCurrentEnemyLevel()}`;
       this.showBanner('EXIT INTERCHANGE AHEAD', 'CLEAR THE LANE — FINAL 10 SECONDS', '#22d3ee', 1.9);
     }
 
@@ -4034,6 +6996,28 @@ export class LootLaneEngine {
           this.spawnHordeColumn(secondaryX, secondaryCount, enemyLevel, false, Math.random() < 0.3, density.overchargedChance);
         }
       }
+
+      // Biome signature support/turret spawns in filler waves (capped at 2 active each)
+      const fillerBiomeAct = getActConfig(this.currentSector).biomeAct;
+      if (
+        fillerBiomeAct === 2 &&
+        Math.random() < 0.35 &&
+        this.countEnemiesByKind('shield_pylon_drone') < 2
+      ) {
+        this.spawnEnemy('shield_pylon_drone', hordeX, -92, enemyLevel);
+      } else if (
+        fillerBiomeAct === 3 &&
+        !isVault &&
+        Math.random() < 0.3 &&
+        this.countEnemiesByKind('solar_prism_turret') < 2
+      ) {
+        this.spawnEnemy(
+          'solar_prism_turret',
+          Math.random() < 0.5 ? powerAX : powerBX,
+          -62,
+          enemyLevel
+        );
+      }
     }
   }
 
@@ -4044,13 +7028,17 @@ export class LootLaneEngine {
       this.currentNodeKind
     );
     const enemyLevel = this.getCurrentEnemyLevel();
-    this.phaseLabel = `${ev.phaseLabel} · LV.${enemyLevel}`;
+    const actInfo = getActConfig(this.currentSector);
+    const actBadge = this.formatActBadge(actInfo.act, actInfo.isEndless);
+    const biomeAct = actInfo.biomeAct;
+    const normalizedLabel = ev.phaseLabel.replace(/^A\d+(?: OD)?\s*/, '');
+    this.phaseLabel = `${actBadge} ${normalizedLabel} · LV.${enemyLevel}`;
     if (ev.bannerText) {
       const sub =
         ev.type === 'opening_gate_crate'
           ? `HOSTILES LV.${enemyLevel} · ${ev.bannerSubtext ?? 'SLIDE & SHRED'}`
           : ev.bannerSubtext ?? '';
-      this.showBanner(ev.bannerText, sub, '#22d3ee', 2.8);
+      this.showBanner(ev.bannerText, sub, actInfo.config.palette.accent, 2.8);
     }
 
     const scale = ev.difficultyScale;
@@ -4133,6 +7121,9 @@ export class LootLaneEngine {
         this.spawnShieldBarrier(powerBX, -36, scale);
         this.spawnCrate(powerLaneB, 'armored', crateRarity, scale, null, -112);
         this.spawnHordeColumn(hordeX, Math.max(4, basePack - 1), enemyLevel, true, false, oc);
+        if (biomeAct === 2 && this.countEnemiesByKind('shield_pylon_drone') < 2) {
+          this.spawnEnemy('shield_pylon_drone', hordeX, -92, enemyLevel);
+        }
         break;
       }
       case 'vault_heist': {
@@ -4146,7 +7137,18 @@ export class LootLaneEngine {
         this.spawnFlipGate(powerLaneA, 'troopers', null, true);
         this.spawnFlipGate(powerLaneB, 'crit_chance', null, true);
         this.spawnEnemy('lane_sniper', powerAX, -46, enemyLevel);
-        if (this.currentSector >= 2) {
+        if (biomeAct === 2) {
+          this.spawnEnemy('lane_sniper', powerBX, -68, enemyLevel);
+          if (this.countEnemiesByKind('shield_pylon_drone') < 2) {
+            this.spawnEnemy('shield_pylon_drone', hordeX, -92, enemyLevel);
+          }
+        } else if (biomeAct === 3) {
+          if (this.countEnemiesByKind('solar_prism_turret') < 2) {
+            this.spawnEnemy('solar_prism_turret', powerBX, -68, enemyLevel);
+          } else {
+            this.spawnEnemy('lane_sniper', powerBX, -68, enemyLevel);
+          }
+        } else if (this.currentSector >= 2) {
           this.spawnEnemy('lane_sniper', powerBX, -68, enemyLevel);
         }
         this.spawnHordeColumn(hordeX, basePack, enemyLevel, false, false, oc);
@@ -4191,6 +7193,11 @@ export class LootLaneEngine {
         this.spawnEnemy('lane_sniper', powerBX, -52, enemyLevel);
         this.spawnBarrel(hordeX, -48, scale);
         this.spawnHordeColumn(hordeX, basePack + 1, enemyLevel, true, true, oc);
+        if (biomeAct === 2 && this.countEnemiesByKind('shield_pylon_drone') < 2) {
+          this.spawnEnemy('shield_pylon_drone', hordeX + 20, -90, enemyLevel);
+        } else if (biomeAct === 3 && this.countEnemiesByKind('solar_prism_turret') < 2) {
+          this.spawnEnemy('solar_prism_turret', powerBX, -88, enemyLevel);
+        }
         if (density.dualLaneChance > 0) {
           this.spawnHordeColumn(powerAX, Math.max(3, Math.round(basePack * 0.45)), enemyLevel, false, false, oc);
         }
@@ -4314,12 +7321,23 @@ export class LootLaneEngine {
     });
   }
 
-  private spawnBarrel(x: number, y: number, _scale: number): void {
+  private spawnBarrel(
+    x: number,
+    y: number,
+    _scale: number,
+    forcedElement?: ElementId | null
+  ): void {
     const teamDps = this.getHybridScaleDps();
     const hp = Math.max(24, Math.round(teamDps * 0.22));
     const blastDamage = Math.round(
       getEnemyStatsForLevel('swarm_runner', this.getCurrentEnemyLevel()).hp * 3.2
     );
+    const element: ElementId | null =
+      forcedElement !== undefined
+        ? forcedElement
+        : Math.random() < ELEMENTAL_BARREL_CHANCE
+          ? ELEMENT_IDS[Math.floor(Math.random() * ELEMENT_IDS.length)]
+          : null;
     this.barrels.push({
       id: this.nextEntityId++,
       x: Math.max(ROAD_LEFT + 24, Math.min(ROAD_RIGHT - 24, x)),
@@ -4328,8 +7346,9 @@ export class LootLaneEngine {
       vy: 74,
       hp,
       maxHp: hp,
-      blastRadius: 112,
+      blastRadius: element ? ELEMENTAL_BARREL_RADIUS : 112,
       blastDamage,
+      element,
       hitFlash: 0,
       detonated: false,
     });
@@ -4362,7 +7381,10 @@ export class LootLaneEngine {
   ): void {
     let leadOffsetY = 0;
     if (includeBruiser) {
-      this.spawnEnemy('barrier_bruiser', centerX, -52, level, Math.random() < overchargedChance * 0.5);
+      const biomeAct = getActConfig(this.currentSector).biomeAct;
+      const bruiserKind: EnemyKind =
+        biomeAct === 3 && Math.random() < 0.45 ? 'vault_guardian_mech' : 'barrier_bruiser';
+      this.spawnEnemy(bruiserKind, centerX, -52, level, Math.random() < overchargedChance * 0.5);
       leadOffsetY = 56;
     }
     if (includeBombBot) {
@@ -4423,8 +7445,11 @@ export class LootLaneEngine {
     const scaled = getEnemyStatsForLevel(kind, level, isEliteVariant);
     const spawnX = Math.max(ROAD_LEFT + cfg.radius + 4, Math.min(ROAD_RIGHT - cfg.radius - 4, x));
 
-    // Lane-lock standard mobs to whichever lane they spawn in (they never track the player)
-    const laneLocked = kind === 'swarm_runner' || kind === 'barrier_bruiser';
+    // Lane-lock standard mobs & Vault Guardian Mechs to whichever lane they spawn in
+    const laneLocked =
+      kind === 'swarm_runner' ||
+      kind === 'barrier_bruiser' ||
+      kind === 'vault_guardian_mech';
     let laneX: number | undefined;
     let laneOffsetX: number | undefined;
     if (laneLocked) {
@@ -4463,6 +7488,13 @@ export class LootLaneEngine {
       laneOffsetX,
       sniperState: kind === 'lane_sniper' ? 'entering' : undefined,
       sniperStopY: kind === 'lane_sniper' ? 175 + Math.random() * 75 : undefined,
+      pylonCooldown: kind === 'shield_pylon_drone' ? 1.5 : undefined,
+      pylonTargets: kind === 'shield_pylon_drone' ? [] : undefined,
+      prismState: kind === 'solar_prism_turret' ? 'entering' : undefined,
+      prismStopY: kind === 'solar_prism_turret' ? 185 + Math.random() * 70 : undefined,
+      prismTimer: kind === 'solar_prism_turret' ? 0 : undefined,
+      prismAngle: kind === 'solar_prism_turret' ? 0 : undefined,
+      prismSweepDir: kind === 'solar_prism_turret' ? (Math.random() < 0.5 ? 1 : -1) : undefined,
     });
   }
 
@@ -4686,10 +7718,14 @@ export class LootLaneEngine {
   private renderFrame(): void {
     const mag = this.shakeTime > 0 ? this.shakeIntensity * Math.min(1, this.shakeTime / 0.25) : 0;
     const { veteranCount } = this.getSquadBreakdown();
+    const actInfo = getActConfig(this.currentSector);
 
     const renderState: RenderState = {
       time: this.clock,
       state: this.state,
+      act: actInfo.act,
+      biomeId: actInfo.config.biomeId,
+      isEndless: actInfo.isEndless,
       roadScroll: this.roadScroll,
       horizonPulse: 0.5 + 0.5 * Math.sin(this.clock * 1.8),
       shakeOffsetX: mag > 0 ? (Math.random() - 0.5) * mag : 0,
@@ -4706,6 +7742,15 @@ export class LootLaneEngine {
       heroHurtFlash: this.heroHurtFlash,
       muzzleFlashTimer: this.muzzleFlashTimer,
       dragging: this.dragging,
+      spoolRatio: this.weapon.manufacturer === 'kestrel' ? this.kestrelSpool : 0,
+      meridianLockTargetId:
+        this.weapon.manufacturer === 'meridian' && this.meridianLockTimer > 0
+          ? this.meridianLockTargetId
+          : null,
+      meridianLockStacks:
+        this.weapon.manufacturer === 'meridian' && this.meridianLockTimer > 0
+          ? this.meridianLockStacks
+          : 0,
       trooperCount: this.trooperCount,
       veteranCount,
       trooperUnits: this.getTrooperDisplayUnits(),
@@ -4717,9 +7762,12 @@ export class LootLaneEngine {
       crates: this.crates,
       barrels: this.barrels,
       barriers: this.barriers,
+      acidPools: this.acidPools,
       drops: this.drops,
       enemies: this.enemies,
       sniperBeams: this.sniperBeams,
+      orbitalStrikes: this.orbitalStrikes,
+      prismRays: this.prismRays,
       boss: this.boss,
       bullets: this.activeBullets,
       dmgNumbers: this.dmgNumbers,

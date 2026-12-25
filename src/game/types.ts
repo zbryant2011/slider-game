@@ -43,10 +43,65 @@ export interface RarityMeta {
   salvageScrap: number;
 }
 
-// ---------- Depth-Scaled Rarity Economy (P2-1) ----------
+// ---------- Elements, Combos & Fixed Manufacturers (Phase 3 · G) ----------
 
-/** Rarity band derived from map depth + sector (`overdrive` = Sector 2+). */
-export type DepthBand = 'early' | 'mid' | 'late' | 'overdrive';
+export type ElementId = 'cryo' | 'shock' | 'plasma' | 'corrosive';
+
+export type ComboId = 'superconduct' | 'meltdown' | 'thermal_shatter' | 'acid_arc';
+
+export type ManufacturerId = 'kestrel' | 'redline' | 'meridian' | 'caldera' | 'parallax' | 'faraday';
+
+export interface ElementMeta {
+  id: ElementId;
+  label: string;
+  shortLabel: string;
+  icon: string;
+  color: string;
+  glowColor: string;
+  tintRgba: string;
+}
+
+export interface ManufacturerMeta {
+  id: ManufacturerId;
+  name: string;
+  code: string;
+  color: string;
+  traitName: string;
+  traitDesc: string;
+}
+
+export interface EnemyStatusState {
+  cryoTimer: number;
+  brittleIcd: number;
+  shockTimer: number;
+  shockChainIcd: number;
+  plasmaStacks: number; // 0..5
+  plasmaTimer: number;
+  plasmaRefDmg: number;
+  burnTickTimer: number;
+  burnAccumDmg: number;
+  corrosiveStacks: number; // 0..3
+  corrosiveTimer: number;
+  comboIcd: number;
+  superconductVulnTimer: number; // +25% Crit Damage taken for 2.5s
+  recentElements: ElementId[]; // most recent active elements (max 2 pips rendered)
+}
+
+export interface AcidPoolZone {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  tickTimer: number;
+  dpsRef: number;
+}
+
+// ---------- Depth-Scaled Rarity Economy (P2-1 / P3-7) ----------
+
+/** Rarity band derived from Act + map depth (`endless` = Act 4+). */
+export type DepthBand = 'act1_early' | 'act1_late' | 'act2' | 'act3' | 'endless';
 
 /** Where a drop came from; modifies band weights/floors (see DROP_SOURCE_MODIFIERS). */
 export type DropSource = 'standard' | 'vault' | 'elite' | 'boss';
@@ -59,8 +114,8 @@ export interface LootDroughtState {
 
 /** Inputs for a single depth-scaled rarity roll. */
 export interface RarityRollContext {
-  depth: number; // 1..10
-  sector: number; // 1-based; 2+ = Overdrive band
+  depth: number; // 1..8
+  sector: number; // 1-based Act (4+ = Endless band)
   source?: DropSource; // default 'standard'
   lootLuck?: number; // additive luck (0.35 = +35%)
   minRarity?: Rarity; // extra hard floor (combined with source floor)
@@ -78,6 +133,8 @@ export interface Weapon {
   name: string;
   shortName: string;
   archetype: WeaponArchetypeId;
+  manufacturer: ManufacturerId;
+  element: ElementId | null;
   rarity: Rarity;
   level: number;
   damage: number;
@@ -193,9 +250,11 @@ export interface CampaignRunTotals {
   highestCrit: number;
   scrapEarned: number;
   weaponsLooted: number;
+  combosTriggered: number;
+  combosByType: Record<ComboId, number>;
 }
 
-export type CampaignRunStatus = 'active' | 'defeated' | 'extracted';
+export type CampaignRunStatus = 'active' | 'victory' | 'defeated' | 'extracted';
 
 export type CombatNodeKind =
   | 'highway_clash'
@@ -356,6 +415,7 @@ export interface ExplosiveBarrel {
   maxHp: number;
   blastRadius: number;
   blastDamage: number;
+  element: ElementId | null;
   hitFlash: number;
   detonated: boolean;
 }
@@ -388,7 +448,7 @@ export interface LootDrop {
   magnetized: boolean;
 }
 
-// ---------- Enemies & Multi-Part Boss (P1-6) ----------
+// ---------- Enemies & Multi-Part Boss (P1-6 / P3-8 / P3-9) ----------
 
 export type EnemyKind =
   | 'swarm_runner'
@@ -396,7 +456,10 @@ export type EnemyKind =
   | 'bomb_bot'
   | 'lane_sniper'
   | 'loot_speeder'
-  | 'mini_boss';
+  | 'mini_boss'
+  | 'shield_pylon_drone'
+  | 'solar_prism_turret'
+  | 'vault_guardian_mech';
 
 export type EnemyTier = 'standard' | 'armored' | 'overcharged' | 'apex';
 
@@ -422,6 +485,7 @@ export interface Enemy {
   hitFlash: number;
   wobblePhase: number;
   knockbackTimer: number;
+  status?: EnemyStatusState;
   // Marching horde engagement at Defense Line
   engaged?: boolean;
   attackCooldown?: number;
@@ -436,6 +500,15 @@ export interface Enemy {
   sniperLaneX?: number;
   // Loot-Speeder horizontal drift
   speederDir?: 1 | -1;
+  // Act 2 Shield Pylon Drone state
+  pylonCooldown?: number;
+  pylonTargets?: number[];
+  // Act 3 Solar Prism Turret state
+  prismState?: 'entering' | 'aiming' | 'sweeping' | 'cooldown';
+  prismTimer?: number;
+  prismStopY?: number;
+  prismAngle?: number;
+  prismSweepDir?: 1 | -1;
   dead?: boolean;
 }
 
@@ -451,7 +524,48 @@ export interface SniperBeam {
   hasHit: boolean;
 }
 
-export type BossPartKind = 'left_turret' | 'right_turret' | 'armor_pod' | 'crit_core';
+export interface OrbitalStrike {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  timer: number;
+  duration: number; // 1.5s telegraph
+  phase: 'telegraph' | 'impact';
+  damage: number;
+  hasHit: boolean;
+}
+
+export interface SolarPrismRay {
+  id: number;
+  enemyId: number;
+  x: number;
+  y: number;
+  angle: number; // radians from straight down (0 = straight down)
+  length: number;
+  width: number;
+  phase: 'telegraph' | 'fire';
+  progress: number;
+  damage: number;
+  hitCooldown: number;
+}
+
+export type BossKind = 'war_rig' | 'aegis_carrier' | 'helios_zero';
+
+export type BiomeId = 'neon_skyway' | 'orbital_causeway' | 'solar_vault';
+
+export type BossPartKind =
+  | 'left_turret'
+  | 'right_turret'
+  | 'armor_pod'
+  | 'crit_core'
+  | 'left_shield_pylon'
+  | 'right_shield_pylon'
+  | 'left_missile_pod'
+  | 'right_missile_pod'
+  | 'carrier_core'
+  | 'mirror_shield'
+  | 'sovereign_core';
 
 export interface BossPart {
   id: number;
@@ -466,6 +580,12 @@ export interface BossPart {
   exposed: boolean;
   destroyed: boolean;
   hitFlash: number;
+  shieldHp?: number;
+  maxShieldHp?: number;
+  orbitAngle?: number;
+  orbitRadiusX?: number;
+  orbitRadiusY?: number;
+  deflectFlash?: number;
 }
 
 export interface BossLaserAttack {
@@ -483,6 +603,8 @@ export interface BossLaserAttack {
 
 export interface SectorBoss {
   id: number;
+  kind: BossKind;
+  act: number;
   name: string;
   x: number;
   y: number;
@@ -491,6 +613,8 @@ export interface SectorBoss {
   h: number;
   hp: number;
   maxHp: number;
+  shieldHp: number;
+  maxShieldHp: number;
   phase: 1 | 2 | 3;
   strafePhase: number;
   attackCooldown: number;
@@ -498,6 +622,10 @@ export interface SectorBoss {
   spawnAddCooldown: number;
   parts: BossPart[];
   laser: BossLaserAttack;
+  secondaryLaser?: BossLaserAttack;
+  missileCooldown?: number;
+  singularityTimer?: number;
+  status?: EnemyStatusState;
   hitFlash: number;
   defeated: boolean;
 }
@@ -511,6 +639,9 @@ export interface Bullet {
   source: BulletSource;
   archetype: WeaponArchetypeId;
   rarity: Rarity;
+  element: ElementId | null;
+  manufacturer?: ManufacturerId;
+  bounceStacks?: number;
   x: number;
   y: number;
   vx: number;
@@ -619,6 +750,8 @@ export interface RunStats {
   scrapCollected: number;
   weaponsLooted: number;
   score: number;
+  combosTriggered: number;
+  combosByType: Record<ComboId, number>;
 }
 
 export interface SquadDisplayUnit {
@@ -646,15 +779,37 @@ export interface HudSnapshot {
   phaseLabel: string;
   bossActive: boolean;
   bossHpPct: number;
+  bossName: string;
+  bossShieldPct: number;
   weapon: Weapon;
   effectiveDps: number;
   critChanceTotal: number;
-  wingmen: Array<{ id: WingmanId; name: string; level: 1 | 2 | 3; side: 'left' | 'right'; color: string }>;
-  drones: Array<{ id: DroneId; name: string; level: 1 | 2 | 3; color: string }>;
+  combosTriggered: number;
+  spoolRatio: number;
+  meridianLockStacks: number;
+  wingmen: Array<{
+    id: WingmanId;
+    name: string;
+    level: 1 | 2 | 3;
+    side: 'left' | 'right';
+    color: string;
+    element: ElementId | 'hero' | null;
+  }>;
+  drones: Array<{
+    id: DroneId;
+    name: string;
+    level: 1 | 2 | 3;
+    color: string;
+    element: ElementId | 'hero' | null;
+  }>;
   mods: PlayerMods;
   nodeBuffs: { damageAdd: number; fireRateAdd: number; critChanceAdd: number };
   depth: number;
   sector: number;
+  act: number;
+  biomeId: BiomeId;
+  biomeName: string;
+  isEndless: boolean;
   enemyLevel: number;
   enemyTier: EnemyTier;
   baseStartingTroopers: number;
@@ -711,6 +866,9 @@ export interface BalanceConfig {
 export interface RenderState {
   time: number;
   state: GameState;
+  act: number;
+  biomeId: BiomeId;
+  isEndless: boolean;
   roadScroll: number;
   horizonPulse: number;
   shakeOffsetX: number;
@@ -727,6 +885,9 @@ export interface RenderState {
   heroHurtFlash: number;
   muzzleFlashTimer: number;
   dragging: boolean;
+  spoolRatio: number;
+  meridianLockTargetId: number | null;
+  meridianLockStacks: number;
   trooperCount: number;
   veteranCount: number;
   trooperUnits: SquadDisplayUnit[];
@@ -738,9 +899,12 @@ export interface RenderState {
   crates: LootCrate[];
   barrels: ExplosiveBarrel[];
   barriers: ShieldBarrier[];
+  acidPools: AcidPoolZone[];
   drops: LootDrop[];
   enemies: Enemy[];
   sniperBeams: SniperBeam[];
+  orbitalStrikes: OrbitalStrike[];
+  prismRays: SolarPrismRay[];
   boss: SectorBoss | null;
   bullets: Bullet[];
   dmgNumbers: DamageNumber[];

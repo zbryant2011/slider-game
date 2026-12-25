@@ -416,6 +416,13 @@ body {
   flex: 1;
 }
 
+.slot-elem {
+  margin-left: 2px;
+  font-size: 8.5px;
+  vertical-align: baseline;
+  filter: drop-shadow(0 0 4px currentColor);
+}
+
 .class-slot.is-empty .slot-name {
   color: var(--text-muted);
   font-weight: 600;
@@ -529,35 +536,71 @@ body {
 .weapon-sub-row {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .weapon-tier {
-  font-size: 9px;
+  font-size: 8.5px;
   font-weight: 900;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   flex-shrink: 0;
 }
 
 .weapon-affixes {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 2.5px;
   overflow: hidden;
   min-width: 0;
+  flex: 1;
+  flex-wrap: nowrap;
 }
 
 .affix-chip {
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: 8px;
   font-weight: 700;
-  padding: 1px 4px;
+  padding: 1px 3.5px;
   border-radius: 4px;
   background: rgba(148, 163, 255, 0.12);
   color: #cbd5e1;
   white-space: nowrap;
   flex-shrink: 0;
+  line-height: 1.25;
+}
+
+.affix-chip.maker-chip {
+  border: 1px solid rgba(34, 211, 238, 0.45);
+  font-weight: 900;
+  letter-spacing: 0.04em;
+}
+
+.affix-chip.elem-chip {
+  border: 1px solid rgba(56, 232, 255, 0.45);
+  font-weight: 800;
+}
+
+.affix-chip.elem-chip.is-kinetic,
+.mini-elem-pill.is-kinetic {
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.32);
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.affix-chip.trait-pip.is-spool {
+  color: #67e8f9;
+  background: rgba(34, 211, 238, 0.24);
+  border: 1px solid rgba(34, 211, 238, 0.65);
+  font-weight: 900;
+}
+
+.affix-chip.trait-pip.is-lock {
+  color: #fde047;
+  background: rgba(56, 189, 248, 0.22);
+  border: 1px solid rgba(253, 224, 71, 0.58);
+  font-weight: 900;
 }
 
 .affix-chip.is-legendary {
@@ -871,6 +914,65 @@ body {
   border-color: #fbbf24;
 }
 
+.debug-element-bar {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 3px;
+}
+
+.elem-pill {
+  padding: 4px 2px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.08s ease, background 0.12s ease, border-color 0.12s ease;
+}
+
+.elem-pill:active {
+  transform: scale(0.95);
+}
+
+.elem-pill[data-element='auto'].is-active {
+  color: #06131f;
+  background: #94a3b8;
+  border-color: #e2e8f0;
+}
+
+.elem-pill[data-element='none'].is-active {
+  color: #0f172a;
+  background: #e2e8f0;
+  border-color: #f8fafc;
+}
+
+.elem-pill[data-element='cryo'].is-active {
+  color: #041c24;
+  background: #38e8ff;
+  border-color: #7df9ff;
+}
+
+.elem-pill[data-element='shock'].is-active {
+  color: #031922;
+  background: #00f0ff;
+  border-color: #a5f3fc;
+}
+
+.elem-pill[data-element='plasma'].is-active {
+  color: #2c0904;
+  background: #ff5e3a;
+  border-color: #fb923c;
+}
+
+.elem-pill[data-element='corrosive'].is-active {
+  color: #0d2102;
+  background: #7dff2b;
+  border-color: #bef264;
+}
+
 .debug-btn-grid {
   display: grid;
   gap: 5px;
@@ -884,16 +986,23 @@ body {
   grid-template-columns: repeat(3, 1fr);
 }
 
+.debug-grid-4 {
+  grid-template-columns: repeat(4, 1fr);
+}
+
 .debug-btn {
-  padding: 6px 6px;
+  padding: 6px 5px;
   border-radius: 7px;
   border: 1px solid rgba(148, 163, 255, 0.24);
   background: rgba(30, 19, 64, 0.9);
   color: var(--text-main);
   font-family: var(--font-display);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   transition: transform 0.08s ease, background 0.12s ease, border-color 0.12s ease;
 }
 
@@ -908,6 +1017,16 @@ body {
 .debug-btn-cyan {
   border-color: rgba(34, 211, 238, 0.45);
   color: #a5f3fc;
+}
+
+.debug-btn-teal {
+  border-color: rgba(20, 184, 166, 0.55);
+  color: #99f6e4;
+}
+
+.debug-btn-gold {
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fde68a;
 }
 
 .debug-btn-orange {
@@ -1241,6 +1360,29 @@ body {
   margin-bottom: 4px;
 }
 
+.draft-opt-head-left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.mini-maker-pill,
+.mini-elem-pill {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 900;
+  line-height: 1.25;
+  padding: 1px 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .draft-opt-badge {
   font-family: var(--font-mono);
   font-size: 9.5px;
@@ -1256,6 +1398,7 @@ body {
   font-weight: 800;
   letter-spacing: 0.08em;
   opacity: 0.9;
+  flex-shrink: 0;
 }
 
 .draft-opt-title {
@@ -1288,7 +1431,7 @@ body {
   color: var(--text-main);
 }
 
-/* ---------- End-of-Run Summary Screen (Victory & Defeat, P1-7) ---------- */
+/* ---------- End-of-Run Summary Screen (Victory & Defeat, P1-7 / P3-9) ---------- */
 .summary-card {
   gap: 11px;
 }
@@ -1316,6 +1459,31 @@ body {
   color: transparent;
 }
 
+.summary-card.is-campaign-victory {
+  border-color: rgba(251, 191, 36, 0.82);
+  background:
+    radial-gradient(ellipse 95% 42% at 50% 0%, rgba(251, 191, 36, 0.22) 0%, rgba(192, 132, 252, 0.16) 45%, transparent 78%),
+    linear-gradient(180deg, #241033 0%, #12081f 100%);
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.86),
+    0 0 42px rgba(251, 191, 36, 0.34),
+    0 0 24px rgba(192, 132, 252, 0.26),
+    inset 0 1px 0 rgba(253, 224, 71, 0.55);
+}
+
+.summary-card.is-campaign-victory .summary-kicker {
+  color: #fde047;
+  text-shadow: 0 0 10px rgba(251, 191, 36, 0.65);
+}
+
+.summary-card.is-campaign-victory h2 {
+  background: linear-gradient(90deg, #fef08a, #fbbf24, #c084fc);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 12px rgba(251, 191, 36, 0.45));
+}
+
 .summary-card.is-defeat {
   border-color: rgba(244, 63, 142, 0.6);
   box-shadow:
@@ -1333,6 +1501,23 @@ body {
   gap: 7px;
 }
 
+.nc-stats-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.nc-stats-grid .stat-box {
+  padding: 6px 6px;
+}
+
+.nc-stats-grid .stat-box strong {
+  font-size: 13px;
+}
+
+.nc-stats-grid .stat-box small {
+  font-size: 8.5px;
+}
+
 .stat-box {
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border-subtle);
@@ -1341,6 +1526,26 @@ body {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+}
+
+.stat-box.is-wide {
+  grid-column: span 2;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stat-box-wide-left {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.stat-box-wide-right {
+  text-align: right;
+  color: #a5f3fc;
 }
 
 .stat-box span {
@@ -1386,11 +1591,27 @@ body {
   color: var(--text-main);
 }
 
+.summary-weapon-trait-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.maker-trait-tag {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
 .summary-weapon-meta {
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--text-muted);
-  margin-top: 2px;
+  margin-top: 4px;
 }
 
 .summary-weapon-affixes {
@@ -1714,7 +1935,7 @@ body {
 .map-board {
   position: relative;
   width: 100%;
-  height: 940px;
+  height: 780px;
 }
 
 .map-horizon-backdrop {
@@ -2177,10 +2398,26 @@ body {
   font-weight: 800;
 }
 
+.map-weapon-main {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.map-weapon-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  flex-shrink: 0;
+}
+
 .map-weapon-name {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .map-weapon-dps {
@@ -2909,4 +3146,289 @@ body {
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* ---------- Phase 3: Act-Themed Neon GPS Map (P3-7) ---------- */
+
+/* Act 2: Orbital Causeway — aurora-teal (#14b8a6) & electric-blue (#38bdf8) */
+.map-overlay[data-act='2'] .map-shell {
+  background:
+    radial-gradient(circle at 50% 0%, rgba(20, 184, 166, 0.22) 0%, transparent 42%),
+    radial-gradient(circle at 50% 100%, rgba(56, 189, 248, 0.18) 0%, transparent 44%),
+    linear-gradient(180deg, rgba(4, 12, 32, 0.97) 0%, rgba(4, 9, 22, 0.99) 100%);
+}
+
+.map-overlay[data-act='2'] .map-header {
+  border-bottom-color: rgba(56, 189, 248, 0.28);
+  background: rgba(5, 16, 36, 0.95);
+}
+
+.map-overlay[data-act='2'] .map-kicker {
+  color: #38bdf8;
+  text-shadow: 0 0 12px rgba(56, 189, 248, 0.55);
+}
+
+.map-overlay[data-act='2'] .map-viewport {
+  background-image:
+    linear-gradient(rgba(56, 189, 248, 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(20, 184, 166, 0.06) 1px, transparent 1px);
+}
+
+.map-overlay[data-act='2'] .map-horizon-backdrop {
+  background:
+    radial-gradient(ellipse 90% 26% at 50% 3%, rgba(56, 189, 248, 0.26) 0%, rgba(20, 184, 166, 0.18) 46%, transparent 78%),
+    linear-gradient(180deg, rgba(8, 28, 58, 0.5) 0%, rgba(4, 14, 34, 0.16) 32%, rgba(3, 18, 30, 0.36) 100%);
+}
+
+.map-overlay[data-act='2'] .map-sun-disc {
+  width: 176px;
+  height: 176px;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(4, 18, 38, 0.85) 54%, rgba(56, 189, 248, 0.42) 66%, rgba(20, 184, 166, 0.28) 72%, transparent 75%);
+  box-shadow: 0 0 28px rgba(56, 189, 248, 0.32), inset 0 0 20px rgba(20, 184, 166, 0.36);
+  opacity: 0.85;
+}
+
+.map-overlay[data-act='2'] .map-corridor-rail.rail-left {
+  background: linear-gradient(180deg, #99f6e4 0%, #14b8a6 42%, #38bdf8 100%);
+  box-shadow: 0 0 12px rgba(20, 184, 166, 0.6);
+}
+
+.map-overlay[data-act='2'] .map-corridor-rail.rail-right {
+  background: linear-gradient(180deg, #7dd3fc 0%, #38bdf8 48%, #1d4ed8 100%);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.6);
+}
+
+.map-overlay[data-act='2'] .map-edge.is-visited {
+  stroke: #14b8a6;
+  filter: drop-shadow(0 0 6px rgba(20, 184, 166, 0.85));
+}
+
+.map-overlay[data-act='2'] .map-edge.is-selectable {
+  stroke: #38bdf8;
+  filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.78));
+}
+
+.map-overlay[data-act='2'] .map-loadout-bar {
+  border-top-color: rgba(20, 184, 166, 0.36);
+}
+
+/* Act 3: The Solar Vault — golden amber (#fbbf24) & ultraviolet (#c084fc) */
+.map-overlay[data-act='3'] .map-shell {
+  background:
+    radial-gradient(circle at 50% 0%, rgba(251, 191, 36, 0.24) 0%, transparent 42%),
+    radial-gradient(circle at 50% 100%, rgba(192, 132, 252, 0.2) 0%, transparent 44%),
+    linear-gradient(180deg, rgba(22, 9, 36, 0.97) 0%, rgba(12, 6, 20, 0.99) 100%);
+}
+
+.map-overlay[data-act='3'] .map-header {
+  border-bottom-color: rgba(251, 191, 36, 0.34);
+  background: rgba(24, 10, 38, 0.95);
+}
+
+.map-overlay[data-act='3'] .map-kicker {
+  color: #fbbf24;
+  text-shadow: 0 0 12px rgba(251, 191, 36, 0.55);
+}
+
+.map-overlay[data-act='3'] .map-viewport {
+  background-image:
+    linear-gradient(rgba(251, 191, 36, 0.065) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(192, 132, 252, 0.065) 1px, transparent 1px);
+}
+
+.map-overlay[data-act='3'] .map-horizon-backdrop {
+  background:
+    radial-gradient(ellipse 92% 28% at 50% 3%, rgba(253, 224, 71, 0.28) 0%, rgba(192, 132, 252, 0.2) 48%, transparent 80%),
+    linear-gradient(180deg, rgba(42, 16, 48, 0.48) 0%, rgba(18, 9, 30, 0.16) 32%, rgba(20, 10, 26, 0.36) 100%);
+}
+
+.map-overlay[data-act='3'] .map-sun-disc {
+  width: 170px;
+  height: 170px;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(253, 224, 71, 0.36) 0%, rgba(245, 158, 11, 0.28) 38%, rgba(192, 132, 252, 0.22) 62%, transparent 74%);
+  box-shadow: 0 0 36px rgba(251, 191, 36, 0.34), 0 0 16px rgba(192, 132, 252, 0.3);
+  opacity: 0.9;
+}
+
+.map-overlay[data-act='3'] .map-corridor-rail.rail-left {
+  background: linear-gradient(180deg, #fde047 0%, #fbbf24 46%, #c084fc 100%);
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.62);
+}
+
+.map-overlay[data-act='3'] .map-corridor-rail.rail-right {
+  background: linear-gradient(180deg, #e879f9 0%, #c084fc 48%, #fbbf24 100%);
+  box-shadow: 0 0 12px rgba(192, 132, 252, 0.62);
+}
+
+.map-overlay[data-act='3'] .map-edge.is-visited {
+  stroke: #fbbf24;
+  filter: drop-shadow(0 0 6px rgba(251, 191, 36, 0.85));
+}
+
+.map-overlay[data-act='3'] .map-edge.is-selectable {
+  stroke: #c084fc;
+  filter: drop-shadow(0 0 6px rgba(192, 132, 252, 0.8));
+}
+
+.map-overlay[data-act='3'] .map-loadout-bar {
+  border-top-color: rgba(251, 191, 36, 0.36);
+}
+
+/* Endless Overdrive (Act 4+) crimson-gold glow frame */
+.map-overlay[data-endless='true'] .map-shell {
+  box-shadow:
+    inset 0 0 0 1.5px rgba(244, 63, 94, 0.55),
+    inset 0 0 28px rgba(251, 191, 36, 0.16);
+}
+
+.map-overlay[data-endless='true'] .map-header {
+  border-bottom-color: rgba(244, 63, 94, 0.52);
+  box-shadow: 0 2px 18px rgba(244, 63, 94, 0.24);
+}
+
+.map-overlay[data-endless='true'] .map-kicker {
+  background: linear-gradient(90deg, #fb7185, #fbbf24);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: none;
+  filter: drop-shadow(0 0 8px rgba(244, 63, 94, 0.5));
+}
+
+/* ---------- Phase 3: Campaign Victory Climax Modal (P3-9) ---------- */
+.campaign-victory-card {
+  position: relative;
+  overflow: hidden;
+  border-color: rgba(251, 191, 36, 0.82);
+  background:
+    radial-gradient(ellipse 100% 48% at 50% 0%, rgba(253, 224, 71, 0.24) 0%, rgba(192, 132, 252, 0.18) 46%, transparent 78%),
+    linear-gradient(180deg, #241038 0%, #10071c 100%);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.88),
+    0 0 46px rgba(251, 191, 36, 0.34),
+    0 0 26px rgba(192, 132, 252, 0.28),
+    inset 0 1px 0 rgba(253, 224, 71, 0.6);
+  gap: 12px;
+}
+
+.cv-corona {
+  position: absolute;
+  top: -56px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 240px;
+  height: 112px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(253, 224, 71, 0.42) 0%, rgba(192, 132, 252, 0.24) 48%, transparent 76%);
+  pointer-events: none;
+}
+
+.cv-kicker {
+  color: #fde047;
+  text-shadow: 0 0 12px rgba(251, 191, 36, 0.72);
+  position: relative;
+}
+
+.cv-title {
+  background: linear-gradient(90deg, #fef08a 0%, #fbbf24 45%, #c084fc 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  font-size: 26px !important;
+  filter: drop-shadow(0 0 14px rgba(251, 191, 36, 0.42));
+  position: relative;
+}
+
+.cv-sub {
+  color: #e9d5ff;
+  font-size: 11.5px;
+  position: relative;
+}
+
+.cv-stats-grid {
+  position: relative;
+  gap: 6px;
+}
+
+.cv-stats-grid .stat-box {
+  background: rgba(12, 6, 26, 0.66);
+  border-color: rgba(251, 191, 36, 0.26);
+}
+
+.cv-bonus-box {
+  border-color: rgba(253, 224, 71, 0.62) !important;
+  background: rgba(251, 191, 36, 0.14) !important;
+  box-shadow: inset 0 0 14px rgba(251, 191, 36, 0.18);
+}
+
+.cv-weapon-name {
+  font-size: 13.5px !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cv-extract-btn {
+  background: linear-gradient(135deg, #f59e0b 0%, #fde047 52%, #c084fc 100%);
+  color: #160926;
+  text-shadow: none;
+  border-color: rgba(254, 240, 138, 0.85);
+  box-shadow:
+    0 6px 24px rgba(251, 191, 36, 0.42),
+    0 0 18px rgba(192, 132, 252, 0.3);
+}
+
+.cv-endless-btn {
+  border-color: rgba(192, 132, 252, 0.58);
+  background: rgba(192, 132, 252, 0.14);
+  color: #f3e8ff;
+}
+
+/* ---------- Mobile-Portrait Clearance (≤430px) ---------- */
+@media (max-width: 430px) {
+  .overlay {
+    padding: 10px;
+  }
+
+  .overlay-card {
+    padding: 16px 13px;
+  }
+
+  .weapon-info {
+    padding: 5px 7px;
+  }
+
+  .weapon-name {
+    font-size: 11.5px;
+  }
+
+  .weapon-dps {
+    font-size: 10px;
+  }
+
+  .weapon-crit {
+    font-size: 8.5px;
+    padding: 1px 4px;
+  }
+
+  .squad-chip {
+    width: 74px;
+  }
+
+  .debug-panel {
+    width: min(296px, calc(100% - 12px));
+    right: 6px;
+  }
+
+  .map-node {
+    width: 54px;
+    height: 54px;
+  }
+
+  .map-node.is-boss {
+    width: 82px;
+    height: 62px;
+  }
 }
