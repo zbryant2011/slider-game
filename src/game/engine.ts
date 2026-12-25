@@ -512,6 +512,16 @@ export class LootLaneEngine {
     this.emitHud();
   }
 
+  public debugAddScrap(amount: number): void {
+    this.runScrap = Math.max(0, this.runScrap + amount);
+    this.emitHud();
+  }
+
+  public debugAddBaseTroopers(delta: number): void {
+    this.baseStartingTroopers = Math.max(1, this.baseStartingTroopers + delta);
+    this.emitHud();
+  }
+
   // ==================== HUD SNAPSHOT ====================
 
   public getHudSnapshot(): HudSnapshot {

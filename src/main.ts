@@ -27,6 +27,7 @@ import {
   rerollWeaponAffixes,
   setBonusAugmentsUnlockedResolver,
   setWeaponPoolResolver,
+  simulateRarityRolls,
   tuneUpWeapon,
 } from './game/loot';
 import {
@@ -42,7 +43,10 @@ import {
   purchaseArmoryItem,
   purchaseGarageUpgrade,
   purchaseRunner,
+  resetGarageProfile,
+  saveGarageProfile,
   selectRunner,
+  unlockAllGarageItems,
   type GarageProfile,
   type SynthCoreBreakdown,
 } from './game/meta';
@@ -53,6 +57,7 @@ import type {
   CombatNodeKind,
   CombatNodeResult,
   DraftOption,
+  DropSource,
   HudSnapshot,
   MapNode,
   Rarity,
@@ -271,6 +276,25 @@ function boot(): void {
   const btnDbgTroop15 = getEl<HTMLButtonElement>('btn-dbg-troop-15');
   const btnDbgTroopX2 = getEl<HTMLButtonElement>('btn-dbg-troop-x2');
   const btnDbgReset = getEl<HTMLButtonElement>('btn-dbg-reset');
+  const checkUnlockWeapons = getEl<HTMLInputElement>('dbg-check-unlock-weapons');
+  const btnDbgMap = getEl<HTMLButtonElement>('btn-dbg-map');
+  const btnDbgShop = getEl<HTMLButtonElement>('btn-dbg-shop');
+  const btnDbgBay = getEl<HTMLButtonElement>('btn-dbg-bay');
+  const btnDbgGlitch = getEl<HTMLButtonElement>('btn-dbg-glitch');
+  const btnDbgVault = getEl<HTMLButtonElement>('btn-dbg-vault');
+  const btnDbgElite = getEl<HTMLButtonElement>('btn-dbg-elite');
+  const btnDbgBossNode = getEl<HTMLButtonElement>('btn-dbg-boss-node');
+  const sliderDepth = getEl<HTMLInputElement>('dbg-slider-depth');
+  const valDepth = getEl<HTMLElement>('dbg-val-depth');
+  const selectSector = getEl<HTMLSelectElement>('dbg-select-sector');
+  const selectSource = getEl<HTMLSelectElement>('dbg-select-source');
+  const btnDbgSim1000 = getEl<HTMLButtonElement>('btn-dbg-sim-1000');
+  const dbgSimOutput = getEl<HTMLElement>('dbg-sim-output');
+  const btnDbgGrantScrap = getEl<HTMLButtonElement>('btn-dbg-grant-scrap');
+  const btnDbgGrantCores = getEl<HTMLButtonElement>('btn-dbg-grant-cores');
+  const btnDbgGrantBase = getEl<HTMLButtonElement>('btn-dbg-grant-base');
+  const btnDbgUnlockGarage = getEl<HTMLButtonElement>('btn-dbg-unlock-garage');
+  const btnDbgResetSaves = getEl<HTMLButtonElement>('btn-dbg-reset-saves');
 
   const sliderCondensation = getEl<HTMLInputElement>('dbg-slider-condensation');
   const valCondensation = getEl<HTMLElement>('dbg-val-condensation');
@@ -290,6 +314,7 @@ function boot(): void {
 
   let toastTimer: number | null = null;
   let debugOpen = false;
+  let devUnlockAllGear = false;
   let selectedDebugRarity: Rarity = 'rare';
   let lastWeaponAffixKey = '';
   let lastSlotsKey = '';
@@ -1986,6 +2011,159 @@ function boot(): void {
     engine.debugDoubleTroopers();
   });
 
+  function ensureActiveCampaign(): CampaignRunState {
+    if (!activeCampaign) {
+      activeCampaign = loadCampaignRun() ?? createCampaignRun(buildCampaignOptionsFromGarage(garageProfile));
+      saveCampaignRun(activeCampaign);
+      refreshResumeButton();
+    }
+    return activeCampaign;
+  }
+
+  function launchDevCombatNode(nodeKind: CombatNodeKind): void {
+    const campaign = ensureActiveCampaign();
+    const depth = Number(sliderDepth.value) || 1;
+    const sector = Number(selectSector.value) || 1;
+    campaign.depth = depth;
+    campaign.sector = sector;
+    pendingNodeId = null;
+    lastWeaponAffixKey = '';
+    lastSlotsKey = '';
+    engine.audio.unlock();
+    setDebugOpen(false);
+    hideAllOverlays();
+    hudTop.classList.remove('hidden');
+    hudBottom.classList.remove('hidden');
+    lastTrooperCount = campaign.baseStartingTroopers;
+    lastVeteranCount = 0;
+    squadChip.classList.remove('is-gain', 'is-vet-burst');
+    engine.startCombatNode(campaign, { nodeKind, depth, sector });
+  }
+
+  checkUnlockWeapons.addEventListener('change', () => {
+    devUnlockAllGear = checkUnlockWeapons.checked;
+    showToast(
+      devUnlockAllGear ? 'DEV: All Expansion Gear Unlocked' : 'Pool: Garage Unlocks Only',
+      devUnlockAllGear ? '#c084fc' : '#22d3ee'
+    );
+  });
+
+  btnDbgMap.addEventListener('click', () => {
+    ensureActiveCampaign();
+    openRouteMap();
+  });
+
+  btnDbgShop.addEventListener('click', () => {
+    ensureActiveCampaign();
+    setDebugOpen(false);
+    openChopShop();
+  });
+
+  btnDbgBay.addEventListener('click', () => {
+    const c = ensureActiveCampaign();
+    setDebugOpen(false);
+    openServiceBay(Number(sliderDepth.value) || c.depth);
+  });
+
+  btnDbgGlitch.addEventListener('click', () => {
+    const c = ensureActiveCampaign();
+    setDebugOpen(false);
+    openGlitchSignal(Number(sliderDepth.value) || c.depth);
+  });
+
+  btnDbgVault.addEventListener('click', () => {
+    launchDevCombatNode('vault_heist');
+  });
+
+  btnDbgElite.addEventListener('click', () => {
+    launchDevCombatNode('elite_convoy');
+  });
+
+  btnDbgBossNode.addEventListener('click', () => {
+    launchDevCombatNode('boss_interchange');
+  });
+
+  sliderDepth.addEventListener('input', () => {
+    valDepth.textContent = sliderDepth.value;
+  });
+
+  btnDbgSim1000.addEventListener('click', () => {
+    const depth = Number(sliderDepth.value) || 1;
+    const sector = Number(selectSector.value) || 1;
+    const source = (selectSource.value || 'standard') as DropSource;
+    const luck = (activeCampaign?.mods.lootLuckAdd ?? 0) + (activeCampaign?.weapon.lootLuckBonus ?? 0);
+    const res = simulateRarityRolls(depth, sector, source, luck, 1000, true);
+    dbgSimOutput.textContent = [
+      `S${res.sector} D${res.depth} [${res.band.toUpperCase()}] ${res.source.toUpperCase()} (luck ${luck >= 0 ? '+' : ''}${Math.round(luck * 100)}%)`,
+      `COM:  ${res.pct.common.toFixed(1).padStart(5)}% (${res.counts.common})`,
+      `UNC:  ${res.pct.uncommon.toFixed(1).padStart(5)}% (${res.counts.uncommon})`,
+      `RARE: ${res.pct.rare.toFixed(1).padStart(5)}% (${res.counts.rare})`,
+      `EPIC: ${res.pct.epic.toFixed(1).padStart(5)}% (${res.counts.epic})`,
+      `LEG:  ${res.pct.legendary.toFixed(1).padStart(5)}% (${res.counts.legendary})`,
+      `maxCommonStreak: ${res.maxCommonStreak}`,
+    ].join('\n');
+  });
+
+  btnDbgGrantScrap.addEventListener('click', () => {
+    const c = ensureActiveCampaign();
+    c.runScrap += 500;
+    c.totals.scrapEarned += 500;
+    saveCampaignRun(c);
+    if (engine.state === 'playing' || engine.state === 'paused') {
+      engine.debugAddScrap(500);
+    }
+    if (!overlayChopShop.classList.contains('hidden')) renderChopShop();
+    if (!overlayMap.classList.contains('hidden')) renderMapLoadoutBar(c);
+    showToast('+500 RUN SCRAP GRANTED', '#fb923c');
+  });
+
+  btnDbgGrantCores.addEventListener('click', () => {
+    garageProfile.synthCores += 500;
+    saveGarageProfile(garageProfile);
+    refreshTitleGarageStrip();
+    if (!overlayGarage.classList.contains('hidden')) renderGarage();
+    showToast(`+500 SYNTH-CORES (⚡ ${garageProfile.synthCores})`, '#fbbf24');
+  });
+
+  btnDbgGrantBase.addEventListener('click', () => {
+    const c = ensureActiveCampaign();
+    c.baseStartingTroopers += 1;
+    saveCampaignRun(c);
+    if (engine.state === 'playing' || engine.state === 'paused') {
+      engine.debugAddBaseTroopers(1);
+    }
+    if (!overlayChopShop.classList.contains('hidden')) renderChopShop();
+    if (!overlayMap.classList.contains('hidden')) renderMapLoadoutBar(c);
+    showToast(`BASE PACK → x${c.baseStartingTroopers}`, '#22d3ee');
+  });
+
+  btnDbgUnlockGarage.addEventListener('click', () => {
+    unlockAllGarageItems(garageProfile);
+    refreshTitleGarageStrip();
+    if (!overlayGarage.classList.contains('hidden')) renderGarage();
+    showToast('ALL GARAGE ITEMS UNLOCKED', '#ff7b00');
+  });
+
+  btnDbgResetSaves.addEventListener('click', () => {
+    clearCampaignRun();
+    activeCampaign = null;
+    pendingNodeId = null;
+    lastAwardedRunId = '';
+    lastCoreBreakdown = null;
+    garageProfile = resetGarageProfile();
+    devUnlockAllGear = false;
+    checkUnlockWeapons.checked = false;
+    refreshTitleGarageStrip();
+    refreshResumeButton();
+    setDebugOpen(false);
+    hideAllOverlays();
+    hudTop.classList.add('hidden');
+    hudBottom.classList.add('hidden');
+    engine.returnToMenu('title');
+    overlayStart.classList.remove('hidden');
+    showToast('ALL SAVES RESET', '#f43f8e');
+  });
+
   // Live Balance Config sliders & toggle
   sliderCondensation.addEventListener('input', () => {
     const val = Number(sliderCondensation.value);
@@ -2059,13 +2237,11 @@ function boot(): void {
     engine.audio.setMusicVolume(vol);
   });
 
-  // Keyboard shortcuts for desktop playtesting: F9 / ` toggles DEV drawer, Escape toggles Pause
+  // Keyboard shortcuts for desktop playtesting: F9 / ` toggles DEV drawer from any screen, Escape closes/pauses
   window.addEventListener('keydown', (e) => {
     if (e.key === 'F9' || e.key === '`') {
-      if (engine.state === 'playing' || engine.state === 'map' || debugOpen) {
-        e.preventDefault();
-        setDebugOpen(!debugOpen);
-      }
+      e.preventDefault();
+      setDebugOpen(!debugOpen);
     } else if (e.key === 'Escape') {
       if (debugOpen) {
         setDebugOpen(false);
@@ -2078,8 +2254,10 @@ function boot(): void {
   });
 
   // Boot loop & initial UI sync
-  setWeaponPoolResolver(() => getUnlockedWeaponArchetypes(garageProfile));
-  setBonusAugmentsUnlockedResolver(() => garageProfile.unlockedArmory.includes('relic_bonus_pack'));
+  setWeaponPoolResolver(() => getUnlockedWeaponArchetypes(garageProfile, devUnlockAllGear));
+  setBonusAugmentsUnlockedResolver(
+    () => devUnlockAllGear || garageProfile.unlockedArmory.includes('relic_bonus_pack')
+  );
   refreshTitleGarageStrip();
   refreshBestStrip();
   refreshResumeButton();

@@ -174,7 +174,13 @@
                 <button type="button" class="debug-btn" data-spawn-weapon="prism_scattergun">Scatter</button>
                 <button type="button" class="debug-btn" data-spawn-weapon="volt_rail_lance">Rail-Lance</button>
                 <button type="button" class="debug-btn" data-spawn-weapon="gyro_rocket_pod">Rocket Pod</button>
+                <button type="button" class="debug-btn debug-btn-cyan" data-spawn-weapon="ricochet_disc">Disc</button>
+                <button type="button" class="debug-btn debug-btn-magenta" data-spawn-weapon="arc_coil">Arc Coil</button>
               </div>
+              <label class="debug-check-row">
+                <input type="checkbox" id="dbg-check-unlock-weapons" />
+                <span>DEV: Unlock All Expansion Gear</span>
+              </label>
             </div>
 
             <div class="debug-section">
@@ -183,6 +189,73 @@
                 <button type="button" class="debug-btn debug-btn-cyan" id="btn-dbg-draft">Synth Draft</button>
                 <button type="button" class="debug-btn debug-btn-orange" id="btn-dbg-speeder">Loot-Speeder</button>
                 <button type="button" class="debug-btn debug-btn-magenta" id="btn-dbg-boss">Jump Boss</button>
+              </div>
+            </div>
+
+            <div class="debug-section">
+              <div class="debug-section-label">PHASE 2 QUICK-JUMP</div>
+              <div class="debug-btn-grid debug-grid-3">
+                <button type="button" class="debug-btn debug-btn-cyan" id="btn-dbg-map">Route Map</button>
+                <button type="button" class="debug-btn debug-btn-orange" id="btn-dbg-shop">Chop Shop</button>
+                <button type="button" class="debug-btn" id="btn-dbg-bay">Service Bay</button>
+                <button type="button" class="debug-btn debug-btn-magenta" id="btn-dbg-glitch">Glitch ?</button>
+                <button type="button" class="debug-btn debug-btn-orange" id="btn-dbg-vault">Vault Heist</button>
+                <button type="button" class="debug-btn debug-btn-magenta" id="btn-dbg-elite">Elite Convoy</button>
+              </div>
+              <button type="button" class="debug-btn debug-btn-magenta" id="btn-dbg-boss-node">Boss Node</button>
+            </div>
+
+            <div class="debug-section">
+              <div class="debug-section-label">RARITY ECONOMY SIMULATOR</div>
+              <label class="debug-slider-row">
+                <div class="debug-slider-meta">
+                  <span>Sim / Jump Depth</span>
+                  <strong id="dbg-val-depth">1</strong>
+                </div>
+                <input
+                  type="range"
+                  id="dbg-slider-depth"
+                  min="1"
+                  max="10"
+                  step="1"
+                  value="1"
+                />
+              </label>
+              <div class="debug-select-row">
+                <label class="debug-select-wrap">
+                  <span>Sector</span>
+                  <select id="dbg-select-sector" class="debug-select">
+                    <option value="1" selected>Sector 1</option>
+                    <option value="2">Sector 2</option>
+                    <option value="3">Sector 3</option>
+                  </select>
+                </label>
+                <label class="debug-select-wrap">
+                  <span>Source</span>
+                  <select id="dbg-select-source" class="debug-select">
+                    <option value="standard" selected>Standard</option>
+                    <option value="vault">Vault</option>
+                    <option value="elite">Elite</option>
+                    <option value="boss">Boss</option>
+                  </select>
+                </label>
+              </div>
+              <button type="button" class="debug-btn debug-btn-cyan" id="btn-dbg-sim-1000">
+                Simulate 1000 Rolls
+              </button>
+              <pre class="debug-sim-output" id="dbg-sim-output">Tap "Simulate 1000 Rolls" to inspect odds.</pre>
+            </div>
+
+            <div class="debug-section">
+              <div class="debug-section-label">CAMPAIGN &amp; META GRANTS</div>
+              <div class="debug-btn-grid debug-grid-3">
+                <button type="button" class="debug-btn debug-btn-orange" id="btn-dbg-grant-scrap">+500 Scrap</button>
+                <button type="button" class="debug-btn debug-btn-orange" id="btn-dbg-grant-cores">+500 Cores</button>
+                <button type="button" class="debug-btn debug-btn-cyan" id="btn-dbg-grant-base">+1 Base Pack</button>
+              </div>
+              <div class="debug-btn-grid debug-grid-2">
+                <button type="button" class="debug-btn" id="btn-dbg-unlock-garage">Unlock All Garage</button>
+                <button type="button" class="debug-reset-btn" id="btn-dbg-reset-saves">Reset Saves</button>
               </div>
             </div>
 
@@ -371,7 +444,8 @@
                 NEW HIGHWAY RUN
               </button>
               <button id="btn-open-garage-start" class="secondary-btn garage-open-btn" type="button">
-                <span id="start-runner-label">STREET RUNNER</span> · NEON GARAGE (<span id="start-cores-val">⚡ 0</span>)
+                <span id="start-runner-label">STREET RUNNER</span>
+                <span class="garage-open-sub">NEON GARAGE (<span id="start-cores-val">⚡ 0</span>)</span>
               </button>
             </div>
 
