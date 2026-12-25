@@ -156,6 +156,9 @@ function boot(): void {
   const valLaneSpeed = getEl<HTMLElement>('dbg-val-lanespeed');
   const checkOnHit = getEl<HTMLInputElement>('dbg-check-onhit');
   const checkAggregate = getEl<HTMLInputElement>('dbg-check-aggregate');
+  const checkMusic = getEl<HTMLInputElement>('dbg-check-music');
+  const sliderMusicVol = getEl<HTMLInputElement>('dbg-slider-musicvol');
+  const valMusicVol = getEl<HTMLElement>('dbg-val-musicvol');
 
   let toastTimer: number | null = null;
   let debugOpen = false;
@@ -663,6 +666,29 @@ function boot(): void {
     showToast('Balance config reset to defaults', '#22d3ee');
   });
 
+  function syncAudioControls(): void {
+    checkMusic.checked = engine.audio.isMusicEnabled();
+    const vol = engine.audio.getMusicVolume();
+    sliderMusicVol.value = vol.toFixed(2);
+    valMusicVol.textContent = `${Math.round(vol * 100)}%`;
+  }
+
+  checkMusic.addEventListener('change', () => {
+    engine.audio.unlock();
+    engine.audio.setMusicEnabled(checkMusic.checked);
+    showToast(
+      checkMusic.checked ? 'Synthwave BGM: ON' : 'Synthwave BGM: OFF',
+      '#22d3ee'
+    );
+  });
+
+  sliderMusicVol.addEventListener('input', () => {
+    engine.audio.unlock();
+    const vol = Number(sliderMusicVol.value);
+    valMusicVol.textContent = `${Math.round(vol * 100)}%`;
+    engine.audio.setMusicVolume(vol);
+  });
+
   // Keyboard shortcuts for desktop playtesting: F9 / ` toggles DEV drawer, Escape toggles Pause
   window.addEventListener('keydown', (e) => {
     if (e.key === 'F9' || e.key === '`') {
@@ -684,6 +710,7 @@ function boot(): void {
   // Boot loop & initial UI sync
   refreshBestStrip();
   syncDebugControls(BALANCE);
+  syncAudioControls();
   engine.startLoop();
 
   initAutoUpdater({

@@ -282,16 +282,19 @@ export class LootLaneEngine {
 
     this.stats = this.createEmptyStats();
     this.state = 'playing';
+    this.audio.startMusic('highway');
     this.emitHud();
   }
 
   public setPaused(paused: boolean): void {
     if (this.state === 'playing' && paused) {
       this.state = 'paused';
+      this.audio.setMusicMode('ducked');
       this.emitHud();
     } else if (this.state === 'paused' && !paused) {
       this.state = 'playing';
       this.lastTs = performance.now();
+      this.audio.setMusicMode(this.boss && !this.boss.defeated ? 'boss' : 'highway');
       this.emitHud();
     }
   }
@@ -315,6 +318,7 @@ export class LootLaneEngine {
     this.heroInvulnTimer = Math.max(this.heroInvulnTimer, BALANCE.postDraftGraceSeconds);
     this.state = 'playing';
     this.lastTs = performance.now();
+    this.audio.setMusicMode(this.boss && !this.boss.defeated ? 'boss' : 'highway');
     this.emitHud();
   }
 
@@ -2136,6 +2140,7 @@ export class LootLaneEngine {
       ? 1
       : Math.min(1, this.elapsedSeconds / Math.max(1, BALANCE.zoneDurationSeconds));
     this.state = victory ? 'victory' : 'gameover';
+    this.audio.setMusicMode('summary');
     if (victory) {
       this.audio.playVictory();
     }
@@ -2611,6 +2616,7 @@ export class LootLaneEngine {
 
     const totalMaxHp = hullHp + turretHp * 2 + armorHp + coreHp;
     this.phaseLabel = 'BOSS INTERCHANGE · WAR-RIG';
+    this.audio.setMusicMode('boss');
     this.boss = {
       id: this.nextEntityId++,
       name: SECTOR_BOSS_CONFIG.name,
@@ -3254,6 +3260,7 @@ export class LootLaneEngine {
 
   private openSynthTerminalDraft(sourceLabel: string): void {
     this.state = 'draft';
+    this.audio.setMusicMode('ducked');
     this.audio.playDraftOpen();
     const options = generateSynthTerminalDraft({
       powerLevel: this.getPowerLevel(),
