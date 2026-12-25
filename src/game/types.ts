@@ -130,12 +130,14 @@ export interface PlayerMods {
 
 // ---------- Lane Interactables (P1-2) ----------
 
+export type LaneIndex = 0 | 1 | 2;
 export type GateKind = 'troopers' | 'troopers_mult' | 'fire_rate' | 'damage' | 'crit_chance';
+export type GateClaimMode = 'on_hit' | 'on_pass';
 
 export interface FlipGate {
   id: number;
-  lane: 'left' | 'right';
-  forkId: number | null; // paired gates share forkId; entering one despawns the other
+  lane: LaneIndex;
+  forkId: number | null; // paired gates share forkId; claiming or entering one despawns the other
   x: number;
   y: number;
   w: number;
@@ -147,6 +149,7 @@ export interface FlipGate {
   chargeNeeded: number;
   minValue: number;
   maxValue: number;
+  claimedCount: number; // number of positive ticks already granted on bullet hit
   hitFlash: number;
   flipFlash: number;
   consumed: boolean;
@@ -242,6 +245,10 @@ export interface Enemy {
   hitFlash: number;
   wobblePhase: number;
   knockbackTimer: number;
+  // Marching horde engagement at Defense Line
+  engaged?: boolean;
+  attackCooldown?: number;
+  attackFlash?: number;
   // Lane Sniper telegraph state
   sniperState?: 'entering' | 'aiming' | 'firing' | 'cooldown';
   sniperTimer?: number;
@@ -469,6 +476,10 @@ export interface BalanceConfig {
   roadRight: number;
   playerY: number;
   baseScrollSpeed: number;
+  laneSpeedScale: number;
+  gateClaimMode: GateClaimMode;
+  enemyConvergeY: number;
+  enemyAttackInterval: number;
   heroBaseHp: number;
   heroBaseShield: number;
   shieldRegenDelay: number;
@@ -496,6 +507,8 @@ export interface RenderState {
   horizonPulse: number;
   shakeOffsetX: number;
   shakeOffsetY: number;
+  hordeLane: LaneIndex | null;
+  gateClaimMode: GateClaimMode;
   playerX: number;
   playerBankAngle: number;
   heroHp: number;

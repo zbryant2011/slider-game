@@ -6,7 +6,11 @@ export const DEFAULT_BALANCE_CONFIG: BalanceConfig = {
   roadLeft: 34,
   roadRight: 386,
   playerY: 586,
-  baseScrollSpeed: 245,
+  baseScrollSpeed: 175,
+  laneSpeedScale: 1.0,
+  gateClaimMode: 'on_hit',
+  enemyConvergeY: 325,
+  enemyAttackInterval: 0.85,
   heroBaseHp: 100,
   heroBaseShield: 60,
   shieldRegenDelay: 4.5,
@@ -43,5 +47,14 @@ export const ROAD_LEFT = DEFAULT_BALANCE_CONFIG.roadLeft;
 export const ROAD_RIGHT = DEFAULT_BALANCE_CONFIG.roadRight;
 export const ROAD_W = ROAD_RIGHT - ROAD_LEFT;
 export const ROAD_CENTER = WORLD_W / 2;
-export const LANE_W = ROAD_W / 2;
+export const LANE_COUNT = 3;
+export const LANE_W = ROAD_W / LANE_COUNT;
 export const PLAYER_Y = DEFAULT_BALANCE_CONFIG.playerY;
+
+export function getLaneLeft(lane: 0 | 1 | 2): number {
+  return ROAD_LEFT + lane * LANE_W;
+}
+
+export function getLaneCenter(lane: 0 | 1 | 2): number {
+  return ROAD_LEFT + (lane + 0.5) * LANE_W;
+}

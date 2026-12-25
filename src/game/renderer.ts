@@ -1,4 +1,8 @@
 import {
+  getLaneCenter,
+  getLaneLeft,
+  LANE_COUNT,
+  LANE_W,
   PLAYER_Y,
   ROAD_CENTER,
   ROAD_LEFT,
@@ -141,35 +145,61 @@ export class SynthwaveRenderer {
     }
     ctx.stroke();
 
-    // Scrolling speed chevrons in left & right lanes
+    // Subtle 3-lane role tinting (Horde lane crimson vs Power-Up lanes cyan/indigo)
+    if (state.hordeLane !== null && state.state === 'playing') {
+      const hx = getLaneLeft(state.hordeLane);
+      const hordeGrad = ctx.createLinearGradient(0, 68, 0, PLAYER_Y);
+      hordeGrad.addColorStop(0, 'rgba(255, 46, 99, 0.14)');
+      hordeGrad.addColorStop(0.55, 'rgba(255, 46, 99, 0.055)');
+      hordeGrad.addColorStop(1, 'rgba(255, 46, 99, 0)');
+      ctx.fillStyle = hordeGrad;
+      ctx.fillRect(hx + 2, 68, LANE_W - 4, PLAYER_Y - 68);
+    }
+
+    // Scrolling speed chevrons in all 3 lanes
     const chevStep = 128;
     const chevOffset = ((state.roadScroll % chevStep) + chevStep) % chevStep;
-    const leftCenter = ROAD_LEFT + ROAD_W * 0.25;
-    const rightCenter = ROAD_LEFT + ROAD_W * 0.75;
-    ctx.strokeStyle = 'rgba(0, 240, 255, 0.065)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    for (let y = chevOffset - chevStep; y < WORLD_H + chevStep; y += chevStep) {
-      ctx.moveTo(leftCenter - 26, y - 10);
-      ctx.lineTo(leftCenter, y + 6);
-      ctx.lineTo(leftCenter + 26, y - 10);
+    for (let lane = 0; lane < LANE_COUNT; lane++) {
+      const cx = getLaneCenter(lane as 0 | 1 | 2);
+      const isHorde = state.hordeLane === lane && state.state === 'playing';
+      ctx.strokeStyle = isHorde ? 'rgba(255, 46, 99, 0.11)' : 'rgba(0, 240, 255, 0.065)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let y = chevOffset - chevStep; y < WORLD_H + chevStep; y += chevStep) {
+        ctx.moveTo(cx - 22, y - 9);
+        ctx.lineTo(cx, y + 6);
+        ctx.lineTo(cx + 22, y - 9);
+      }
+      ctx.stroke();
+    }
 
-      ctx.moveTo(rightCenter - 26, y - 10);
-      ctx.lineTo(rightCenter, y + 6);
-      ctx.lineTo(rightCenter + 26, y - 10);
+    // Crisp 3-lane dashed lane dividers (2 dividers separating Left / Center / Right)
+    ctx.strokeStyle = 'rgba(244, 114, 182, 0.32)';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([16, 20]);
+    ctx.lineDashOffset = -(state.roadScroll % 36);
+    ctx.beginPath();
+    for (let d = 1; d < LANE_COUNT; d++) {
+      const divX = ROAD_LEFT + d * LANE_W;
+      ctx.moveTo(divX, 0);
+      ctx.lineTo(divX, WORLD_H);
     }
     ctx.stroke();
-
-    // Crisp dashed center divider line
-    ctx.strokeStyle = 'rgba(244, 114, 182, 0.34)';
-    ctx.lineWidth = 2.5;
-    ctx.setLineDash([18, 22]);
-    ctx.lineDashOffset = -(state.roadScroll % 40);
-    ctx.beginPath();
-    ctx.moveTo(ROAD_CENTER, 0);
-    ctx.lineTo(ROAD_CENTER, WORLD_H);
-    ctx.stroke();
     ctx.setLineDash([]);
+
+    // Subtle top lane-role telemetry tags below Top HUD (only when active non-boss wave)
+    if (state.hordeLane !== null && state.state === 'playing' && !state.boss) {
+      const tagY = 82;
+      ctx.font = `800 8px ${FONT_MONO}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let lane = 0; lane < LANE_COUNT; lane++) {
+        const cx = getLaneCenter(lane as 0 | 1 | 2);
+        const isHorde = lane === state.hordeLane;
+        ctx.fillStyle = isHorde ? 'rgba(255, 46, 99, 0.72)' : 'rgba(34, 211, 238, 0.48)';
+        ctx.fillText(isHorde ? '▼ HORDE' : '⚡ POWER', cx, tagY);
+      }
+    }
     ctx.restore();
 
     // Glowing cyan/magenta highway guardrails + animated neon pylons
@@ -544,51 +574,44 @@ export class SynthwaveRenderer {
 
   private drawGatesAndForks(ctx: CanvasRenderingContext2D, state: RenderState): void {
     // Track fork positions across active gates & crates sharing a forkId
-    const forkYs = new Map<number, { sumY: number; count: number; hasLeft: boolean; hasRight: boolean }>();
+    const forkMap = new Map<number, { sumX: number; sumY: number; count: number }>();
 
     for (const gate of state.gates) {
       if (gate.consumed) continue;
       const bounds = this.getGateRect(gate);
-      this.drawFlipGate(ctx, gate, bounds.x, bounds.y, state.time);
+      this.drawFlipGate(ctx, gate, bounds.x, bounds.y, state.time, state.gateClaimMode === 'on_hit');
 
       if (gate.forkId !== null && !gate.lockedOut) {
+        const cx = bounds.x + gate.w / 2;
         const cy = bounds.y + gate.h / 2;
-        const entry = forkYs.get(gate.forkId) ?? { sumY: 0, count: 0, hasLeft: false, hasRight: false };
+        const entry = forkMap.get(gate.forkId) ?? { sumX: 0, sumY: 0, count: 0 };
+        entry.sumX += cx;
         entry.sumY += cy;
         entry.count += 1;
-        if (gate.lane === 'left') entry.hasLeft = true;
-        else entry.hasRight = true;
-        forkYs.set(gate.forkId, entry);
+        forkMap.set(gate.forkId, entry);
       }
     }
 
     // Also include forked crates so Gate-vs-Crate forks display the central OR badge
     for (const crate of state.crates) {
       if (crate.forkId === null) continue;
-      const entry = forkYs.get(crate.forkId) ?? { sumY: 0, count: 0, hasLeft: false, hasRight: false };
+      const entry = forkMap.get(crate.forkId) ?? { sumX: 0, sumY: 0, count: 0 };
+      entry.sumX += crate.x;
       entry.sumY += crate.y;
       entry.count += 1;
-      if (crate.x < ROAD_CENTER) entry.hasLeft = true;
-      else entry.hasRight = true;
-      forkYs.set(crate.forkId, entry);
+      forkMap.set(crate.forkId, entry);
     }
 
-    // Draw split-lane OR badges
-    for (const [, info] of forkYs) {
-      if (info.count >= 2 && info.hasLeft && info.hasRight) {
-        this.drawForkDividerBadge(ctx, ROAD_CENTER, info.sumY / info.count, state.time);
+    // Draw split-lane OR badges cleanly between the paired power-up lanes
+    for (const [, info] of forkMap) {
+      if (info.count >= 2) {
+        this.drawForkDividerBadge(ctx, info.sumX / info.count, info.sumY / info.count, state.time);
       }
     }
   }
 
   private getGateRect(gate: FlipGate): { x: number; y: number } {
-    // Auto-handle both top-left and center-anchored gate coordinates cleanly
-    const isCenter =
-      gate.lane === 'left' ? gate.x > ROAD_LEFT + 45 : gate.x > ROAD_CENTER + 45;
-    return {
-      x: isCenter ? gate.x - gate.w / 2 : gate.x,
-      y: isCenter ? gate.y - gate.h / 2 : gate.y,
-    };
+    return { x: gate.x, y: gate.y };
   }
 
   private drawFlipGate(
@@ -597,6 +620,7 @@ export class SynthwaveRenderer {
     gx: number,
     gy: number,
     time: number,
+    isOnHitMode: boolean,
   ): void {
     ctx.save();
 
@@ -665,10 +689,10 @@ export class SynthwaveRenderer {
     // Diagonal hologram gloss sheen
     ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
     ctx.beginPath();
-    ctx.moveTo(gx + 10, gy);
-    ctx.lineTo(gx + 48, gy);
-    ctx.lineTo(gx + 22, gy + gate.h);
-    ctx.lineTo(gx - 16, gy + gate.h);
+    ctx.moveTo(gx + 8, gy);
+    ctx.lineTo(gx + 38, gy);
+    ctx.lineTo(gx + 16, gy + gate.h);
+    ctx.lineTo(gx - 14, gy + gate.h);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
@@ -686,56 +710,67 @@ export class SynthwaveRenderer {
 
     // Cel-shaded dark outer border + neon inner frame
     ctx.strokeStyle = INK_DARK;
-    ctx.lineWidth = 4.5;
+    ctx.lineWidth = 4;
     this.roundRect(ctx, gx, gy, gate.w, gate.h, 9);
     ctx.stroke();
 
     ctx.strokeStyle = gate.hitFlash > 0 ? '#ffffff' : primary;
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.2;
     this.roundRect(ctx, gx, gy, gate.w, gate.h, 9);
     ctx.stroke();
 
     // Side metallic laser emitter pylons
     ctx.fillStyle = '#181430';
     ctx.strokeStyle = INK_DARK;
-    ctx.lineWidth = 2;
-    this.roundRect(ctx, gx - 4, gy + 4, 8, gate.h - 8, 3);
+    ctx.lineWidth = 1.8;
+    this.roundRect(ctx, gx - 3, gy + 4, 6, gate.h - 8, 2.5);
     ctx.fill();
     ctx.stroke();
-    this.roundRect(ctx, gx + gate.w - 4, gy + 4, 8, gate.h - 8, 3);
+    this.roundRect(ctx, gx + gate.w - 3, gy + 4, 6, gate.h - 8, 2.5);
     ctx.fill();
     ctx.stroke();
 
     // Emitter glowing nodes
     ctx.fillStyle = secondary;
-    ctx.fillRect(gx - 2, gy + gate.h * 0.35, 4, gate.h * 0.3);
-    ctx.fillRect(gx + gate.w - 2, gy + gate.h * 0.35, 4, gate.h * 0.3);
+    ctx.fillRect(gx - 1.5, gy + gate.h * 0.35, 3, gate.h * 0.3);
+    ctx.fillRect(gx + gate.w - 1.5, gy + gate.h * 0.35, 3, gate.h * 0.3);
 
-    // Value & sub-label text
+    // Value & sub-label text (tuned cleanly for 3-lane 109px gate width)
     const cx = gx + gate.w / 2;
     const { mainText, subText } = this.formatGateLabels(gate);
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    const valueY = gy + gate.h * 0.38;
-    ctx.font = `900 ${isMultMax ? 28 : 25}px ${FONT_DISPLAY}`;
-    ctx.lineWidth = 4.5;
+    const valueY = gy + gate.h * 0.37;
+    ctx.font = `900 ${isMultMax ? 24 : 21}px ${FONT_DISPLAY}`;
+    ctx.lineWidth = 4;
     ctx.strokeStyle = INK_DARK;
     ctx.strokeText(locked ? 'LOCKED' : mainText, cx, valueY);
     ctx.fillStyle = locked ? '#94a3b8' : isMultMax ? '#fef08a' : '#ffffff';
     ctx.fillText(locked ? 'LOCKED' : mainText, cx, valueY);
 
-    ctx.font = `800 9.5px ${FONT_MONO}`;
-    ctx.lineWidth = 3;
+    ctx.font = `800 8.5px ${FONT_MONO}`;
+    ctx.lineWidth = 2.8;
     ctx.strokeStyle = INK_DARK;
-    ctx.strokeText(subText, cx, gy + gate.h * 0.7);
+    ctx.strokeText(subText, cx, gy + gate.h * 0.69);
     ctx.fillStyle = locked ? '#64748b' : primary;
-    ctx.fillText(subText, cx, gy + gate.h * 0.7);
+    ctx.fillText(subText, cx, gy + gate.h * 0.69);
+
+    // On-Hit claim micro-tag at top corner when shooting claims live bonuses
+    if (isOnHitMode && !locked && gate.value >= 0) {
+      const tag = gate.claimedCount > 0 ? `+${gate.claimedCount} HIT` : 'SHOOT';
+      ctx.fillStyle = 'rgba(7, 5, 18, 0.85)';
+      this.roundRect(ctx, gx + gate.w - 42, gy + 3, 38, 11, 3);
+      ctx.fill();
+      ctx.fillStyle = '#4ade80';
+      ctx.font = `800 7px ${FONT_MONO}`;
+      ctx.fillText(tag, gx + gate.w - 23, gy + 9);
+    }
 
     // Bottom charge progress bar (or MAXED stamp)
     if (!locked) {
-      const barPad = 12;
+      const barPad = 9;
       const barW = gate.w - barPad * 2;
       const barY = gy + gate.h - 9;
 
@@ -752,11 +787,11 @@ export class SynthwaveRenderer {
         }
       } else {
         ctx.fillStyle = '#070512';
-        this.roundRect(ctx, gx + gate.w - 40, gy + 4, 34, 13, 3);
+        this.roundRect(ctx, gx + gate.w - 36, gy + 3, 32, 12, 3);
         ctx.fill();
         ctx.fillStyle = '#fde047';
-        ctx.font = `900 8px ${FONT_MONO}`;
-        ctx.fillText('MAX', gx + gate.w - 23, gy + 11);
+        ctx.font = `900 7.5px ${FONT_MONO}`;
+        ctx.fillText('MAX', gx + gate.w - 20, gy + 9.5);
       }
     }
 
@@ -1491,6 +1526,21 @@ export class SynthwaveRenderer {
     ctx.beginPath();
     ctx.ellipse(e.x, e.y + e.radius * 0.58, e.radius * 0.85, e.radius * 0.42, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    // Pulsing melee engagement warning ring when attacking the squad at the Defense Line
+    if (e.engaged) {
+      const atkPulse = (e.attackFlash ?? 0) > 0 ? 1 : 0.45 + 0.35 * Math.sin(time * 14 + e.id);
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 46, 99, ${atkPulse})`;
+      ctx.lineWidth = (e.attackFlash ?? 0) > 0 ? 3.2 : 1.8;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.radius + ((e.attackFlash ?? 0) > 0 ? 7 : 4), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const lungeY = (e.attackFlash ?? 0) > 0 ? 6 : 0;
+    if (lungeY > 0) ctx.translate(0, lungeY);
 
     switch (e.kind) {
       case 'swarm_runner':
