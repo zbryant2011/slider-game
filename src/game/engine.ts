@@ -401,7 +401,10 @@ export class LootLaneEngine {
   // ==================== HUD SNAPSHOT ====================
 
   public getHudSnapshot(): HudSnapshot {
-    const { veteranCount } = this.getSquadBreakdown();
+    const ratio = Math.max(2, Math.round(BALANCE.condensationRatio));
+    const { veteranCount, standardCount, effectiveFirepowerTroopers } = this.getSquadBreakdown();
+    const nextVeteranProgress =
+      this.trooperCount >= BALANCE.trooperHardCap ? 1 : standardCount / ratio;
     const progress = this.boss
       ? 1
       : Math.min(1, this.elapsedSeconds / Math.max(1, BALANCE.zoneDurationSeconds));
@@ -414,6 +417,10 @@ export class LootLaneEngine {
       heroMaxShield: Math.ceil(this.mods.heroMaxShield),
       trooperCount: this.trooperCount,
       veteranCount,
+      packDps: Math.round(this.getEffectivePackDps()),
+      effectiveFirepowerTroopers,
+      nextVeteranProgress,
+      condensationRatio: ratio,
       runScrap: this.runScrap,
       zoneProgress: progress,
       elapsedSeconds: this.elapsedSeconds,
@@ -738,6 +745,21 @@ export class LootLaneEngine {
     return units;
   }
 
+  private getEffectivePackDps(): number {
+    const heroDmg = this.weapon.damage * this.mods.damageMult;
+    const heroFr = this.weapon.fireRate * this.mods.fireRateMult;
+    const totalCrit = this.getTotalCritChance();
+    const critMult = this.getTotalCritMult();
+    const { effectiveFirepowerTroopers } = this.getSquadBreakdown();
+
+    return (
+      effectiveFirepowerTroopers *
+      (heroDmg * BALANCE.trooperDamageMult) *
+      Math.min(11, heroFr * BALANCE.trooperFireRateMult * this.getSquadFireRateMult()) *
+      (1 + Math.min(0.45, totalCrit * 0.45) * (critMult - 1))
+    );
+  }
+
   private getEffectiveTeamDps(): number {
     const w = this.weapon;
     const totalCrit = this.getTotalCritChance();
@@ -751,13 +773,7 @@ export class LootLaneEngine {
     const heroFr = w.fireRate * this.mods.fireRateMult;
     const heroPellets = w.pellets + this.mods.extraPellets;
     const heroDps = heroDmg * heroPellets * heroFr * critFactor;
-
-    const { effectiveFirepowerTroopers } = this.getSquadBreakdown();
-    const trooperDps =
-      effectiveFirepowerTroopers *
-      (heroDmg * BALANCE.trooperDamageMult) *
-      (heroFr * BALANCE.trooperFireRateMult * this.getSquadFireRateMult()) *
-      (1 + Math.min(0.45, totalCrit * 0.45) * (critMult - 1));
+    const trooperDps = this.getEffectivePackDps();
 
     let wingmanDps = 0;
     for (const wm of this.wingmen) {
@@ -775,10 +791,41 @@ export class LootLaneEngine {
   }
 
   private setTrooperCount(next: number): void {
+    const prevVets = this.getSquadBreakdown().veteranCount;
     const clamped = Math.max(0, Math.min(BALANCE.trooperHardCap, Math.round(next)));
     this.trooperCount = clamped;
     if (this.trooperCount > this.stats.maxTroopers) {
       this.stats.maxTroopers = this.trooperCount;
+    }
+
+    const newVets = this.getSquadBreakdown().veteranCount;
+    if (newVets > prevVets && this.state === 'playing') {
+      const burstY = PLAYER_Y + 24;
+      this.rings.push({
+        x: this.playerX,
+        y: burstY,
+        radius: 12,
+        maxRadius: 72,
+        color: '#fde047',
+        life: 0.34,
+        maxLife: 0.34,
+      });
+      this.spawnSparks(this.playerX, burstY, '#fde047', 16);
+      this.spawnSparks(this.playerX, burstY, '#ff7b00', 8);
+      this.spawnFloatingText(
+        this.playerX,
+        PLAYER_Y - 14,
+        `★ VETERAN x${newVets}! +15% DMG`,
+        '#fde047',
+        1.22,
+        2
+      );
+      this.addShake(3.2, 0.14);
+      this.audio.playLootPickup('rare');
+      this.callbacks.onLootToast(
+        `★ VETERAN x${newVets} FORMED — +15% DMG & PIERCE!`,
+        '#fde047'
+      );
     }
   }
 
@@ -1066,41 +1113,78 @@ export class LootLaneEngine {
     const units = this.getTrooperDisplayUnits();
     if (units.length === 0) return;
 
-    const { effectiveFirepowerTroopers } = this.getSquadBreakdown();
-    const maxStreams = Math.min(units.length, 6);
-    const firepowerPerStream = effectiveFirepowerTroopers / maxStreams;
+    const ratio = Math.max(2, Math.round(BALANCE.condensationRatio));
+    const { veteranCount, standardCount } = this.getSquadBreakdown();
+    const vetUnits = units.filter((u) => u.isVeteran);
+    const stdUnits = units.filter((u) => !u.isVeteran);
     const perTrooperBaseDmg = this.weapon.damage * this.mods.damageMult * BALANCE.trooperDamageMult;
 
-    for (let s = 0; s < maxStreams; s++) {
+    const spawnPackBolt = (
+      x: number,
+      y: number,
+      angle: number,
+      firepower: number,
+      isVeteran: boolean
+    ): void => {
       const b = this.acquireBullet();
-      if (!b) break;
+      if (!b) return;
 
-      const uIdx = Math.floor((s * units.length) / maxStreams);
-      const u = units[uIdx];
       const critTier = this.rollCritTier(-0.22); // Troopers crit slightly less than Hero so Hero crits shine
-      const streamDmg = this.computeCritDamage(perTrooperBaseDmg * firepowerPerStream, critTier);
-      const spread = (Math.random() - 0.5) * 0.07;
+      const streamDmg = this.computeCritDamage(perTrooperBaseDmg * firepower, critTier);
+      const powerBoost = Math.min(isVeteran ? 1.65 : 1.45, 1 + Math.log2(Math.max(1, firepower)) * 0.16);
+      const speed = isVeteran ? 820 : 780;
 
-      b.source = u.isVeteran ? 'veteran' : 'trooper';
+      b.source = isVeteran ? 'veteran' : 'trooper';
       b.archetype = 'pulse_repeater';
       b.rarity = this.weapon.rarity;
-      b.x = u.x;
-      b.y = u.y - 14;
-      b.vx = Math.sin(spread) * 780;
-      b.vy = -Math.cos(spread) * 780;
+      b.x = x;
+      b.y = y - 14;
+      b.vx = Math.sin(angle) * speed;
+      b.vy = -Math.cos(angle) * speed;
       b.damage = streamDmg;
       b.critTier = critTier;
-      b.pierceLeft = u.isVeteran ? 1 : 0;
+      b.pierceLeft = isVeteran ? 1 : 0;
       b.piercesShields = false;
       b.blastRadius = 0;
-      b.gateFlipMult = this.mods.gateFlipMult * (u.isVeteran ? 1.15 : 1);
+      b.gateFlipMult = this.mods.gateFlipMult * (isVeteran ? 1.15 : 1);
       b.vaultBreakerMult = this.mods.vaultBreakerMult;
       b.knockback = 0;
-      b.color = u.isVeteran ? '#facc15' : '#67e8f9';
-      b.width = u.isVeteran ? 3.2 : 2.1;
-      b.length = u.isVeteran ? 14 : 10;
+      b.color = isVeteran ? '#facc15' : '#67e8f9';
+      b.width = (isVeteran ? 3.2 : 2.2) * powerBoost;
+      b.length = (isVeteran ? 14 : 10.5) * (0.92 + powerBoost * 0.18);
       b.life = 1.25;
       b.legendaryHook = null;
+    };
+
+    // Veterans fire fanned golden piercing salvos (3 bolts for 1 Vet, up to 6 for 2+ Vets)
+    // so condensing 10 troopers always feels like an explosive visual upgrade.
+    if (vetUnits.length > 0 && veteranCount > 0) {
+      const vetStreams = Math.min(vetUnits.length * 3, 6);
+      const totalVetFirepower = veteranCount * ratio * BALANCE.veteranDamageBonus;
+      const fpPerVetStream = totalVetFirepower / vetStreams;
+
+      for (let s = 0; s < vetStreams; s++) {
+        const u = vetUnits[s % vetUnits.length];
+        const fanPos = vetStreams > 1 ? s / (vetStreams - 1) - 0.5 : 0;
+        const jitter = (Math.random() - 0.5) * 0.03;
+        const angle = fanPos * 0.16 + jitter;
+        const offsetX = fanPos * (vetUnits.length === 1 ? 18 : 8);
+        spawnPackBolt(u.x + offsetX, u.y, angle, fpPerVetStream, true);
+      }
+    }
+
+    // Standard troopers add cyan support streams alongside any Veterans
+    if (stdUnits.length > 0 && standardCount > 0) {
+      const maxStd = vetUnits.length > 0 ? 4 : 6;
+      const stdStreams = Math.min(stdUnits.length, maxStd);
+      const fpPerStdStream = standardCount / stdStreams;
+
+      for (let s = 0; s < stdStreams; s++) {
+        const uIdx = Math.floor((s * stdUnits.length) / stdStreams);
+        const u = stdUnits[uIdx];
+        const spread = (Math.random() - 0.5) * 0.07;
+        spawnPackBolt(u.x, u.y, spread, fpPerStdStream, false);
+      }
     }
   }
 

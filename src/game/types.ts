@@ -453,6 +453,10 @@ export interface HudSnapshot {
   heroMaxShield: number;
   trooperCount: number;
   veteranCount: number;
+  packDps: number;
+  effectiveFirepowerTroopers: number;
+  nextVeteranProgress: number; // 0..1 progress toward next Veteran condensation
+  condensationRatio: number;
   runScrap: number;
   zoneProgress: number; // 0..1
   elapsedSeconds: number;

@@ -99,7 +99,10 @@ function boot(): void {
   const weaponCrit = getEl<HTMLElement>('weapon-crit');
   const weaponTier = getEl<HTMLElement>('weapon-tier');
   const weaponAffixes = getEl<HTMLElement>('weapon-affixes');
+  const squadChip = getEl<HTMLElement>('squad-chip');
   const squadVal = getEl<HTMLElement>('squad-val');
+  const squadDps = getEl<HTMLElement>('squad-dps');
+  const squadVetFill = getEl<HTMLElement>('squad-vet-fill');
   const veteranBadge = getEl<HTMLElement>('veteran-badge');
 
   // Toast & overlays
@@ -165,6 +168,21 @@ function boot(): void {
   let selectedDebugRarity: Rarity = 'rare';
   let lastWeaponAffixKey = '';
   let lastSlotsKey = '';
+  let lastTrooperCount = BALANCE.startingTroopers;
+  let lastVeteranCount = 0;
+
+  function formatCompactDps(dps: number): string {
+    const rounded = Math.max(0, Math.round(dps));
+    if (rounded >= 10000) return `+${(rounded / 1000).toFixed(1)}K DPS`;
+    if (rounded >= 1000) return `+${(rounded / 1000).toFixed(2).replace(/\.00$/, '')}K DPS`;
+    return `+${rounded} DPS`;
+  }
+
+  function triggerChipPulse(cls: 'is-gain' | 'is-vet-burst'): void {
+    squadChip.classList.remove('is-gain', 'is-vet-burst');
+    void squadChip.offsetWidth;
+    squadChip.classList.add(cls);
+  }
 
   function refreshBestStrip(): void {
     const best = readBest();
@@ -326,14 +344,31 @@ function boot(): void {
       weaponAffixes.innerHTML = chips.join('');
     }
 
-    // Trooper Pack & Veteran indicator
+    // Trooper Pack, Pack DPS & Veteran progression indicator
     squadVal.textContent = `x${hud.trooperCount}`;
+    squadDps.textContent = formatCompactDps(hud.packDps);
+    squadVetFill.style.width = `${Math.round(Math.max(0, Math.min(1, hud.nextVeteranProgress)) * 100)}%`;
+
+    const packTier =
+      hud.trooperCount >= 40 ? '3' : hud.trooperCount >= 20 ? '2' : hud.trooperCount >= 10 ? '1' : '0';
+    squadChip.dataset.tier = packTier;
+
     if (hud.veteranCount > 0) {
       veteranBadge.textContent = `★${hud.veteranCount}`;
       veteranBadge.classList.remove('hidden');
     } else {
       veteranBadge.classList.add('hidden');
     }
+
+    if (hud.state === 'playing') {
+      if (hud.veteranCount > lastVeteranCount) {
+        triggerChipPulse('is-vet-burst');
+      } else if (hud.trooperCount > lastTrooperCount) {
+        triggerChipPulse('is-gain');
+      }
+    }
+    lastTrooperCount = hud.trooperCount;
+    lastVeteranCount = hud.veteranCount;
   }
 
   function showDraftModal(sourceLabel: string, options: DraftOption[]): void {
@@ -509,6 +544,9 @@ function boot(): void {
     overlayDraft.classList.add('hidden');
     hudTop.classList.remove('hidden');
     hudBottom.classList.remove('hidden');
+    lastTrooperCount = BALANCE.startingTroopers;
+    lastVeteranCount = 0;
+    squadChip.classList.remove('is-gain', 'is-vet-burst');
     engine.startNewRun();
   }
 
@@ -518,10 +556,13 @@ function boot(): void {
     engine.setPaused(true);
     const hud = engine.getHudSnapshot();
     const critPct = Math.round(hud.critChanceTotal * 100);
+    const effPwr =
+      hud.veteranCount > 0 ? ` · ${hud.effectiveFirepowerTroopers.toFixed(1)} PWR` : '';
     pauseStats.innerHTML = `
       <div>PHASE: <strong>${escapeHtml(hud.phaseLabel)}</strong> (${formatTime(hud.elapsedSeconds)})</div>
-      <div>TROOPERS: <strong>x${hud.trooperCount}</strong>${hud.veteranCount > 0 ? ` (★${hud.veteranCount} Vet)` : ''} &nbsp;|&nbsp; SCRAP: <strong>⚙ ${Math.floor(hud.runScrap)}</strong></div>
-      <div>DPS: <strong>${Math.round(hud.effectiveDps).toLocaleString()}</strong> &nbsp;|&nbsp; CRIT: <strong>${critPct}%</strong></div>
+      <div>PACK: <strong>x${hud.trooperCount}</strong>${hud.veteranCount > 0 ? ` (★${hud.veteranCount} Vet${effPwr})` : ''}</div>
+      <div>TEAM DPS: <strong>${Math.round(hud.effectiveDps).toLocaleString()}</strong> (PACK: <strong>+${Math.round(hud.packDps).toLocaleString()}</strong>)</div>
+      <div>CRIT: <strong>${critPct}%</strong> &nbsp;|&nbsp; SCRAP: <strong>⚙ ${Math.floor(hud.runScrap)}</strong></div>
       <div>SHD: <strong>${Math.ceil(hud.heroShield)}/${Math.round(hud.heroMaxShield)}</strong> &nbsp;|&nbsp; HP: <strong>${Math.ceil(hud.heroHp)}/${Math.round(hud.heroMaxHp)}</strong></div>
     `;
     overlayPause.classList.remove('hidden');
