@@ -14,7 +14,7 @@
 ## 1. Epic Goal
 
 Deepen the polished Phase 2 roguelite foundation (`Loot Lane` — TypeScript + Canvas PWA) across **4 playable milestones (`G → J`)** and **12 incremental stories (`P3-1` – `P3-12`)**:
-1. **Milestone G — Elements, Combos & Fixed Manufacturers (`P3-1` – `P3-3`):** Ship `Cryo`, `Shock`, `Plasma`, and `Corrosive` + the 4 Signature Combos (`Superconduct`, `Meltdown`, `Thermal Shatter`, `Acid Arc`), multi-source painting (Weapons, Class Slots, Elemental Barrels), and the 6 fixed Weapon Manufacturers (`HYPER-WAVE`, `VLADO-FLUX`, `ATLAS-VOLT`, `TORGUE-SYNTH`, `TRON-WAVE`, `TESLA-SYNC`).
+1. **Milestone G — Elements, Combos & Fixed Manufacturers (`P3-1` – `P3-3`):** Ship `Cryo`, `Shock`, `Plasma`, and `Corrosive` + the 4 Signature Combos (`Superconduct`, `Meltdown`, `Thermal Shatter`, `Acid Arc`), multi-source painting (Weapons, Class Slots, Elemental Barrels), and the 6 fixed Weapon Manufacturers (`KESTREL`, `REDLINE`, `MERIDIAN`, `CALDERA`, `PARALLAX`, `FARADAY`).
 2. **Milestone H — Glitched Gear, Reactive Buildcraft & Build/Career Dossier (`P3-4` – `P3-6`):** Introduce **Glitch Crimson** cursed weapons/augments (Auto-Scrap immune), 12 reactive trigger-based Passive Augments, 6 Boss Relics, Chop Shop/Service Bay Elemental Infusion & Black-Market slots, and the **Unified Build & Career Dossier** (mid-run live Inspector + between-runs Run History, Career Stats & Field Codex).
 3. **Milestone I — 3-Act Biome Campaign & Unique Sector Bosses (`P3-7` – `P3-9`):** Transform the single 10-row sector into **3 Acts × 8 Rows (`24 Stops`, ~15–18 min full run)**: *Act 1: Neon Skyway* (*Outrun War-Rig Mk-IV*) → *Act 2: Orbital Causeway* (*Aegis Orbital Carrier*) → *Act 3: The Solar Vault (Dyson Horizon)* (*HELIOS-ZERO: THE VAULT SOVEREIGN*), plus Campaign Victory climax & **Endless Overdrive (Act 4+)**.
 4. **Milestone J — Deep Meta: 6 Runners, Overdrive Heat, Contracts & Dev Tools (`P3-10` – `P3-12`):** Add 3 new Starting Runners (covering every archetype), build-agency Garage upgrades, **Overdrive Heat (`0→10`)** Ascension ladder, **18 Milestone Contracts / Feats**, and full Phase 3 `DEV` drawer + `430×932` portrait verification.
@@ -72,15 +72,16 @@ Deepen the polished Phase 2 roguelite foundation (`Loot Lane` — TypeScript + C
 
 - **Scope:**
   - **Manufacturer Config (`src/game/config/weapons.ts`, `src/game/types.ts`):**
-    - Add `ManufacturerId` (`'hyper_wave' | 'vlado_flux' | 'atlas_volt' | 'torgue_synth' | 'tron_wave' | 'tesla_sync'`) pinned 1:1 to the 6 archetypes in `WEAPON_ARCHETYPES`.
-    - Add `MANUFACTURER_TABLE` storing name, short code (`HW`, `VF`, `AV`, `TS`, `TW`, `TSY`), accent color, trait name, and concise tooltip.
+    - Add `ManufacturerId` (`'kestrel' | 'redline' | 'meridian' | 'caldera' | 'parallax' | 'faraday'`) pinned 1:1 to the 6 archetypes in `WEAPON_ARCHETYPES`.
+    - Add `MANUFACTURER_TABLE` storing name, short code (`KST`, `RDL`, `MRD`, `CLD`, `PLX`, `FRD`), accent color, trait name, and concise tooltip.
+    - Refresh weapon display prefixes in `src/game/config/weapons.ts` to match the 6 new brands cleanly.
   - **Chassis Trait Simulation (`src/game/engine.ts`, `src/game/loot.ts`):**
-    - `HYPER-WAVE` (*Overdrive Spool*): sustained firing in same lane ramps up to `+24% ROF` over `2.0s`, decaying on sharp cuts.
-    - `VLADO-FLUX` (*Point-Blank Flak*): up to `+30%` damage vs. targets at `y > 380`.
-    - `ATLAS-VOLT` (*Smart-Lock Execution*): up to 3 stacks (`+30%` Crit Damage) on consecutive hits against the same target (plus subtle cyan lock pip).
-    - `TORGUE-SYNTH` (*Chain Detonator*): blast kills trigger a single-depth `40%` dmg / `46px` secondary micro-detonation + `+20%` knockback.
-    - `TRON-WAVE` (*Kinetic Bank*): `+25%` damage per guardrail bounce (up to 3 stacks) + brighter disc trails.
-    - `TESLA-SYNC` (*Elemental Conduit*): guaranteed `Shock` default, `+1` max chain jump, `+35%` status potency, `+20%` Combo burst damage.
+    - `KESTREL` (*Overdrive Spool*): sustained firing in same lane ramps up to `+24% ROF` over `2.0s`, decaying on sharp cuts.
+    - `REDLINE` (*Point-Blank Flak*): up to `+30%` damage vs. targets at `y > 380`.
+    - `MERIDIAN` (*Smart-Lock Execution*): up to 3 stacks (`+30%` Crit Damage) on consecutive hits against the same target (plus subtle cyan lock pip).
+    - `CALDERA` (*Chain Detonator*): blast kills trigger a single-depth `40%` dmg / `46px` secondary micro-detonation + `+20%` knockback.
+    - `PARALLAX` (*Kinetic Bank*): `+25%` damage per guardrail bounce (up to 3 stacks) + brighter disc trails.
+    - `FARADAY` (*Elemental Conduit*): guaranteed `Shock` default, `+1` max chain jump, `+35%` status potency, `+20%` Combo burst damage.
   - **UI Stamps (`src/game/renderer.ts`, `src/main.ts`):**
     - Display manufacturer badge on weapon cards, HUD weapon pill, and subtle spool/lock indicator in-world (no HUD bloat).
 - **Acceptance Criteria:**

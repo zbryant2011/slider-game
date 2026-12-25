@@ -8,7 +8,7 @@
 
 ### Summary of Locked Decisions
 - **Elemental Damage System:** Shipped with all 4 core statuses (`Cryo`, `Shock`, `Plasma`, `Corrosive`) + **4 Signature Combos** (`Superconduct`, `Meltdown`, `Thermal Shatter`, `Acid Arc`), `0.9s` per-target combo ICD, non-cancelling coexistence, and multi-source painting (Weapons, innate Class Slots, Elemental Barrels, and Infusion).
-- **Weapon Manufacturers:** **1 fixed Manufacturer chassis per archetype** (6 total: `HYPER-WAVE`, `VLADO-FLUX`, `ATLAS-VOLT`, `TORGUE-SYNTH`, `TRON-WAVE`, `TESLA-SYNC`), each granting a distinct mechanical trait.
+- **Weapon Manufacturers:** **1 fixed Manufacturer chassis per archetype** (6 total: `KESTREL`, `REDLINE`, `MERIDIAN`, `CALDERA`, `PARALLAX`, `FARADAY`), each granting a distinct mechanical trait.
 - **Glitched / Cursed Loot Tier:** `Glitch Crimson` tier with 8 build-warping Weapon Quirks, 6 Glitched Passive Augments, and strict **Auto-Scrap immunity**.
 - **Reactive Buildcraft & Unified Dossier:** 12 new trigger-based Passive Augments (22 total), 6 new Boss Relics (12 total), Service Bay/Chop Shop Elemental Infusion & Black-Market slot, plus a shared **Build & Career Dossier** usable both **mid-run** (live Inspector + Combo Matrix) and **between runs** (Run History archive with full snapshots, Career Stats, per-Runner Heat records & Field Codex).
 - **3-Act Biome Campaign (`3 × 8 Rows = 24 Stops`):** *Act 1: Neon Skyway* (*Outrun War-Rig Mk-IV*) → *Act 2: Orbital Causeway* (*Aegis Orbital Carrier*) → *Act 3: The Solar Vault / Dyson Horizon* (*HELIOS-ZERO: THE VAULT SOVEREIGN*), plus true Campaign Victory climax & Endless Overdrive (`Act 4+`).

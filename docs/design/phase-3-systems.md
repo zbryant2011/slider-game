@@ -88,19 +88,19 @@ Because mobile play equips **one primary Hero weapon** at a time, players should
 
 ## 2. Fixed Weapon Manufacturers (6 Archetype Chassis Traits)
 
-Every weapon archetype carries **1 fixed sci-fi manufacturer chassis** (matching the prefix flavor already established in `src/game/config/weapons.ts`). Each manufacturer grants a **signature mechanical passive** that changes how you position, aim, and allocate bullets—making sidegrades genuinely exciting.
+Every weapon archetype carries **1 fixed sci-fi manufacturer chassis** (replacing generic hyphenated prefixes with crisp, memorable industrial hardware brands when Milestone G ships). Each manufacturer grants a **signature mechanical passive** that changes how you position, aim, and allocate bullets—making sidegrades genuinely exciting.
 
 | Archetype | Manufacturer | Badge / Accent | Signature Chassis Trait | Mechanical Effect |
 | :--- | :--- | :--- | :--- | :--- |
-| **Pulse Repeater** | **HYPER-WAVE** | `#22d3ee` · `HW` | **Overdrive Spool** | Sustained firing in the same lane ramps fire rate up to **+24% ROF** over `2.0s` (decaying gently on sharp lane cuts). Rewards committing to Flip-Gates & bosses. |
-| **Prism Scattergun** | **VLADO-FLUX** | `#f472b6` · `VF` | **Point-Blank Flak** | Pellets deal up to **+30% bonus damage** to targets in the closer half of the highway (`y > 380`). Rewards aggressive close-range horde clearing & dug-in mob sweeps. |
-| **Volt Rail-Lance** | **ATLAS-VOLT** | `#38bdf8` · `AV` | **Smart-Lock Execution** | Consecutive hits on the same target (or piercing through frontliners) build **+10% Lock bonus** per stack (max `3` = **+30% Crit Damage** + faint cyan reticle lock). Excels vs. Boss Cores & Vault Crates. |
-| **Gyro-Rocket Pod** | **TORGUE-SYNTH** | `#fb923c` · `TS` | **Chain Detonator** | Kills caused by Gyro blasts trigger a **secondary micro-detonation** (`40%` blast damage, `46px` radius; max 1 chain depth to protect FPS). Also deals `+20%` knockback pulse. |
-| **Ricochet Disc Launcher** | **TRON-WAVE** | `#00f0ff` · `TW` | **Kinetic Bank** | Every guardrail bounce amps that disc's damage by **+25%** (compounding per bounce up to `3` stacks) and extends disc glow trail. Rewards angled cross-lane bank shots. |
-| **Arc Coil** | **TESLA-SYNC** | `#a855f7` · `TSY` | **Elemental Conduit** | Guarantees innate **Shock** (even at Common), **+1 max chain jump**, and **+35% Elemental status potency** & **+20% Combo burst damage**. Built to anchor elemental combo rigs. |
+| **Pulse Repeater** | **KESTREL** | `#22d3ee` · `KST` | **Overdrive Spool** | Sustained firing in the same lane ramps fire rate up to **+24% ROF** over `2.0s` (decaying gently on sharp lane cuts). Rewards committing to Flip-Gates & bosses. |
+| **Prism Scattergun** | **REDLINE** | `#f472b6` · `RDL` | **Point-Blank Flak** | Pellets deal up to **+30% bonus damage** to targets in the closer half of the highway (`y > 380`). Rewards aggressive close-range horde clearing & dug-in mob sweeps. |
+| **Volt Rail-Lance** | **MERIDIAN** | `#38bdf8` · `MRD` | **Smart-Lock Execution** | Consecutive hits on the same target (or piercing through frontliners) build **+10% Lock bonus** per stack (max `3` = **+30% Crit Damage** + faint cyan reticle lock). Excels vs. Boss Cores & Vault Crates. |
+| **Gyro-Rocket Pod** | **CALDERA** | `#fb923c` · `CLD` | **Chain Detonator** | Kills caused by Gyro blasts trigger a **secondary micro-detonation** (`40%` blast damage, `46px` radius; max 1 chain depth to protect FPS). Also deals `+20%` knockback pulse. |
+| **Ricochet Disc Launcher** | **PARALLAX** | `#00f0ff` · `PLX` | **Kinetic Bank** | Every guardrail bounce amps that disc's damage by **+25%** (compounding per bounce up to `3` stacks) and extends disc glow trail. Rewards angled cross-lane bank shots. |
+| **Arc Coil** | **FARADAY** | `#a855f7` · `FRD` | **Elemental Conduit** | Guarantees innate **Shock** (even at Common), **+1 max chain jump**, and **+35% Elemental status potency** & **+20% Combo burst damage**. Built to anchor elemental combo rigs. |
 
 **UI Surfacing:**
-- Manufacturer badge renders as a compact pill (`HYPER-WAVE · HW`) on the **HUD Weapon Bar**, **Synth-Terminal Cards**, **Chop Shop Offers**, and the **Build & Career Dossier**.
+- Manufacturer badge renders as a compact pill (`KESTREL · KST`) on the **HUD Weapon Bar**, **Synth-Terminal Cards**, **Chop Shop Offers**, and the **Build & Career Dossier**.
 - Instant lane drop beams display: `[RARITY] [SHORT NAME] · [ELEM ICON] · [TAG]`, staying readable in under half a second on mobile portrait.
 - Manufacturer trait math stays centralized in `src/game/config/weapons.ts` and feeds `computeWeaponDps()` conservatively (avoiding fake DPS inflation over raw upgrades).
 
@@ -282,12 +282,12 @@ Meta-progression unlocks **more ways to play and shape builds** rather than infl
 
 | Runner | Status | Starter Weapon (Maker) | Starting Unit / Passive Trait | HP / Shield | Accent |
 | :--- | :--- | :--- | :--- | :---: | :--- |
-| **Street Runner** | Unlocked | Pulse Repeater (`HYPER-WAVE`) | `+1 Base Trooper`, `+10% Gate Flip` | `100 / 60` | `#22d3ee` |
-| **Highway Breacher** | Unlock (`80 Cores`) | Prism Scattergun (`VLADO-FLUX`) | **Vanguard Bruiser Lv.1** (Cryo!) | `110 / 45` | `#f472b6` |
-| **Overdrive Sniper** | Unlock (`95 Cores`) | Volt Rail-Lance (`ATLAS-VOLT`) | **Lock-On Sniper Drone Lv.1**, `+5% Crit` | `90 / 60` | `#a855f7` |
-| **Demolition Specialist** | Unlock (`120 Cores`) | Gyro-Rocket Pod (`TORGUE-SYNTH`) | **Breacher Mech Lv.1** (Corrosive!), `+15% Blast Radius` | `115 / 50` | `#fb923c` |
-| **Vector Drifter** | Unlock (`135 Cores`) | Ricochet Disc (`TRON-WAVE`) | **Gate-Hacker Drone Lv.1**, `+10% Move/Bank Speed`, `+1 Base Trooper` | `95 / 65` | `#00f0ff` |
-| **Voltaic Architect** | Unlock (`150 Cores`) | Arc Coil (`TESLA-SYNC`, innate Shock) | **Tesla Sentinel Lv.1** (Shock!), `+20% Elemental Combo Damage` | `95 / 65` | `#7dff2b` |
+| **Street Runner** | Unlocked | Pulse Repeater (`KESTREL`) | `+1 Base Trooper`, `+10% Gate Flip` | `100 / 60` | `#22d3ee` |
+| **Highway Breacher** | Unlock (`80 Cores`) | Prism Scattergun (`REDLINE`) | **Vanguard Bruiser Lv.1** (Cryo!) | `110 / 45` | `#f472b6` |
+| **Overdrive Sniper** | Unlock (`95 Cores`) | Volt Rail-Lance (`MERIDIAN`) | **Lock-On Sniper Drone Lv.1**, `+5% Crit` | `90 / 60` | `#a855f7` |
+| **Demolition Specialist** | Unlock (`120 Cores`) | Gyro-Rocket Pod (`CALDERA`) | **Breacher Mech Lv.1** (Corrosive!), `+15% Blast Radius` | `115 / 50` | `#fb923c` |
+| **Vector Drifter** | Unlock (`135 Cores`) | Ricochet Disc (`PARALLAX`) | **Gate-Hacker Drone Lv.1**, `+10% Move/Bank Speed`, `+1 Base Trooper` | `95 / 65` | `#00f0ff` |
+| **Voltaic Architect** | Unlock (`150 Cores`) | Arc Coil (`FARADAY`, innate Shock) | **Tesla Sentinel Lv.1** (Shock!), `+20% Elemental Combo Damage` | `95 / 65` | `#7dff2b` |
 
 *Visual Polish:* Each Runner card in the Garage displays a **Heat Clear Crown (`H0–H10`)**, starter element/combo synergy hint, and lifetime win/best Act stats.
 
