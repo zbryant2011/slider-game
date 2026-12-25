@@ -1564,6 +1564,33 @@ export class SynthwaveRenderer {
         ctx.fill();
         break;
       }
+      case 'ricochet_disc': {
+        // Spinning glowing Outrun disc ring icon
+        ctx.strokeStyle = accentColor;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, 4.2, -0.8, 1.0);
+        ctx.stroke();
+        break;
+      }
+      case 'arc_coil': {
+        // Tesla arc coil lightning icon
+        ctx.fillRect(-8, -3.5, 7, 7);
+        ctx.strokeStyle = accentColor;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-1, 0);
+        ctx.lineTo(3, -5);
+        ctx.lineTo(5, 1);
+        ctx.lineTo(9, -3);
+        ctx.stroke();
+        break;
+      }
     }
     ctx.restore();
   }
@@ -2789,6 +2816,26 @@ export class SynthwaveRenderer {
       ctx.stroke();
       ctx.fillStyle = weaponCfg.projectileColor;
       ctx.fillRect(-5, -23, 10, 3);
+    } else if (state.weapon.archetype === 'ricochet_disc') {
+      ctx.fillRect(-6, -22, 12, 7);
+      ctx.stroke();
+      ctx.strokeStyle = weaponCfg.projectileColor;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, -25, 5.5, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (state.weapon.archetype === 'arc_coil') {
+      ctx.fillRect(-3.5, -28, 7, 14);
+      ctx.stroke();
+      ctx.strokeStyle = weaponCfg.projectileColor;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, -28, 4.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#00f0ff';
+      ctx.beginPath();
+      ctx.arc(0, -28, 2.2, 0, Math.PI * 2);
+      ctx.fill();
     } else {
       ctx.fillRect(-5, -26, 3.2, 13);
       ctx.fillRect(1.8, -26, 3.2, 13);
@@ -3178,6 +3225,62 @@ export class SynthwaveRenderer {
 
           ctx.fillStyle = '#fef08a';
           ctx.fillRect(-w * 0.25, -l * 0.18, w * 0.5, l * 0.28);
+          break;
+        }
+
+        case 'ricochet_disc': {
+          // Spinning Outrun glowing Tron-style ring disc
+          const r = Math.max(6.5, b.width * 0.95);
+          ctx.rotate(time * 16 + b.x * 0.05);
+          ctx.fillStyle = this.hexToRgba(color, 0.28);
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 1.45, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 3.2;
+          ctx.beginPath();
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = '#0c0820';
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 0.56, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 0.82, -0.7, 0.9);
+          ctx.stroke();
+          break;
+        }
+
+        case 'arc_coil': {
+          // High-velocity crackling voltaic orb with jagged electric tail
+          const r = Math.max(4.2, b.width * 0.82);
+          ctx.strokeStyle = '#00f0ff';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(0, r * 0.4);
+          ctx.lineTo(Math.sin(time * 60 + b.y) * 5, r * 1.8);
+          ctx.lineTo(Math.cos(time * 55 + b.x) * -4, r * 3.1);
+          ctx.stroke();
+
+          ctx.fillStyle = this.hexToRgba(color, 0.45);
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 1.65, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 0.48, 0, Math.PI * 2);
+          ctx.fill();
           break;
         }
       }

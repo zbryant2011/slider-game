@@ -18,6 +18,7 @@ import type {
 } from './types';
 import {
   AFFIX_POOL,
+  CORE_WEAPON_ARCHETYPES,
   CURATED_CARD_FLOOR_BY_DEPTH,
   CURATED_UPGRADE_FLOOR_CAP,
   DEPTH_BAND_BOUNDS,
@@ -30,7 +31,6 @@ import {
   MIN_MAP_DEPTH,
   RARITY_ORDER,
   RARITY_TABLE,
-  WEAPON_ARCHETYPE_LIST,
   WEAPON_ARCHETYPES,
 } from './config/weapons';
 import type { AffixConfig } from './config/weapons';
@@ -45,11 +45,24 @@ import {
 
 export { RARITY_ORDER, RARITY_TABLE } from './config/weapons';
 
+let weaponPoolResolver: () => WeaponArchetypeId[] = () => CORE_WEAPON_ARCHETYPES;
+
+/** Configures the active weapon drop pool (driven by Neon Garage unlocks / DEV override). */
+export function setWeaponPoolResolver(fn: () => WeaponArchetypeId[]): void {
+  weaponPoolResolver = fn;
+}
+
+export function getActiveWeaponPool(): WeaponArchetypeId[] {
+  const pool = weaponPoolResolver();
+  return pool.length > 0 ? pool : CORE_WEAPON_ARCHETYPES;
+}
+
 export interface GenerateWeaponOptions {
   /** Stat scaling only (level/damage/salvage). Rarity is driven by depth/sector/source. */
   powerLevel?: number;
   forcedRarity?: Rarity;
   forcedArchetype?: WeaponArchetypeId;
+  allowedArchetypes?: WeaponArchetypeId[];
   minRarity?: Rarity;
   lootLuckBonus?: number;
   depth?: number; // map depth 1..10 (default 1)
@@ -76,6 +89,8 @@ const ARCHETYPE_BASE_BADGES: Record<WeaponArchetypeId, [string, string]> = {
   prism_scattergun: ['WIDE CONE', 'SWARM'],
   volt_rail_lance: ['SHIELD-PIERCE', 'HI-CRIT'],
   gyro_rocket_pod: ['AOE BLAST', '+VAULT'],
+  ricochet_disc: ['RICOCHET', 'CROSS-LANE'],
+  arc_coil: ['CHAIN-ARC', 'VOLTAIC'],
 };
 
 const LEGENDARY_HOOK_BADGES: Record<LegendaryHookId, string> = {
@@ -83,6 +98,8 @@ const LEGENDARY_HOOK_BADGES: Record<LegendaryHookId, string> = {
   prism_nova_burst: 'NOVA WAVE',
   rail_hyper_overcharge: 'OVERCHARGE',
   gyro_cluster_mini: 'CLUSTER',
+  disc_bounce_split: 'TRON PRISM',
+  arc_overload_burst: 'HYPERDRIVE',
 };
 
 let weaponUid = 1;
@@ -339,16 +356,14 @@ export function computeWeaponDps(w: Weapon): number {
   return Math.round(w.damage * w.pellets * w.fireRate * critFactor * utilityBonus);
 }
 
-/**
- * Creates the balanced starter Common Pulse Repeater (0 affixes).
- */
-export function createStarterWeapon(): Weapon {
-  const cfg = WEAPON_ARCHETYPES.pulse_repeater;
+/** Creates a balanced Common Lv.1 starter weapon (0 affixes) for any archetype. */
+export function createStarterWeaponForArchetype(archetype: WeaponArchetypeId): Weapon {
+  const cfg = WEAPON_ARCHETYPES[archetype];
   const weapon: Weapon = {
     id: `w-${weaponUid++}`,
     name: cfg.displayName,
     shortName: cfg.shortName,
-    archetype: 'pulse_repeater',
+    archetype,
     rarity: 'common',
     level: 1,
     damage: cfg.baseDamage,
@@ -367,7 +382,7 @@ export function createStarterWeapon(): Weapon {
     lootLuckBonus: 0,
     scrapGainBonus: 0,
     affixes: [],
-    tagBadges: ['TWIN-BOLT', '+GATE'],
+    tagBadges: [...ARCHETYPE_BASE_BADGES[archetype]],
     legendaryHook: null,
     legendaryLabel: null,
     dps: 0,
@@ -375,6 +390,13 @@ export function createStarterWeapon(): Weapon {
   };
   weapon.dps = computeWeaponDps(weapon);
   return weapon;
+}
+
+/**
+ * Creates the balanced starter Common Pulse Repeater (0 affixes).
+ */
+export function createStarterWeapon(): Weapon {
+  return createStarterWeaponForArchetype('pulse_repeater');
 }
 
 function applyAffixToWeapon(weapon: Weapon, affixCfg: AffixConfig, value: number): void {
@@ -493,7 +515,8 @@ export function generateWeapon(options?: GenerateWeaponOptions): Weapon {
       { depth, sector, source, lootLuck: lootLuckBonus, minRarity: options?.minRarity },
       options?.lootGuard
     );
-  const archetypeId = options?.forcedArchetype ?? pick(WEAPON_ARCHETYPE_LIST);
+  const pool = options?.allowedArchetypes ?? getActiveWeaponPool();
+  const archetypeId = options?.forcedArchetype ?? pick(pool);
 
   const cfg = WEAPON_ARCHETYPES[archetypeId];
   const meta = RARITY_TABLE[rarity];
@@ -777,7 +800,7 @@ function generateCuratedWeaponCard(ctx: SynthDraftContext): DraftOption {
   const sector = Math.max(1, ctx.sector ?? 1);
   const band = getDepthBand(depth, sector);
   const source: DropSource = ctx.source ?? 'standard';
-  const otherArchetypes = WEAPON_ARCHETYPE_LIST.filter((a) => a !== ctx.currentWeapon.archetype);
+  const otherArchetypes = getActiveWeaponPool().filter((a) => a !== ctx.currentWeapon.archetype);
   const currentRarityIdx = RARITY_ORDER.indexOf(ctx.currentWeapon.rarity);
 
   // Prefer a fresh archetype (~80%) or push rarity higher on same archetype

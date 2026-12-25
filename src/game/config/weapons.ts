@@ -205,13 +205,75 @@ export const WEAPON_ARCHETYPES: Record<WeaponArchetypeId, WeaponArchetypeConfig>
     legendaryName: 'HYDRA GYRO-SWARM',
     legendaryLabel: 'Impacts release 3 homing mini-rockets',
   },
+  ricochet_disc: {
+    id: 'ricochet_disc',
+    displayName: 'Ricochet Disc Launcher',
+    shortName: 'DISC',
+    roleTag: 'Guardrail Ricochet · Cross-Lane',
+    prefixes: ['Tron-Wave', 'Vector', 'Neon-Arc', 'Prism'],
+    models: ['Ricochet Disc', 'Gyro Disc', 'Banked Disc'],
+    baseDamage: 19,
+    fireRate: 2.75,
+    pellets: 1,
+    spreadRad: 0.08,
+    bulletSpeed: 760,
+    pierce: 1,
+    piercesShields: false,
+    critChance: 0.22,
+    critMult: 2.05,
+    blastRadius: 0,
+    gateFlipMult: 1.12,
+    vaultBreakerMult: 1.1,
+    projectileColor: '#00f0ff',
+    projectileWidth: 7.5,
+    projectileLength: 14,
+    legendaryHook: 'disc_bounce_split',
+    legendaryName: 'TRON PRISM',
+    legendaryLabel: 'First guardrail bounce splits into 2 diverging discs',
+  },
+  arc_coil: {
+    id: 'arc_coil',
+    displayName: 'Arc Coil',
+    shortName: 'ARC COIL',
+    roleTag: 'Chain Lightning · Barrel Popper',
+    prefixes: ['Tesla-Sync', 'Voltaic', 'Storm-Grid', 'Hyper'],
+    models: ['Arc Coil', 'Chain Emitter', 'Volt Arc'],
+    baseDamage: 15,
+    fireRate: 3.1,
+    pellets: 1,
+    spreadRad: 0.03,
+    bulletSpeed: 980,
+    pierce: 0,
+    piercesShields: false,
+    critChance: 0.2,
+    critMult: 2.0,
+    blastRadius: 0,
+    gateFlipMult: 1.05,
+    vaultBreakerMult: 1.05,
+    projectileColor: '#a855f7',
+    projectileWidth: 5.0,
+    projectileLength: 20,
+    legendaryHook: 'arc_overload_burst',
+    legendaryName: 'TESLA HYPERDRIVE',
+    legendaryLabel: 'Chained kills emit a voltaic shockwave & extend chain',
+  },
 };
 
-export const WEAPON_ARCHETYPE_LIST: WeaponArchetypeId[] = [
+export const CORE_WEAPON_ARCHETYPES: WeaponArchetypeId[] = [
   'pulse_repeater',
   'prism_scattergun',
   'volt_rail_lance',
   'gyro_rocket_pod',
+];
+
+export const EXPANSION_WEAPON_ARCHETYPES: WeaponArchetypeId[] = [
+  'ricochet_disc',
+  'arc_coil',
+];
+
+export const WEAPON_ARCHETYPE_LIST: WeaponArchetypeId[] = [
+  ...CORE_WEAPON_ARCHETYPES,
+  ...EXPANSION_WEAPON_ARCHETYPES,
 ];
 
 export interface AffixConfig {

@@ -22,7 +22,7 @@ import {
   type NodeEncounterProfile,
   type ZoneTimelineEvent,
 } from './config/encounters';
-import { RARITY_TABLE, WEAPON_ARCHETYPES } from './config/weapons';
+import { RARITY_ORDER, RARITY_TABLE, WEAPON_ARCHETYPES } from './config/weapons';
 import {
   applyPassiveAugmentStats,
   createCampaignRun,
@@ -246,6 +246,9 @@ export class LootLaneEngine {
         b.active = true;
         b.hitIds.clear();
         b.homingTargetId = undefined;
+        b.bouncesLeft = 0;
+        b.hasSplit = false;
+        b.chainCount = 0;
         this.activeBullets.push(b);
         return b;
       }
@@ -1137,12 +1140,19 @@ export class LootLaneEngine {
         const laneOffset = ((p / (finalPellets - 1)) - 0.5) * 14;
         originX = this.playerX + laneOffset;
         angle = (Math.random() - 0.5) * spreadRad;
+      } else if (this.weapon.archetype === 'ricochet_disc') {
+        const dir = (this.heroVolleyCount + p) % 2 === 0 ? 1 : -1;
+        angle =
+          finalPellets <= 2
+            ? dir * (0.34 + p * 0.08)
+            : ((p / (finalPellets - 1)) - 0.5) * 0.92;
       } else if (finalPellets === 1) {
         angle = (Math.random() - 0.5) * spreadRad;
       } else {
         angle = ((p / (finalPellets - 1)) - 0.5) * spreadRad + (Math.random() - 0.5) * 0.02;
       }
 
+      const rarityTier = Math.floor(RARITY_ORDER.indexOf(this.weapon.rarity) / 2);
       b.source = 'hero';
       b.archetype = this.weapon.archetype;
       b.rarity = this.weapon.rarity;
@@ -1166,8 +1176,11 @@ export class LootLaneEngine {
             : arch.projectileColor;
       b.width = arch.projectileWidth + (critTier === 2 ? 1.8 : critTier === 1 ? 0.8 : 0);
       b.length = arch.projectileLength + (critTier === 2 ? 6 : 0);
-      b.life = 1.45;
+      b.life = this.weapon.archetype === 'ricochet_disc' ? 2.4 : 1.45;
       b.legendaryHook = this.weapon.legendaryHook;
+      b.bouncesLeft = this.weapon.archetype === 'ricochet_disc' ? 2 + rarityTier : 0;
+      b.hasSplit = false;
+      b.chainCount = this.weapon.archetype === 'arc_coil' ? 2 + rarityTier : 0;
     }
 
     this.audio.playShot(this.weapon.archetype);
@@ -1542,6 +1555,36 @@ export class LootLaneEngine {
       b.y += b.vy * dt;
       b.life -= dt;
 
+      // Ricochet Disc guardrail bounce physics (P2-6)
+      if (b.bouncesLeft && b.bouncesLeft > 0) {
+        const minX = ROAD_LEFT + 7;
+        const maxX = ROAD_RIGHT - 7;
+        if ((b.x <= minX && b.vx < 0) || (b.x >= maxX && b.vx > 0)) {
+          b.x = b.x <= minX ? minX : maxX;
+          b.vx = -b.vx;
+          b.bouncesLeft -= 1;
+          b.hitIds.clear();
+          this.spawnSparks(b.x, b.y, '#00f0ff', 7);
+          this.spawnSparks(b.x, b.y, '#ff2bd6', 4);
+          this.rings.push({
+            x: b.x,
+            y: b.y,
+            radius: 4,
+            maxRadius: 24,
+            color: '#00f0ff',
+            life: 0.16,
+            maxLife: 0.16,
+            lineWidth: 2,
+          });
+          this.audio.playGateBump(true);
+
+          if (b.legendaryHook === 'disc_bounce_split' && !b.hasSplit) {
+            b.hasSplit = true;
+            this.spawnSplitDisc(b);
+          }
+        }
+      }
+
       if (b.life <= 0 || b.y < -40 || b.x < ROAD_LEFT - 24 || b.x > ROAD_RIGHT + 24) {
         b.active = false;
         this.activeBullets.splice(i, 1);
@@ -1621,6 +1664,22 @@ export class LootLaneEngine {
           this.spawnSparks(b.x, b.y, '#fb923c', 3);
           if (barrel.hp <= 0) {
             if (this.detonateBarrel(barrel)) triggerMiniBossDraft = true;
+          }
+          if (b.chainCount && b.chainCount > 0) {
+            if (
+              this.triggerArcChain(
+                barrel.x,
+                barrel.y,
+                b.damage,
+                b.critTier,
+                b.chainCount,
+                -1,
+                barrel.id,
+                b.legendaryHook === 'arc_overload_burst'
+              )
+            ) {
+              triggerMiniBossDraft = true;
+            }
           }
           if (b.pierceLeft > 0) {
             b.pierceLeft -= 1;
@@ -1757,6 +1816,22 @@ export class LootLaneEngine {
               triggerMiniBossDraft = true;
             }
           }
+          if (b.chainCount && b.chainCount > 0) {
+            if (
+              this.triggerArcChain(
+                e.x,
+                e.y,
+                finalDmg,
+                b.critTier,
+                b.chainCount,
+                e.id,
+                -1,
+                b.legendaryHook === 'arc_overload_burst'
+              )
+            ) {
+              triggerMiniBossDraft = true;
+            }
+          }
           if (b.legendaryHook === 'crit_split_3' && b.critTier >= 1) {
             this.spawnCritSplitBolts(b.x, b.y, finalDmg * 0.55, e.id);
           } else if (b.legendaryHook === 'gyro_cluster_mini') {
@@ -1791,6 +1866,151 @@ export class LootLaneEngine {
     if (triggerMiniBossDraft && this.state === 'playing') {
       this.openSynthTerminalDraft('MINI-BOSS DEFEATED // SYNTH-TERMINAL', 'elite');
     }
+  }
+
+  private spawnSplitDisc(src: Bullet): void {
+    const nb = this.acquireBullet();
+    if (!nb) return;
+    nb.source = 'hero';
+    nb.archetype = 'ricochet_disc';
+    nb.rarity = src.rarity;
+    nb.x = src.x;
+    nb.y = src.y;
+    nb.vx = src.vx * 1.15;
+    nb.vy = src.vy * 0.78;
+    nb.damage = Math.max(1, Math.round(src.damage * 0.8));
+    nb.critTier = src.critTier;
+    nb.pierceLeft = Math.max(0, src.pierceLeft);
+    nb.piercesShields = src.piercesShields;
+    nb.blastRadius = src.blastRadius;
+    nb.gateFlipMult = src.gateFlipMult;
+    nb.vaultBreakerMult = src.vaultBreakerMult;
+    nb.knockback = 0;
+    nb.color = '#ff2bd6';
+    nb.width = src.width * 0.92;
+    nb.length = src.length;
+    nb.life = 1.8;
+    nb.legendaryHook = null;
+    nb.bouncesLeft = Math.max(1, src.bouncesLeft ?? 1);
+    nb.hasSplit = true;
+    nb.chainCount = 0;
+  }
+
+  private triggerArcChain(
+    originX: number,
+    originY: number,
+    baseDmg: number,
+    critTier: 0 | 1 | 2,
+    chains: number,
+    excludeEnemyId: number,
+    excludeBarrelId: number,
+    isHyperdrive: boolean
+  ): boolean {
+    let curX = originX;
+    let curY = originY;
+    let remaining = chains;
+    let bonusUsed = 0;
+    let killedMini = false;
+    const hitEnemies = new Set<number>();
+    const hitBarrels = new Set<number>();
+    if (excludeEnemyId >= 0) hitEnemies.add(excludeEnemyId);
+    if (excludeBarrelId >= 0) hitBarrels.add(excludeBarrelId);
+
+    const arcRange = 165;
+    const arcColor = critTier === 2 ? '#ff7b00' : critTier === 1 ? '#fde047' : '#a855f7';
+
+    while (remaining > 0) {
+      remaining -= 1;
+      let bestDist = arcRange;
+      let bestEnemy: Enemy | null = null;
+      let bestBarrel: ExplosiveBarrel | null = null;
+
+      for (const e of this.enemies) {
+        if (e.dead || e.hp <= 0 || hitEnemies.has(e.id)) continue;
+        const d = Math.hypot(e.x - curX, e.y - curY);
+        if (d < bestDist) {
+          bestDist = d;
+          bestEnemy = e;
+          bestBarrel = null;
+        }
+      }
+      for (const bar of this.barrels) {
+        if (bar.detonated || hitBarrels.has(bar.id)) continue;
+        const d = Math.hypot(bar.x - curX, bar.y - curY);
+        if (d < bestDist) {
+          bestDist = d;
+          bestBarrel = bar;
+          bestEnemy = null;
+        }
+      }
+
+      if (!bestEnemy && !bestBarrel) break;
+
+      if (bestBarrel) {
+        hitBarrels.add(bestBarrel.id);
+        this.zaps.push({
+          x1: curX,
+          y1: curY,
+          x2: bestBarrel.x,
+          y2: bestBarrel.y,
+          color: '#00f0ff',
+          width: 2.8,
+          life: 0.16,
+          maxLife: 0.16,
+        });
+        bestBarrel.hp -= Math.max(1, Math.round(baseDmg * 0.85));
+        bestBarrel.hitFlash = 0.08;
+        this.spawnSparks(bestBarrel.x, bestBarrel.y, '#00f0ff', 4);
+        curX = bestBarrel.x;
+        curY = bestBarrel.y;
+        if (bestBarrel.hp <= 0 && this.detonateBarrel(bestBarrel)) {
+          killedMini = true;
+        }
+      } else if (bestEnemy) {
+        hitEnemies.add(bestEnemy.id);
+        this.zaps.push({
+          x1: curX,
+          y1: curY,
+          x2: bestEnemy.x,
+          y2: bestEnemy.y,
+          color: arcColor,
+          width: critTier >= 1 ? 3.2 : 2.5,
+          life: 0.17,
+          maxLife: 0.17,
+        });
+        const chainDmg = Math.max(1, Math.round(baseDmg * 0.68));
+        const wasAlive = bestEnemy.hp > 0 && !bestEnemy.dead;
+        if (this.hitEnemy(bestEnemy, chainDmg, critTier, bestEnemy.x, bestEnemy.y, 'hero', 0, false)) {
+          killedMini = true;
+        }
+        curX = bestEnemy.x;
+        curY = bestEnemy.y;
+        this.spawnSparks(curX, curY, '#00f0ff', 4);
+
+        // Legendary Tesla Hyperdrive: chained kills emit a voltaic shockwave & extend chain!
+        if (isHyperdrive && wasAlive && (bestEnemy.dead || bestEnemy.hp <= 0)) {
+          this.rings.push({
+            x: curX,
+            y: curY,
+            radius: 10,
+            maxRadius: 105,
+            color: '#00f0ff',
+            life: 0.24,
+            maxLife: 0.24,
+            lineWidth: 3,
+          });
+          if (this.triggerBlastAoE(curX, curY, 105, Math.round(baseDmg * 0.55), bestEnemy.id)) {
+            killedMini = true;
+          }
+          if (bonusUsed < 2) {
+            bonusUsed += 1;
+            remaining += 1;
+          }
+        }
+      }
+    }
+
+    return killedMini;
   }
 
   private spawnCritSplitBolts(x: number, y: number, dmg: number, ignoreId: number): void {

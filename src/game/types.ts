@@ -4,7 +4,9 @@ export type WeaponArchetypeId =
   | 'pulse_repeater'
   | 'prism_scattergun'
   | 'volt_rail_lance'
-  | 'gyro_rocket_pod';
+  | 'gyro_rocket_pod'
+  | 'ricochet_disc'
+  | 'arc_coil';
 
 export type AffixId =
   | 'damage_pct'
@@ -24,7 +26,9 @@ export type LegendaryHookId =
   | 'crit_split_3'
   | 'prism_nova_burst'
   | 'rail_hyper_overcharge'
-  | 'gyro_cluster_mini';
+  | 'gyro_cluster_mini'
+  | 'disc_bounce_split'
+  | 'arc_overload_burst';
 
 export interface RarityMeta {
   id: Rarity;
@@ -515,6 +519,9 @@ export interface Bullet {
   hitIds: Set<number>;
   legendaryHook: LegendaryHookId | null;
   homingTargetId?: number;
+  bouncesLeft?: number;
+  hasSplit?: boolean;
+  chainCount?: number;
 }
 
 export interface DamageNumber {

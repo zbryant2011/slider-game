@@ -393,6 +393,18 @@ export class SoundFX {
         this.playNoise(ctx, now + 0.01, 0.11, 0.045, 'lowpass', 950, 260, 1.1);
         break;
       }
+      case 'ricochet_disc': {
+        // Crystalline Outrun synth disc launch zing
+        this.playTone(ctx, 'sine', 960, 1680, now, 0.065, 0.048);
+        this.playTone(ctx, 'triangle', 520, 1080, now + 0.015, 0.075, 0.036);
+        break;
+      }
+      case 'arc_coil': {
+        // Snappy voltaic zap + electric crackle
+        this.playTone(ctx, 'square', 1120, 420, now, 0.06, 0.032);
+        this.playNoise(ctx, now, 0.055, 0.042, 'bandpass', 2600, 1100, 2.2);
+        break;
+      }
     }
   }
 
