@@ -484,10 +484,27 @@
 
             <div class="map-viewport" id="map-viewport">
               <div class="map-board" id="map-board">
+                <div class="map-horizon-backdrop" aria-hidden="true">
+                  <div class="map-sun-disc"></div>
+                  <div class="map-corridor-rail rail-left"></div>
+                  <div class="map-corridor-rail rail-right"></div>
+                </div>
                 <svg class="map-edges-svg" id="map-edges-svg" aria-hidden="true"></svg>
                 <div class="map-rows-gutter" id="map-rows-gutter" aria-hidden="true"></div>
                 <div class="map-nodes-layer" id="map-nodes-layer"></div>
               </div>
+            </div>
+
+            <div class="map-preview-bar" id="map-preview-bar">
+              <div class="map-preview-icon" id="map-preview-icon">⚔</div>
+              <div class="map-preview-info">
+                <div class="map-preview-top">
+                  <span class="map-preview-title" id="map-preview-title">HIGHWAY CLASH · D1</span>
+                  <span class="map-preview-tag" id="map-preview-tag">NEXT EXIT</span>
+                </div>
+                <span class="map-preview-sub" id="map-preview-sub">60s combat highway · Scrap &amp; weapon crates</span>
+              </div>
+              <button id="btn-map-launch" class="map-launch-btn" type="button">DRIVE →</button>
             </div>
 
             <footer class="map-loadout-bar" id="map-loadout-bar">
@@ -548,16 +565,24 @@
           </div>
         </section>
 
-        <!-- Glitch Signal (?) Mystery Event Overlay (P2-4) -->
+        <!-- Random Event (?) Transmission Overlay -->
         <section class="overlay hidden" id="overlay-glitch-signal">
-          <div class="overlay-card compact-card glitch-card">
-            <span class="emblem-tag" style="color:#c084fc" id="glitch-kicker">? GLITCH SIGNAL</span>
-            <h2 style="color:#e879f9" id="glitch-title">SIGNAL DETECTED</h2>
-            <p class="draft-sub" id="glitch-desc"></p>
+          <div class="overlay-card glitch-card" id="glitch-card">
+            <div class="glitch-header">
+              <div class="glitch-emblem" id="glitch-emblem">?</div>
+              <div class="glitch-title-wrap">
+                <span class="emblem-tag" style="color:#c084fc" id="glitch-kicker">RANDOM EVENT</span>
+                <h2 style="color:#e879f9" id="glitch-title">SIGNAL DETECTED</h2>
+              </div>
+            </div>
+            <div class="glitch-loadout-strip" id="glitch-loadout-strip"></div>
+            <p class="glitch-quote" id="glitch-desc"></p>
             <div class="bay-choices" id="glitch-choices"></div>
             <div class="glitch-outcome hidden" id="glitch-outcome">
+              <div class="glitch-outcome-icon" id="glitch-outcome-icon">⚡</div>
               <div class="glitch-outcome-title" id="glitch-outcome-title">OUTCOME</div>
               <p class="draft-sub" id="glitch-outcome-text"></p>
+              <div class="glitch-outcome-chips" id="glitch-outcome-chips"></div>
               <button id="btn-glitch-continue" class="primary-btn" type="button">RETURN TO HIGHWAY MAP</button>
             </div>
           </div>

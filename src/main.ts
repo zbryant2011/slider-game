@@ -50,7 +50,13 @@ import {
   type GarageProfile,
   type SynthCoreBreakdown,
 } from './game/meta';
-import { generateSectorMap, getMapNode, getSelectableNodeIds, markMapNodeCleared } from './game/map';
+import {
+  generateSectorMap,
+  getMapNode,
+  getReachableNodeIds,
+  getSelectableNodeIds,
+  markMapNodeCleared,
+} from './game/map';
 import type {
   BalanceConfig,
   CampaignRunState,
@@ -198,11 +204,16 @@ function boot(): void {
   const mapWeaponName = getEl<HTMLElement>('map-weapon-name');
   const mapWeaponDps = getEl<HTMLElement>('map-weapon-dps');
   const mapSlotsMini = getEl<HTMLElement>('map-slots-mini');
+  const mapPreviewIcon = getEl<HTMLElement>('map-preview-icon');
+  const mapPreviewTitle = getEl<HTMLElement>('map-preview-title');
+  const mapPreviewTag = getEl<HTMLElement>('map-preview-tag');
+  const mapPreviewSub = getEl<HTMLElement>('map-preview-sub');
+  const btnMapLaunch = getEl<HTMLButtonElement>('btn-map-launch');
   const btnMapMute = getEl<HTMLButtonElement>('btn-map-mute');
   const btnMapDebug = getEl<HTMLButtonElement>('btn-map-debug');
   const btnMapTitle = getEl<HTMLButtonElement>('btn-map-title');
 
-  // Chop Shop, Service Bay & Glitch Signal elements (P2-4)
+  // Chop Shop, Service Bay & Random Event (?) elements (P2-4)
   const shopScrapVal = getEl<HTMLElement>('shop-scrap-val');
   const shopLoadoutMini = getEl<HTMLElement>('shop-loadout-mini');
   const btnShopReroll = getEl<HTMLButtonElement>('btn-shop-reroll');
@@ -213,13 +224,18 @@ function boot(): void {
   const bayKicker = getEl<HTMLElement>('bay-kicker');
   const bayChoices = getEl<HTMLElement>('bay-choices');
 
+  const glitchCard = getEl<HTMLElement>('glitch-card');
+  const glitchEmblem = getEl<HTMLElement>('glitch-emblem');
   const glitchKicker = getEl<HTMLElement>('glitch-kicker');
   const glitchTitle = getEl<HTMLElement>('glitch-title');
+  const glitchLoadoutStrip = getEl<HTMLElement>('glitch-loadout-strip');
   const glitchDesc = getEl<HTMLElement>('glitch-desc');
   const glitchChoices = getEl<HTMLElement>('glitch-choices');
   const glitchOutcome = getEl<HTMLElement>('glitch-outcome');
+  const glitchOutcomeIcon = getEl<HTMLElement>('glitch-outcome-icon');
   const glitchOutcomeTitle = getEl<HTMLElement>('glitch-outcome-title');
   const glitchOutcomeText = getEl<HTMLElement>('glitch-outcome-text');
+  const glitchOutcomeChips = getEl<HTMLElement>('glitch-outcome-chips');
   const btnGlitchContinue = getEl<HTMLButtonElement>('btn-glitch-continue');
 
   // Node Clear & Boss Relic Overlays (P2-3)
@@ -322,8 +338,9 @@ function boot(): void {
   let lastVeteranCount = 0;
   let activeCampaign: CampaignRunState | null = null;
   let pendingNodeId: string | null = null;
+  let selectedMapNodeId: string | null = null;
+  let inspectedMapNodeId: string | null = null;
   let currentShopOffers: ShopOffer[] = [];
-  let pendingAmbushKind: CombatNodeKind | null = null;
   let garageProfile: GarageProfile = loadGarageProfile();
   let activeGarageTab: 'armory' | 'runners' | 'upgrades' = 'armory';
   let garageReturnTo: 'title' | 'summary' = 'title';
@@ -1010,13 +1027,47 @@ function boot(): void {
       .join('');
   }
 
+  function updateMapPreviewBar(
+    map: NonNullable<CampaignRunState['map']>,
+    selectable: Set<string>
+  ): void {
+    const focusId = inspectedMapNodeId ?? selectedMapNodeId;
+    const node = focusId ? getMapNode(map, focusId) : undefined;
+    if (!node) return;
+    const meta = MAP_NODE_META[node.type];
+    const isSelectable = selectable.has(node.id);
+    const isInspectingLocked = inspectedMapNodeId !== null && !isSelectable;
+
+    mapPreviewIcon.textContent = meta.icon;
+    mapPreviewIcon.style.setProperty('--preview-color', meta.color);
+    mapPreviewIcon.style.borderColor = meta.color;
+    mapPreviewIcon.style.color = meta.color;
+    mapPreviewTitle.textContent =
+      node.type === 'boss_interchange'
+        ? `${meta.label.toUpperCase()} · FINALE`
+        : `${meta.label.toUpperCase()} · D${node.row}`;
+    mapPreviewSub.textContent = meta.subtitle;
+
+    if (isInspectingLocked) {
+      mapPreviewTag.textContent = node.cleared ? 'CLEARED' : 'FUTURE STOP';
+      mapPreviewTag.classList.add('is-future');
+      btnMapLaunch.textContent = 'NEXT EXIT';
+      btnMapLaunch.classList.add('is-back');
+    } else {
+      mapPreviewTag.textContent = 'NEXT EXIT';
+      mapPreviewTag.classList.remove('is-future');
+      btnMapLaunch.textContent = meta.isCombat ? 'DRIVE →' : 'ENTER →';
+      btnMapLaunch.classList.remove('is-back');
+    }
+  }
+
   function renderRouteMap(): void {
     const campaign = activeCampaign;
     if (!campaign || !campaign.map) return;
     const map = campaign.map;
-    const boardHeight = 920;
-    const topPad = 66;
-    const bottomPad = 66;
+    const boardHeight = 940;
+    const topPad = 68;
+    const bottomPad = 68;
     const svgW = 380;
     const rowY = (row: number): number => {
       const t = (row - 1) / Math.max(1, map.totalRows - 1);
@@ -1024,6 +1075,14 @@ function boot(): void {
     };
 
     const selectable = getSelectableNodeIds(map);
+    const reachable = getReachableNodeIds(map);
+    const selectableNodes = map.nodes.filter((n) => selectable.has(n.id));
+    if (!selectedMapNodeId || !selectable.has(selectedMapNodeId)) {
+      const midIdx = Math.floor(selectableNodes.length / 2);
+      selectedMapNodeId = selectableNodes[midIdx]?.id ?? null;
+      inspectedMapNodeId = null;
+    }
+
     const byId = new Map<string, MapNode>(map.nodes.map((n) => [n.id, n]));
     const visitedPairs = new Set<string>();
     for (let i = 0; i < map.visitedPath.length - 1; i++) {
@@ -1037,13 +1096,14 @@ function boot(): void {
     const clearedCount = map.visitedPath.length;
     mapProgressLabel.textContent =
       clearedCount === 0
-        ? `SELECT ENTRY HIGHWAY · 0/${map.totalRows} CLEARED`
-        : `PICK NEXT STOP · ${clearedCount}/${map.totalRows} CLEARED`;
+        ? `TAP ENTRY ON-RAMP · 0/${map.totalRows} CLEARED`
+        : `CHOOSE YOUR NEXT EXIT · ${clearedCount}/${map.totalRows} CLEARED`;
 
-    // Render SVG highway edges
+    // Render dual-layer SVG highway edges (asphalt road casings underneath glowing neon lanes)
     mapEdgesSvg.setAttribute('viewBox', `0 0 ${svgW} ${boardHeight}`);
     mapEdgesSvg.setAttribute('preserveAspectRatio', 'none');
-    const paths: string[] = [];
+    const roadPaths: string[] = [];
+    const lanePaths: string[] = [];
     for (const node of map.nodes) {
       const x1 = node.lanePos * svgW;
       const y1 = rowY(node.row);
@@ -1053,69 +1113,106 @@ function boot(): void {
         const x2 = target.lanePos * svgW;
         const y2 = rowY(target.row);
         const midY = (y1 + y2) / 2;
+        const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${x1.toFixed(1)} ${midY.toFixed(1)}, ${x2.toFixed(1)} ${midY.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+
         const isVisited = visitedPairs.has(`${node.id}->${nextId}`);
+        const isSelectedRoute =
+          node.id === map.currentNodeId && target.id === selectedMapNodeId && selectable.has(nextId);
         const isSelectable =
-          (node.id === map.currentNodeId && selectable.has(nextId)) ||
-          (!map.currentNodeId && false);
+          node.id === map.currentNodeId && selectable.has(nextId) && !isSelectedRoute;
+        const isReachableEdge = reachable.has(node.id) && reachable.has(target.id);
+
+        const roadCls =
+          isVisited || isSelectedRoute || isSelectable || isReachableEdge
+            ? 'map-edge-road'
+            : 'map-edge-road is-unreachable';
+        roadPaths.push(`<path class="${roadCls}" d="${d}" />`);
+
         const cls = isVisited
           ? 'map-edge is-visited'
-          : isSelectable
-            ? 'map-edge is-selectable'
-            : 'map-edge';
-        paths.push(`<path class="${cls}" d="M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${x1.toFixed(1)} ${midY.toFixed(1)}, ${x2.toFixed(1)} ${midY.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}" />`);
+          : isSelectedRoute
+            ? 'map-edge is-selected-route'
+            : isSelectable
+              ? 'map-edge is-selectable'
+              : isReachableEdge
+                ? 'map-edge is-reachable'
+                : 'map-edge is-unreachable';
+        lanePaths.push(`<path class="${cls}" d="${d}" />`);
       }
     }
-    mapEdgesSvg.innerHTML = paths.join('');
+    mapEdgesSvg.innerHTML = roadPaths.join('') + lanePaths.join('');
 
-    // Render row ticks
+    // Render milepost ticks
+    const currentNode = map.currentNodeId ? byId.get(map.currentNodeId) : undefined;
+    const activeRow = currentNode?.row ?? 1;
     const ticks: string[] = [];
     for (let r = 1; r <= map.totalRows; r++) {
-      const label = r === map.totalRows ? 'BOSS' : `D${r}`;
-      ticks.push(`<div class="map-row-tick" style="top:${rowY(r).toFixed(1)}px">${label}</div>`);
+      const label = r === map.totalRows ? 'BOSS' : `MI ${String(r).padStart(2, '0')}`;
+      const cls = r === activeRow ? 'map-row-tick is-current-row' : 'map-row-tick';
+      ticks.push(`<div class="${cls}" style="top:${rowY(r).toFixed(1)}px">${label}</div>`);
     }
     mapRowsGutter.innerHTML = ticks.join('');
 
-    // Render interactive map node buttons
+    // Render interactive map node tiles
     mapNodesLayer.innerHTML = '';
     for (const node of map.nodes) {
       const meta = MAP_NODE_META[node.type];
       const isSelectable = selectable.has(node.id);
       const isCurrent = node.id === map.currentNodeId;
       const isCleared = node.cleared;
+      const isReachable = reachable.has(node.id);
+      const isSelected = node.id === selectedMapNodeId && inspectedMapNodeId === null;
+      const isInspected = node.id === inspectedMapNodeId;
+
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'map-node';
       if (node.type === 'boss_interchange') btn.classList.add('is-boss');
+      if (node.type === 'glitch_signal') btn.classList.add('is-event');
       if (isCurrent) btn.classList.add('is-current');
       else if (isCleared) btn.classList.add('is-cleared');
       else if (isSelectable) btn.classList.add('is-selectable');
-      else btn.classList.add('is-locked');
+      else if (isReachable) btn.classList.add('is-locked');
+      else btn.classList.add('is-unreachable');
+      if (isSelected) btn.classList.add('is-selected');
+      if (isInspected) btn.classList.add('is-inspected');
 
       btn.style.left = `${(node.lanePos * 100).toFixed(2)}%`;
       btn.style.top = `${rowY(node.row).toFixed(1)}px`;
       btn.style.setProperty('--node-color', meta.color);
       btn.style.setProperty('--node-glow', meta.glow);
       btn.setAttribute('aria-label', `${meta.label} (Depth ${node.row})`);
-      btn.innerHTML = `<span class="map-node-icon">${meta.icon}</span><span class="map-node-tag">${escapeHtml(isCleared && !isCurrent ? 'DONE' : meta.shortLabel)}</span>`;
+
+      const youHtml = isCurrent ? '<span class="map-you-badge">▲ YOU</span>' : '';
+      btn.innerHTML = `${youHtml}<span class="map-node-icon">${meta.icon}</span><span class="map-node-tag">${escapeHtml(isCleared && !isCurrent ? 'DONE' : meta.shortLabel)}</span>`;
 
       btn.addEventListener('click', () => {
-        if (!isSelectable) {
-          showToast(`${meta.label}: ${meta.subtitle}`, meta.color);
+        if (isSelectable) {
+          if (node.id === selectedMapNodeId && !inspectedMapNodeId) {
+            launchMapNode(node);
+            return;
+          }
+          selectedMapNodeId = node.id;
+          inspectedMapNodeId = null;
+          engine.audio.playHit(0);
+          renderRouteMap();
           return;
         }
-        launchMapNode(node);
+        inspectedMapNodeId = node.id;
+        renderRouteMap();
       });
       mapNodesLayer.appendChild(btn);
     }
 
+    updateMapPreviewBar(map, selectable);
     renderMapLoadoutBar(campaign);
 
-    // Scroll next selectable row cleanly into view
-    const focusNode = map.nodes.find((n) => selectable.has(n.id));
-    if (focusNode) {
+    // Scroll active choice row cleanly into view only when opening or jumping back
+    const focusNode = map.nodes.find((n) => n.id === (inspectedMapNodeId ?? selectedMapNodeId));
+    if (focusNode && inspectedMapNodeId === null) {
       window.requestAnimationFrame(() => {
         const y = rowY(focusNode.row);
-        mapViewport.scrollTop = Math.max(0, y - mapViewport.clientHeight * 0.58);
+        mapViewport.scrollTop = Math.max(0, y - mapViewport.clientHeight * 0.56);
       });
     }
   }
@@ -1473,12 +1570,25 @@ function boot(): void {
     const campaign = activeCampaign;
     if (!campaign) return;
     hideAllOverlays();
-    pendingAmbushKind = null;
 
-    const ev = pickGlitchEvent();
-    glitchKicker.textContent = `DEPTH ${depthRow}/${campaign.map?.totalRows ?? 10} · ${ev.kicker}`;
+    const ev = pickGlitchEvent(campaign.seenEventIds);
+    campaign.seenEventIds = [...(campaign.seenEventIds ?? []), ev.id];
+    saveCampaignRun(campaign);
+
+    glitchCard.style.setProperty('--event-accent', ev.accentColor);
+    glitchCard.style.borderColor = ev.accentColor;
+    glitchEmblem.textContent = ev.icon;
+    glitchEmblem.style.borderColor = ev.accentColor;
+    glitchKicker.textContent = `MI ${String(depthRow).padStart(2, '0')} // ${ev.category}`;
+    glitchKicker.style.color = ev.accentColor;
     glitchTitle.textContent = ev.title.toUpperCase();
+    glitchTitle.style.color = ev.accentColor;
     glitchDesc.textContent = ev.description;
+    glitchLoadoutStrip.innerHTML = `
+      <span>HP <strong>${Math.ceil(campaign.heroHp)}/${Math.round(campaign.heroMaxHp)}</strong></span>
+      <span>SCRAP <strong style="color:#fb923c">⚙ ${Math.floor(campaign.runScrap)}</strong></span>
+      <span>GUN <strong style="color:${escapeHtml(RARITY_TABLE[campaign.weapon.rarity].color)}">${Math.round(campaign.weapon.dps)} DPS</strong></span>
+    `;
     glitchChoices.classList.remove('hidden');
     glitchOutcome.classList.add('hidden');
     glitchChoices.innerHTML = '';
@@ -1486,17 +1596,31 @@ function boot(): void {
     ev.choices.forEach((choice, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'bay-choice-btn';
+      btn.className = 'glitch-choice-card';
       const toneColor =
-        choice.riskTone === 'safe' ? '#4ade80' : choice.riskTone === 'risky' ? '#f472b6' : '#fb923c';
+        choice.riskTone === 'upgrade'
+          ? '#22d3ee'
+          : choice.riskTone === 'tradeoff'
+            ? '#fb923c'
+            : choice.riskTone === 'gamble'
+              ? '#f472b6'
+              : '#4ade80';
       btn.style.borderLeftColor = toneColor;
       const cantAfford = choice.scrapCost !== undefined && campaign.runScrap < choice.scrapCost;
       btn.disabled = cantAfford;
+      const costCls =
+        choice.costText === 'FREE'
+          ? 'glitch-cost-pill is-free'
+          : choice.riskTone === 'gamble'
+            ? 'glitch-cost-pill is-gamble'
+            : 'glitch-cost-pill';
       btn.innerHTML = `
-        <div class="bay-choice-head">
-          <span class="bay-choice-title" style="color:${cantAfford ? '#94a3b8' : '#f4f7ff'}">${escapeHtml(choice.label)}</span>
-          <span class="bay-choice-tag tone-${choice.riskTone}">${escapeHtml(cantAfford ? 'LOW SCRAP' : choice.tag)}</span>
+        <div class="glitch-choice-title">${escapeHtml(choice.label)}</div>
+        <div class="glitch-pill-row">
+          <span class="glitch-gain-pill">▲ ${escapeHtml(choice.gainText)}</span>
+          <span class="${costCls}">${escapeHtml(cantAfford ? 'LOW SCRAP' : choice.costText)}</span>
         </div>
+        <div class="glitch-choice-detail">${escapeHtml(choice.detail)}</div>
       `;
       btn.addEventListener('click', () => {
         if (!activeCampaign) return;
@@ -1505,14 +1629,15 @@ function boot(): void {
         refreshResumeButton();
         glitchChoices.classList.add('hidden');
         glitchOutcome.classList.remove('hidden');
+        glitchOutcomeIcon.textContent = res.icon;
         glitchOutcomeTitle.textContent = res.title;
         glitchOutcomeTitle.style.color = res.color;
         glitchOutcomeText.textContent = res.outcomeText;
-        pendingAmbushKind = res.ambushKind ?? null;
-        btnGlitchContinue.textContent = pendingAmbushKind
-          ? `ENGAGE ${MAP_NODE_META[pendingAmbushKind].label.toUpperCase()}!`
-          : 'RETURN TO HIGHWAY MAP';
-        engine.audio.playLootPickup(pendingAmbushKind ? 'epic' : 'rare');
+        glitchOutcomeChips.innerHTML = res.statChips
+          .map((chip) => `<span class="glitch-stat-chip">${escapeHtml(chip)}</span>`)
+          .join('');
+        btnGlitchContinue.textContent = 'RETURN TO HIGHWAY MAP';
+        engine.audio.playLootPickup('rare');
       });
       glitchChoices.appendChild(btn);
     });
@@ -1532,6 +1657,8 @@ function boot(): void {
     ncKicker.textContent = `SECTOR ${result.sector} · DEPTH ${result.depth}/${campaign?.map?.totalRows ?? 10} CLEARED`;
     ncTitle.textContent = `${nodeMeta.label.toUpperCase()} CLEARED`;
     ncTitle.style.color = nodeMeta.color;
+    btnNcMap.textContent =
+      result.depth === 1 ? 'OPEN HIGHWAY ROUTE MAP →' : 'CHOOSE NEXT ROUTE →';
 
     ncStats.innerHTML = `
       <div class="stat-box">
@@ -1724,10 +1851,17 @@ function boot(): void {
       activeCampaign.sector,
       activeCampaign.seed + activeCampaign.sector * 313
     );
+    selectedMapNodeId = null;
+    inspectedMapNodeId = null;
     saveCampaignRun(activeCampaign);
     refreshResumeButton();
     showToast(`SECTOR ${activeCampaign.sector} OVERDRIVE · +${heal} HP`, '#ff7b00');
-    openRouteMap();
+    const entry = activeCampaign.map.nodes.find((n) => n.row === 1);
+    if (entry) {
+      launchMapNode(entry);
+    } else {
+      openRouteMap();
+    }
   });
 
   btnBcExtract.addEventListener('click', () => {
@@ -1771,10 +1905,17 @@ function boot(): void {
     engine.audio.unlock();
     activeCampaign = createCampaignRun(buildCampaignOptionsFromGarage(garageProfile));
     pendingNodeId = null;
+    selectedMapNodeId = null;
+    inspectedMapNodeId = null;
     lastCoreBreakdown = null;
     saveCampaignRun(activeCampaign);
     refreshResumeButton();
-    openRouteMap();
+    const entry = activeCampaign.map?.nodes.find((n) => n.row === 1);
+    if (entry) {
+      launchMapNode(entry);
+    } else {
+      openRouteMap();
+    }
   }
 
   function resumeSavedCampaign(): void {
@@ -1786,6 +1927,8 @@ function boot(): void {
     engine.audio.unlock();
     activeCampaign = saved;
     pendingNodeId = null;
+    selectedMapNodeId = null;
+    inspectedMapNodeId = null;
     openRouteMap();
   }
 
@@ -1834,6 +1977,19 @@ function boot(): void {
   btnPauseMap.addEventListener('click', () => {
     pendingNodeId = null;
     openRouteMap();
+  });
+
+  btnMapLaunch.addEventListener('click', () => {
+    if (!activeCampaign || !activeCampaign.map) return;
+    if (inspectedMapNodeId !== null) {
+      inspectedMapNodeId = null;
+      renderRouteMap();
+      return;
+    }
+    const target = selectedMapNodeId ? getMapNode(activeCampaign.map, selectedMapNodeId) : undefined;
+    if (target) {
+      launchMapNode(target);
+    }
   });
 
   btnShopReroll.addEventListener('click', () => {
@@ -1888,25 +2044,6 @@ function boot(): void {
 
   btnGlitchContinue.addEventListener('click', () => {
     if (!activeCampaign) return;
-    if (pendingAmbushKind) {
-      const ambushKind = pendingAmbushKind;
-      pendingAmbushKind = null;
-      lastWeaponAffixKey = '';
-      lastSlotsKey = '';
-      setDebugOpen(false);
-      hideAllOverlays();
-      hudTop.classList.remove('hidden');
-      hudBottom.classList.remove('hidden');
-      lastTrooperCount = activeCampaign.baseStartingTroopers;
-      lastVeteranCount = 0;
-      squadChip.classList.remove('is-gain', 'is-vet-burst');
-      engine.startCombatNode(activeCampaign, {
-        nodeKind: ambushKind,
-        depth: activeCampaign.depth,
-        sector: activeCampaign.sector,
-      });
-      return;
-    }
     completeNonCombatStop();
   });
 
