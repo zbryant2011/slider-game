@@ -21,18 +21,36 @@ import {
   type ZoneTimelineEvent,
 } from './config/encounters';
 import { RARITY_TABLE, WEAPON_ARCHETYPES } from './config/weapons';
-import { createStarterWeapon, generateSynthTerminalDraft, generateWeapon } from './loot';
+import {
+  applyPassiveAugmentStats,
+  createCampaignRun,
+  createDefaultPlayerMods,
+} from './campaign';
+import {
+  clampEncounterFloor,
+  cloneWeapon,
+  createLootDroughtState,
+  createStarterWeapon,
+  generateSynthTerminalDraft,
+  generateWeapon,
+  rollRarity,
+} from './loot';
 import { SynthwaveRenderer } from './renderer';
 import type {
   BalanceConfig,
   BossPart,
   Bullet,
   BulletSource,
+  CampaignRunState,
+  CombatNodeKind,
+  CombatNodeParams,
+  CombatNodeResult,
   CrateKind,
   DamageNumber,
   DraftOption,
   DroneId,
   DroneSlot,
+  DropSource,
   EffectRing,
   Enemy,
   EnemyKind,
@@ -45,6 +63,7 @@ import type {
   LaserZap,
   LootCrate,
   LootDrop,
+  LootDroughtState,
   Particle,
   PlayerMods,
   Rarity,
@@ -70,6 +89,7 @@ export interface EngineCallbacks {
     wingmen: HudSnapshot['wingmen'],
     drones: HudSnapshot['drones']
   ) => void;
+  onNodeComplete?: (result: CombatNodeResult) => void;
 }
 
 export class LootLaneEngine {
@@ -83,6 +103,17 @@ export class LootLaneEngine {
   private lastTs = 0;
   private clock = 0;
   public state: GameState = 'title';
+
+  // Campaign / Node context (P2-1)
+  private currentDepth = 1;
+  private currentSector = 1;
+  private currentNodeKind: CombatNodeKind = 'highway_clash';
+  private baseStartingTroopers = BALANCE.startingTroopers;
+  private augmentIds: string[] = [];
+  private relicIds: string[] = [];
+  private lootGuard: LootDroughtState = createLootDroughtState();
+  private nodeStartScrap = 0;
+  private nodeElitesDefeated = 0;
 
   // Hero & Hybrid Squad
   private playerX = ROAD_CENTER;
@@ -100,7 +131,7 @@ export class LootLaneEngine {
   private wingmen: WingmanSlot[] = [];
   private drones: DroneSlot[] = [];
   private weapon: Weapon = createStarterWeapon();
-  private mods: PlayerMods = this.createDefaultMods();
+  private mods: PlayerMods = createDefaultPlayerMods();
   private runScrap = 0;
 
   // Firing timers & counters
@@ -231,25 +262,66 @@ export class LootLaneEngine {
   }
 
   public startNewRun(): void {
+    this.startCombatNode(createCampaignRun());
+  }
+
+  /**
+   * Starts a single combat node from persistent CampaignRunState (P2-1).
+   * Resets per-node Active Troopers to `baseStartingTroopers` and refills Hero Shield to max,
+   * while preserving Hero HP, equipped weapon, class slots, augments, relics, scrap, and loot guard.
+   */
+  public startCombatNode(campaign: CampaignRunState, params?: CombatNodeParams): void {
     this.audio.unlock();
+    this.currentDepth = params?.depth ?? campaign.depth;
+    this.currentSector = params?.sector ?? campaign.sector;
+    this.currentNodeKind = params?.nodeKind ?? 'highway_clash';
+    this.baseStartingTroopers = Math.max(1, campaign.baseStartingTroopers);
+    this.augmentIds = [...campaign.augmentIds];
+    this.relicIds = [...campaign.relicIds];
+    this.lootGuard = { ...campaign.lootGuard };
+    this.nodeStartScrap = Math.max(0, Math.round(campaign.runScrap));
+    this.nodeElitesDefeated = 0;
+
     this.playerX = ROAD_CENTER;
     this.prevPlayerX = ROAD_CENTER;
     this.targetX = ROAD_CENTER;
     this.playerBankAngle = 0;
 
-    this.mods = this.createDefaultMods();
-    this.heroHp = this.mods.heroMaxHp;
+    this.mods = {
+      ...campaign.mods,
+      heroMaxHp: Math.max(1, Math.round(campaign.heroMaxHp)),
+      heroMaxShield: Math.max(0, Math.round(campaign.heroMaxShield)),
+    };
+    this.heroHp = Math.max(1, Math.min(this.mods.heroMaxHp, Math.round(campaign.heroHp)));
     this.heroShield = this.mods.heroMaxShield;
     this.shieldRegenCooldown = 0;
     this.heroInvulnTimer = 0;
     this.heroHurtFlash = 0;
     this.graceTimer = 0.4;
 
-    this.trooperCount = BALANCE.startingTroopers;
-    this.wingmen = [];
-    this.drones = [];
-    this.weapon = createStarterWeapon();
-    this.runScrap = 0;
+    // Fresh Trooper Pack every node (preserves the +5 / x2 ramp)
+    this.trooperCount = this.baseStartingTroopers;
+    this.wingmen = campaign.wingmen.slice(0, 2).map((w) => ({
+      id: w.id,
+      level: w.level,
+      side: w.side,
+      cooldown: 0.25,
+      muzzleFlash: 0,
+    }));
+    this.drones = campaign.drones.slice(0, 2).map((d) => ({
+      id: d.id,
+      level: d.level,
+      slotIndex: d.slotIndex,
+      x: ROAD_CENTER + (d.slotIndex === 0 ? -34 : 34),
+      y: PLAYER_Y - 38,
+      cooldown: 0.3,
+      beamTimer: 0,
+      beamTargetX: ROAD_CENTER,
+      beamTargetY: PLAYER_Y - 120,
+      beamColor: DRONE_CONFIGS[d.id].color,
+    }));
+    this.weapon = cloneWeapon(campaign.weapon);
+    this.runScrap = this.nodeStartScrap;
 
     this.heroFireCooldown = 0.08;
     this.trooperFireCooldown = 0.16;
@@ -281,8 +353,25 @@ export class LootLaneEngine {
     this.zaps = [];
 
     this.stats = this.createEmptyStats();
+    this.stats.maxTroopers = this.trooperCount;
     this.state = 'playing';
     this.audio.startMusic('highway');
+    this.emitHud();
+  }
+
+  public returnToMenu(nextState: 'title' | 'map' = 'title'): void {
+    for (const b of this.bulletPool) b.active = false;
+    this.activeBullets = [];
+    this.enemies = [];
+    this.sniperBeams = [];
+    this.boss = null;
+    this.gates = [];
+    this.crates = [];
+    this.barrels = [];
+    this.barriers = [];
+    this.drops = [];
+    this.state = nextState;
+    this.audio.setMusicMode('ducked');
     this.emitHud();
   }
 
@@ -331,6 +420,8 @@ export class LootLaneEngine {
       forcedArchetype: archetype,
       forcedRarity: rarity,
       lootLuckBonus: this.getTotalLootLuck(),
+      depth: this.currentDepth,
+      sector: this.currentSector,
     });
     this.equipWeapon(w);
   }
@@ -338,7 +429,7 @@ export class LootLaneEngine {
   public debugTriggerDraft(): void {
     if (this.state === 'title') this.startNewRun();
     if (this.state !== 'playing') return;
-    this.openSynthTerminalDraft('DEBUG TERMINAL // PLAYTEST DRAFT');
+    this.openSynthTerminalDraft('DEBUG TERMINAL // PLAYTEST DRAFT', 'standard');
   }
 
   public debugJumpToBoss(): void {
@@ -450,26 +541,10 @@ export class LootLaneEngine {
         };
       }),
       mods: { ...this.mods },
-    };
-  }
-
-  private createDefaultMods(): PlayerMods {
-    return {
-      damageMult: 1,
-      fireRateMult: 1,
-      critChanceAdd: 0,
-      critDamageAdd: 0,
-      extraPellets: 0,
-      extraPierce: 0,
-      blastRadiusAdd: 0,
-      gateFlipMult: 1,
-      vaultBreakerMult: 1,
-      squadFireRateMult: 1,
-      lootLuckAdd: 0,
-      scrapGainMult: 1,
-      magnetRangeAdd: 0,
-      heroMaxHp: BALANCE.heroBaseHp,
-      heroMaxShield: BALANCE.heroBaseShield,
+      depth: this.currentDepth,
+      sector: this.currentSector,
+      baseStartingTroopers: this.baseStartingTroopers,
+      nodeKind: this.currentNodeKind,
     };
   }
 
@@ -675,6 +750,10 @@ export class LootLaneEngine {
       range = Math.max(range, DRONE_CONFIGS[d.id].levelStats[d.level].magnetRange);
     }
     return range;
+  }
+
+  public hasRelic(id: string): boolean {
+    return this.relicIds.includes(id);
   }
 
   private getSquadFireRateMult(): number {
@@ -901,41 +980,12 @@ export class LootLaneEngine {
 
   private applyPassiveAugment(augmentId: string, rarity: Rarity): void {
     const aug = PASSIVE_AUGMENTS.find((a) => a.id === augmentId);
-    switch (augmentId) {
-      case 'overcrit_optics':
-        this.mods.critChanceAdd += 0.35;
-        this.mods.critDamageAdd += 0.45;
-        break;
-      case 'twin_capacitor':
-        this.mods.extraPellets += 1;
-        this.mods.fireRateMult = Number((this.mods.fireRateMult + 0.15).toFixed(2));
-        break;
-      case 'synth_drop_pod':
-        this.setTrooperCount(this.trooperCount + 8);
-        this.heroShield = this.mods.heroMaxShield;
-        break;
-      case 'squad_overclock':
-        this.mods.squadFireRateMult = Number((this.mods.squadFireRateMult + 0.35).toFixed(2));
-        this.mods.damageMult = Number((this.mods.damageMult + 0.2).toFixed(2));
-        break;
-      case 'vault_buster_core':
-        this.mods.vaultBreakerMult = Number((this.mods.vaultBreakerMult + 0.55).toFixed(2));
-        this.mods.gateFlipMult = Number((this.mods.gateFlipMult + 0.35).toFixed(2));
-        break;
-      case 'aegis_hull':
-        this.mods.heroMaxShield += 45;
-        this.heroShield = Math.min(this.mods.heroMaxShield, this.heroShield + 45);
-        this.mods.heroMaxHp += 35;
-        this.heroHp = Math.min(this.mods.heroMaxHp, this.heroHp + 35);
-        break;
-      case 'pierce_rail_mod':
-        this.mods.extraPierce += 2;
-        this.mods.damageMult = Number((this.mods.damageMult + 0.25).toFixed(2));
-        break;
-      case 'lucky_salvager':
-        this.mods.lootLuckAdd += 0.35;
-        this.mods.scrapGainMult = Number((this.mods.scrapGainMult + 0.4).toFixed(2));
-        break;
+    const { healHp, healShield, bonusTroopers } = applyPassiveAugmentStats(this.mods, augmentId);
+    if (bonusTroopers > 0) this.setTrooperCount(this.trooperCount + bonusTroopers);
+    if (healShield > 0) this.heroShield = Math.min(this.mods.heroMaxShield, this.heroShield + healShield);
+    if (healHp > 0) this.heroHp = Math.min(this.mods.heroMaxHp, this.heroHp + healHp);
+    if (!this.augmentIds.includes(augmentId)) {
+      this.augmentIds.push(augmentId);
     }
     const color = RARITY_TABLE[rarity].color;
     this.audio.playLootPickup(rarity);
@@ -948,7 +998,7 @@ export class LootLaneEngine {
   private update(dt: number): void {
     this.clock += dt;
 
-    if (this.state === 'title') {
+    if (this.state === 'title' || this.state === 'map') {
       this.roadScroll = (this.roadScroll + 165 * dt) % 80;
       return;
     }
@@ -1710,7 +1760,7 @@ export class LootLaneEngine {
     this.barriers = this.barriers.filter((bar) => !bar.broken);
 
     if (triggerMiniBossDraft && this.state === 'playing') {
-      this.openSynthTerminalDraft('MINI-BOSS DEFEATED // SYNTH-TERMINAL');
+      this.openSynthTerminalDraft('MINI-BOSS DEFEATED // SYNTH-TERMINAL', 'elite');
     }
   }
 
@@ -1870,9 +1920,12 @@ export class LootLaneEngine {
       // OUTRUN LOOT FOUNTAIN!
       this.spawnFloatingText(e.x, e.y - 16, 'LOOT FOUNTAIN!', '#ff7b00', 1.4, 2);
       const fountainWeapon = generateWeapon({
-        powerLevel: this.getPowerLevel() + 0.5,
-        minRarity: 'epic',
-        lootLuckBonus: this.getTotalLootLuck() + 0.35,
+        powerLevel: this.getPowerLevel() + 0.35,
+        source: 'vault',
+        depth: this.currentDepth,
+        sector: this.currentSector,
+        lootLuckBonus: this.getTotalLootLuck(),
+        lootGuard: this.lootGuard,
       });
       this.drops.push({
         id: this.nextEntityId++,
@@ -1931,6 +1984,7 @@ export class LootLaneEngine {
     }
 
     if (e.kind === 'mini_boss') {
+      this.nodeElitesDefeated += 1;
       this.spawnFloatingText(e.x, e.y, 'ENFORCER DESTROYED!', '#fbbf24', 1.35, 2);
       return true;
     }
@@ -2035,7 +2089,7 @@ export class LootLaneEngine {
       this.stats.vaultsCracked += 1;
       this.spawnFloatingText(c.x, c.y - 14, 'VAULT CRACKED!', '#fbbf24', 1.3, 2);
       if (this.state === 'playing') {
-        this.openSynthTerminalDraft('VAULT CRATE CRACKED // SYNTH-TERMINAL');
+        this.openSynthTerminalDraft('VAULT CRATE CRACKED // SYNTH-TERMINAL', 'vault');
       }
     } else if (c.weapon) {
       this.drops.push({
@@ -2230,7 +2284,32 @@ export class LootLaneEngine {
     }
     const hud = this.getHudSnapshot();
     this.emitHud();
-    this.callbacks.onRunEnd({ ...this.stats }, this.weapon, hud.wingmen, hud.drones);
+
+    if (this.callbacks.onNodeComplete) {
+      const result: CombatNodeResult = {
+        victory,
+        nodeKind: this.currentNodeKind,
+        depth: this.currentDepth,
+        sector: this.currentSector,
+        heroHp: victory ? Math.max(1, Math.ceil(this.heroHp)) : 0,
+        heroMaxHp: Math.round(this.mods.heroMaxHp),
+        heroMaxShield: Math.round(this.mods.heroMaxShield),
+        weapon: cloneWeapon(this.weapon),
+        wingmen: this.wingmen.map((w) => ({ id: w.id, level: w.level, side: w.side })),
+        drones: this.drones.map((d) => ({ id: d.id, level: d.level, slotIndex: d.slotIndex })),
+        augmentIds: [...this.augmentIds],
+        mods: { ...this.mods },
+        runScrap: Math.round(this.runScrap),
+        scrapEarned: Math.max(0, Math.round(this.runScrap - this.nodeStartScrap)),
+        elitesDefeated: this.nodeElitesDefeated,
+        bossDefeated: Boolean(this.boss?.defeated),
+        lootGuard: { ...this.lootGuard },
+        stats: { ...this.stats },
+      };
+      this.callbacks.onNodeComplete(result);
+    } else {
+      this.callbacks.onRunEnd({ ...this.stats }, this.weapon, hud.wingmen, hud.drones);
+    }
   }
 
   // ==================== ENTITY UPDATES ====================
@@ -2994,10 +3073,15 @@ export class LootLaneEngine {
         this.spawnHordeColumn(hordeX, 5 + Math.floor(this.getPowerLevel()), scale, false, false);
       } else if (roll < 0.82) {
         // Weapon Crate + Flip-Gate vs Marching Horde + Explosive Barrel!
-        const rarity = generateWeapon({
-          powerLevel: this.getPowerLevel(),
-          lootLuckBonus: this.getTotalLootLuck(),
-        }).rarity;
+        const rarity = rollRarity(
+          {
+            depth: this.currentDepth,
+            sector: this.currentSector,
+            source: 'standard',
+            lootLuck: this.getTotalLootLuck(),
+          },
+          this.lootGuard
+        );
         this.spawnFlipGate(powerLaneA, Math.random() < 0.55 ? 'troopers' : this.pickStatGateKind(), null, true);
         this.spawnCrate(powerLaneB, 'armored', rarity, scale, null, -58);
         this.spawnHordeColumn(hordeX, 5, scale, Math.random() < 0.35, false);
@@ -3028,8 +3112,18 @@ export class LootLaneEngine {
       case 'opening_gate_crate': {
         // Signature Opening 3-Lane Beat: Troopers Gate (L) + Weapon Crate (C) vs Marching Horde (R)!
         this.activeHordeLane = 2;
+        const rarity = rollRarity(
+          {
+            depth: this.currentDepth,
+            sector: this.currentSector,
+            source: 'standard',
+            lootLuck: this.getTotalLootLuck(),
+            minRarity: clampEncounterFloor(minRarity, this.currentDepth, this.currentSector),
+          },
+          this.lootGuard
+        );
         this.spawnFlipGate(0, 'troopers', null, true);
-        this.spawnCrate(1, 'armored', minRarity ?? 'uncommon', scale, null, -60);
+        this.spawnCrate(1, 'armored', rarity, scale, null, -60);
         this.spawnHordeColumn(getLaneCenter(2), 5, scale, false, false);
         break;
       }
@@ -3041,15 +3135,18 @@ export class LootLaneEngine {
       }
       case 'barrel_ambush': {
         // Chain-detonatable barrels inside the Horde lane while 2 Power-Up options tempt you!
-        this.spawnFlipGate(powerLaneA, this.pickStatGateKind(), null, true);
-        this.spawnCrate(
-          powerLaneB,
-          'armored',
-          minRarity ?? 'uncommon',
-          scale,
-          null,
-          -62
+        const rarity = rollRarity(
+          {
+            depth: this.currentDepth,
+            sector: this.currentSector,
+            source: 'standard',
+            lootLuck: this.getTotalLootLuck(),
+            minRarity: clampEncounterFloor(minRarity, this.currentDepth, this.currentSector),
+          },
+          this.lootGuard
         );
+        this.spawnFlipGate(powerLaneA, this.pickStatGateKind(), null, true);
+        this.spawnCrate(powerLaneB, 'armored', rarity, scale, null, -62);
         this.spawnBarrel(hordeX - 18, -50, scale);
         this.spawnBarrel(hordeX + 18, -94, scale);
         this.spawnHordeColumn(hordeX, 7, scale, false, false);
@@ -3065,11 +3162,16 @@ export class LootLaneEngine {
       }
       case 'shielded_crate': {
         // Shield Barrier screening a juicy Crate in Power Lane B + Gate in Power Lane A vs Bruiser Horde!
-        const crateRarity = generateWeapon({
-          powerLevel: this.getPowerLevel(),
-          minRarity: minRarity ?? 'rare',
-          lootLuckBonus: this.getTotalLootLuck(),
-        }).rarity;
+        const crateRarity = rollRarity(
+          {
+            depth: this.currentDepth,
+            sector: this.currentSector,
+            source: 'vault',
+            lootLuck: this.getTotalLootLuck(),
+            minRarity: clampEncounterFloor(minRarity, this.currentDepth, this.currentSector),
+          },
+          this.lootGuard
+        );
         this.spawnFlipGate(powerLaneA, 'troopers', null, true);
         this.spawnShieldBarrier(powerBX, -36, scale);
         this.spawnCrate(powerLaneB, 'armored', crateRarity, scale, null, -112);
@@ -3111,8 +3213,18 @@ export class LootLaneEngine {
         break;
       }
       case 'escalation_gauntlet': {
+        const crateRarity = rollRarity(
+          {
+            depth: this.currentDepth,
+            sector: this.currentSector,
+            source: 'vault',
+            lootLuck: this.getTotalLootLuck(),
+            minRarity: clampEncounterFloor(minRarity, this.currentDepth, this.currentSector),
+          },
+          this.lootGuard
+        );
         this.spawnShieldBarrier(powerAX, -34, scale);
-        this.spawnCrate(powerLaneA, 'armored', minRarity ?? 'epic', scale, null, -108);
+        this.spawnCrate(powerLaneA, 'armored', crateRarity, scale, null, -108);
         this.spawnFlipGate(powerLaneB, 'troopers_mult', null, true);
         this.spawnEnemy('lane_sniper', powerBX, -52, scale);
         this.spawnBarrel(hordeX, -48, scale);
@@ -3197,6 +3309,8 @@ export class LootLaneEngine {
             powerLevel: this.getPowerLevel(),
             forcedRarity: rarity,
             lootLuckBonus: this.getTotalLootLuck(),
+            depth: this.currentDepth,
+            sector: this.currentSector,
           })
         : null;
 
@@ -3342,7 +3456,7 @@ export class LootLaneEngine {
     });
   }
 
-  private openSynthTerminalDraft(sourceLabel: string): void {
+  private openSynthTerminalDraft(sourceLabel: string, source: DropSource = 'standard'): void {
     this.state = 'draft';
     this.audio.setMusicMode('ducked');
     this.audio.playDraftOpen();
@@ -3352,6 +3466,10 @@ export class LootLaneEngine {
       currentWeapon: this.weapon,
       wingmen: this.wingmen,
       drones: this.drones,
+      depth: this.currentDepth,
+      sector: this.currentSector,
+      source,
+      lootGuard: this.lootGuard,
     });
     this.callbacks.onDraftTrigger(sourceLabel, options);
     this.emitHud();

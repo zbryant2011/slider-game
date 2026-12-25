@@ -39,6 +39,29 @@ export interface RarityMeta {
   salvageScrap: number;
 }
 
+// ---------- Depth-Scaled Rarity Economy (P2-1) ----------
+
+/** Rarity band derived from map depth + sector (`overdrive` = Sector 2+). */
+export type DepthBand = 'early' | 'mid' | 'late' | 'overdrive';
+
+/** Where a drop came from; modifies band weights/floors (see DROP_SOURCE_MODIFIERS). */
+export type DropSource = 'standard' | 'vault' | 'elite' | 'boss';
+
+/** Mutable soft anti-drought tracker (persisted in CampaignRunState between nodes). */
+export interface LootDroughtState {
+  consecutiveCommons: number;
+  sinceRarePlus: number;
+}
+
+/** Inputs for a single depth-scaled rarity roll. */
+export interface RarityRollContext {
+  depth: number; // 1..10
+  sector: number; // 1-based; 2+ = Overdrive band
+  source?: DropSource; // default 'standard'
+  lootLuck?: number; // additive luck (0.35 = +35%)
+  minRarity?: Rarity; // extra hard floor (combined with source floor)
+}
+
 export interface AffixRoll {
   id: AffixId;
   badge: string; // concise tag e.g. "+CRIT", "PIERCE", "+VAULT"
@@ -126,6 +149,106 @@ export interface PlayerMods {
   magnetRangeAdd: number;
   heroMaxHp: number;
   heroMaxShield: number;
+}
+
+// ---------- Persistent Campaign Run State (P2-1) ----------
+// Run-level loadout that persists across Route Map nodes. Per-node combat state
+// (Active Troopers, current Shield, entities, timeline) lives only inside the engine.
+
+/** Serializable Wingman slot (runtime cooldown/flash fields are rebuilt each node). */
+export interface CampaignWingmanSlot {
+  id: WingmanId;
+  level: 1 | 2 | 3;
+  side: 'left' | 'right';
+}
+
+/** Serializable Drone slot (runtime position/beam fields are rebuilt each node). */
+export interface CampaignDroneSlot {
+  id: DroneId;
+  level: 1 | 2 | 3;
+  slotIndex: 0 | 1;
+}
+
+/** Cumulative run counters (feeds Synth-Core payout in P2-7 and End-of-Run summary). */
+export interface CampaignRunTotals {
+  nodesCleared: number;
+  combatNodesCleared: number;
+  elitesDefeated: number;
+  bossesDefeated: number;
+  kills: number;
+  totalDamage: number;
+  highestCrit: number;
+  scrapEarned: number;
+  weaponsLooted: number;
+}
+
+export type CampaignRunStatus = 'active' | 'defeated' | 'extracted';
+
+export type CombatNodeKind =
+  | 'highway_clash'
+  | 'elite_convoy'
+  | 'vault_heist'
+  | 'boss_interchange';
+
+export type MapNodeType =
+  | CombatNodeKind
+  | 'chop_shop'
+  | 'service_bay'
+  | 'glitch_signal';
+
+/** JSON-serializable persistent run state (safe for localStorage auto-save in P2-2). */
+export interface CampaignRunState {
+  version: number;
+  runId: string;
+  seed: number;
+  runnerId: string;
+  status: CampaignRunStatus;
+  sector: number; // 1-based; 2+ = Overdrive Sectors
+  depth: number; // current/next map depth 1..10 within the sector
+  heroHp: number; // carries between nodes (heal via Service Bay / Chop Shop / Relics)
+  heroMaxHp: number;
+  heroMaxShield: number; // Shield refills to this at every node start
+  weapon: Weapon;
+  wingmen: CampaignWingmanSlot[];
+  drones: CampaignDroneSlot[];
+  augmentIds: string[]; // Passive Augments taken (stat effects are baked into `mods`)
+  relicIds: string[]; // Boss / Elite Relics (P2-3+)
+  mods: PlayerMods; // accumulated persistent stat mods (heroMaxHp/heroMaxShield mirror top-level fields)
+  runScrap: number;
+  baseStartingTroopers: number; // Active Troopers reset to this at every combat node
+  rerollCharges: number;
+  synthCoresEarned: number;
+  lootGuard: LootDroughtState;
+  totals: CampaignRunTotals;
+}
+
+/** Per-node parameters supplied by the Route Map (P2-2/P2-3) when launching combat. */
+export interface CombatNodeParams {
+  nodeKind?: CombatNodeKind;
+  depth?: number; // defaults to campaign.depth
+  sector?: number; // defaults to campaign.sector
+}
+
+/** Outcome of one combat node, written back into the campaign via applyCombatNodeResult(). */
+export interface CombatNodeResult {
+  victory: boolean;
+  nodeKind: CombatNodeKind;
+  depth: number;
+  sector: number;
+  heroHp: number;
+  heroMaxHp: number;
+  heroMaxShield: number;
+  weapon: Weapon;
+  wingmen: CampaignWingmanSlot[];
+  drones: CampaignDroneSlot[];
+  augmentIds: string[];
+  mods: PlayerMods;
+  runScrap: number; // total run scrap after the node
+  scrapEarned: number; // scrap gained during this node
+  elitesDefeated: number;
+  bossDefeated: boolean;
+  lootGuard: LootDroughtState;
+  stats: RunStats;
 }
 
 // ---------- Lane Interactables (P1-2) ----------
@@ -469,9 +592,13 @@ export interface HudSnapshot {
   wingmen: Array<{ id: WingmanId; name: string; level: 1 | 2 | 3; side: 'left' | 'right'; color: string }>;
   drones: Array<{ id: DroneId; name: string; level: 1 | 2 | 3; color: string }>;
   mods: PlayerMods;
+  depth: number;
+  sector: number;
+  baseStartingTroopers: number;
+  nodeKind: CombatNodeKind;
 }
 
-export type GameState = 'title' | 'playing' | 'draft' | 'paused' | 'victory' | 'gameover';
+export type GameState = 'title' | 'map' | 'playing' | 'draft' | 'paused' | 'victory' | 'gameover';
 
 export interface BalanceConfig {
   worldWidth: number;

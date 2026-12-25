@@ -1,11 +1,15 @@
 import type {
   AffixRoll,
+  DepthBand,
   DraftOption,
+  DropSource,
   DroneId,
   DroneSlot,
   LegendaryHookId,
+  LootDroughtState,
   PassiveAugment,
   Rarity,
+  RarityRollContext,
   Weapon,
   WeaponArchetypeId,
   WingmanId,
@@ -13,7 +17,16 @@ import type {
 } from './types';
 import {
   AFFIX_POOL,
-  BASE_RARITY_WEIGHTS,
+  CURATED_CARD_FLOOR_BY_DEPTH,
+  CURATED_UPGRADE_FLOOR_CAP,
+  DEPTH_BAND_BOUNDS,
+  DEPTH_BAND_RARITY_WEIGHTS,
+  DROP_SOURCE_MODIFIERS,
+  ENCOUNTER_FLOOR_CAP,
+  LOOT_ANTI_DROUGHT,
+  LOOT_LUCK_RARITY_SCALING,
+  MAX_MAP_DEPTH,
+  MIN_MAP_DEPTH,
   RARITY_ORDER,
   RARITY_TABLE,
   WEAPON_ARCHETYPE_LIST,
@@ -31,11 +44,17 @@ import {
 export { RARITY_ORDER, RARITY_TABLE } from './config/weapons';
 
 export interface GenerateWeaponOptions {
+  /** Stat scaling only (level/damage/salvage). Rarity is driven by depth/sector/source. */
   powerLevel?: number;
   forcedRarity?: Rarity;
   forcedArchetype?: WeaponArchetypeId;
   minRarity?: Rarity;
   lootLuckBonus?: number;
+  depth?: number; // map depth 1..10 (default 1)
+  sector?: number; // default 1
+  source?: DropSource; // default 'standard'
+  /** When supplied, the roll counts toward (and is protected by) the early anti-drought guard. */
+  lootGuard?: LootDroughtState | null;
 }
 
 export interface SynthDraftContext {
@@ -44,6 +63,10 @@ export interface SynthDraftContext {
   currentWeapon: Weapon;
   wingmen: WingmanSlot[];
   drones: DroneSlot[];
+  depth?: number; // default 1
+  sector?: number; // default 1
+  source?: DropSource; // what opened the terminal (vault / elite / standard)
+  lootGuard?: LootDroughtState | null;
 }
 
 const ARCHETYPE_BASE_BADGES: Record<WeaponArchetypeId, [string, string]> = {
@@ -107,45 +130,189 @@ function pickDistinctWeightedAffixes(count: number): AffixConfig[] {
   return chosen;
 }
 
+/** Clamps a map depth into the valid 1..10 range. */
+export function clampDepth(depth: number): number {
+  if (!Number.isFinite(depth)) return MIN_MAP_DEPTH;
+  return Math.max(MIN_MAP_DEPTH, Math.min(MAX_MAP_DEPTH, Math.round(depth)));
+}
+
+/** Resolves the rarity band for a map depth + sector (Sector 2+ → `overdrive`). */
+export function getDepthBand(depth: number, sector = 1): DepthBand {
+  if (sector >= DEPTH_BAND_BOUNDS.overdriveFromSector) return 'overdrive';
+  const d = clampDepth(depth);
+  if (d <= DEPTH_BAND_BOUNDS.earlyMaxDepth) return 'early';
+  if (d <= DEPTH_BAND_BOUNDS.midMaxDepth) return 'mid';
+  return 'late';
+}
+
+function rarityIndex(r: Rarity | undefined): number {
+  return r ? Math.max(0, RARITY_ORDER.indexOf(r)) : 0;
+}
+
+function higherRarity(a: Rarity, b: Rarity | undefined): Rarity {
+  return rarityIndex(b) > rarityIndex(a) ? (b as Rarity) : a;
+}
+
+function lowerRarity(a: Rarity, b: Rarity): Rarity {
+  return rarityIndex(b) < rarityIndex(a) ? b : a;
+}
+
+/** Fresh anti-drought tracker for a new run. */
+export function createLootDroughtState(): LootDroughtState {
+  return { consecutiveCommons: 0, sinceRarePlus: 0 };
+}
+
 /**
- * Rolls a weapon/crate rarity tier using BASE_RARITY_WEIGHTS shifted upward
- * by powerLevel (0..3+) and lootLuckBonus (e.g. +0.3 boosts rare/epic/legendary).
+ * Computes raw (unnormalized) rarity weights for a roll: depth-band base table →
+ * drop source multipliers → Loot Luck scaling → floors (source floor + ctx.minRarity) zeroed out.
  */
-export function rollRarity(powerLevel: number, lootLuckBonus = 0, minRarity?: Rarity): Rarity {
-  const pl = Math.max(0, Math.min(powerLevel, 6));
-  const luck = Math.max(0, lootLuckBonus);
+export function computeRarityWeights(ctx: RarityRollContext): Record<Rarity, number> {
+  const band = getDepthBand(ctx.depth, ctx.sector);
+  const base = DEPTH_BAND_RARITY_WEIGHTS[band];
+  const mod = DROP_SOURCE_MODIFIERS[ctx.source ?? 'standard'][band];
+  const luck = Math.max(0, Math.min(LOOT_LUCK_RARITY_SCALING.maxLuck, ctx.lootLuck ?? 0));
+  const floorIdx = rarityIndex(higherRarity(mod.floor, ctx.minRarity));
 
-  const weights: Record<Rarity, number> = {
-    common: Math.max(4, BASE_RARITY_WEIGHTS.common - pl * 6.5 - luck * 18),
-    uncommon: Math.max(10, BASE_RARITY_WEIGHTS.uncommon - pl * 2.5 - luck * 8),
-    rare: BASE_RARITY_WEIGHTS.rare + pl * 4.5 + luck * 14,
-    epic: BASE_RARITY_WEIGHTS.epic + pl * 4.2 + luck * 15,
-    legendary: BASE_RARITY_WEIGHTS.legendary + pl * 2.5 + luck * 11,
-  };
-
-  const minIdx = minRarity ? Math.max(0, RARITY_ORDER.indexOf(minRarity)) : 0;
-  let total = 0;
+  const weights = { ...base };
   for (let i = 0; i < RARITY_ORDER.length; i++) {
     const r = RARITY_ORDER[i];
-    if (i < minIdx) {
+    if (i < floorIdx) {
       weights[r] = 0;
-    } else {
-      total += weights[r];
+      continue;
+    }
+    const luckMult = Math.max(
+      LOOT_LUCK_RARITY_SCALING.minMult,
+      1 + luck * LOOT_LUCK_RARITY_SCALING.coef[r]
+    );
+    weights[r] = base[r] * (mod.weightMult[r] ?? 1) * luckMult;
+  }
+  return weights;
+}
+
+/** Normalized rarity probabilities (0..1) for a roll context — handy for DEV readouts. */
+export function getRarityOdds(ctx: RarityRollContext): Record<Rarity, number> {
+  const w = computeRarityWeights(ctx);
+  const total = RARITY_ORDER.reduce((s, r) => s + w[r], 0);
+  const odds = { common: 0, uncommon: 0, rare: 0, epic: 0, legendary: 0 } as Record<Rarity, number>;
+  if (total <= 0) return odds;
+  for (const r of RARITY_ORDER) odds[r] = w[r] / total;
+  return odds;
+}
+
+/** Extra floor imposed by the soft early anti-drought guard (Sector 1, Depth 1..2). */
+function getAntiDroughtFloor(ctx: RarityRollContext, guard: LootDroughtState | null | undefined): Rarity | undefined {
+  if (!guard) return undefined;
+  if (ctx.sector >= DEPTH_BAND_BOUNDS.overdriveFromSector) return undefined;
+  if (clampDepth(ctx.depth) > LOOT_ANTI_DROUGHT.maxDepth) return undefined;
+  if (guard.sinceRarePlus >= LOOT_ANTI_DROUGHT.rarePityAfter) return 'rare';
+  if (guard.consecutiveCommons >= LOOT_ANTI_DROUGHT.maxConsecutiveCommons) return 'uncommon';
+  return undefined;
+}
+
+/** Records a visible drop outcome into the anti-drought tracker. */
+export function recordLootDrop(guard: LootDroughtState, rarity: Rarity): void {
+  const idx = rarityIndex(rarity);
+  guard.consecutiveCommons = idx === 0 ? guard.consecutiveCommons + 1 : 0;
+  guard.sinceRarePlus = idx >= rarityIndex('rare') ? 0 : guard.sinceRarePlus + 1;
+}
+
+/**
+ * Rolls a weapon/crate rarity tier from the Depth-Band Rarity Table (P2-1),
+ * applying drop source modifiers, Loot Luck, floors and (if a guard is supplied)
+ * the soft early anti-drought guard. The guard is updated with the result.
+ */
+export function rollRarity(ctx: RarityRollContext, guard?: LootDroughtState | null): Rarity {
+  const droughtFloor = getAntiDroughtFloor(ctx, guard);
+  const effectiveCtx: RarityRollContext =
+    droughtFloor ? { ...ctx, minRarity: higherRarity(droughtFloor, ctx.minRarity) } : ctx;
+  const weights = computeRarityWeights(effectiveCtx);
+
+  let total = 0;
+  for (const r of RARITY_ORDER) total += weights[r];
+
+  let result: Rarity = RARITY_ORDER[RARITY_ORDER.length - 1];
+  if (total <= 0) {
+    result = higherRarity('common', effectiveCtx.minRarity);
+  } else {
+    let roll = Math.random() * total;
+    for (const r of RARITY_ORDER) {
+      if (weights[r] <= 0) continue;
+      roll -= weights[r];
+      if (roll <= 0) {
+        result = r;
+        break;
+      }
     }
   }
 
-  if (total <= 0) {
-    return RARITY_ORDER[minIdx];
-  }
+  if (guard) recordLootDrop(guard, result);
+  return result;
+}
 
-  let roll = Math.random() * total;
-  for (let i = minIdx; i < RARITY_ORDER.length; i++) {
-    const rarity = RARITY_ORDER[i];
-    roll -= weights[rarity];
-    if (roll <= 0) return rarity;
+/** Curated Synth-Terminal weapon card floor (`uncommon` D1–2 → `rare` D3–6 → `epic` D7+; Sector 2+ = deepest). */
+export function getCuratedCardFloor(depth: number, sector = 1): Rarity {
+  const d = sector >= DEPTH_BAND_BOUNDS.overdriveFromSector ? MAX_MAP_DEPTH : clampDepth(depth);
+  for (const entry of CURATED_CARD_FLOOR_BY_DEPTH) {
+    if (d <= entry.maxDepth) return entry.floor;
   }
+  return CURATED_CARD_FLOOR_BY_DEPTH[CURATED_CARD_FLOOR_BY_DEPTH.length - 1].floor;
+}
 
-  return RARITY_ORDER[RARITY_ORDER.length - 1];
+/** Clamps a scripted encounter rarity hint (e.g. timeline `minRarity`) to the band's allowed floor cap. */
+export function clampEncounterFloor(hint: Rarity | undefined, depth: number, sector = 1): Rarity | undefined {
+  if (!hint) return undefined;
+  return lowerRarity(hint, ENCOUNTER_FLOOR_CAP[getDepthBand(depth, sector)]);
+}
+
+export interface RaritySimulationResult {
+  depth: number;
+  sector: number;
+  band: DepthBand;
+  source: DropSource;
+  luck: number;
+  n: number;
+  counts: Record<Rarity, number>;
+  pct: Record<Rarity, number>; // 0..100
+  maxCommonStreak: number;
+}
+
+/**
+ * Pure Monte-Carlo helper for the DEV drawer "Simulate 1000 Rolls" readout (P2-8) and tuning.
+ * Uses a private anti-drought tracker (when `withGuard`) so it never touches live run state.
+ */
+export function simulateRarityRolls(
+  depth: number,
+  sector = 1,
+  source: DropSource = 'standard',
+  luck = 0,
+  n = 1000,
+  withGuard = true
+): RaritySimulationResult {
+  const counts = { common: 0, uncommon: 0, rare: 0, epic: 0, legendary: 0 } as Record<Rarity, number>;
+  const guard = withGuard ? createLootDroughtState() : null;
+  const ctx: RarityRollContext = { depth, sector, source, lootLuck: luck };
+  let streak = 0;
+  let maxCommonStreak = 0;
+  const total = Math.max(1, Math.floor(n));
+  for (let i = 0; i < total; i++) {
+    const r = rollRarity(ctx, guard);
+    counts[r]++;
+    streak = r === 'common' ? streak + 1 : 0;
+    if (streak > maxCommonStreak) maxCommonStreak = streak;
+  }
+  const pct = { common: 0, uncommon: 0, rare: 0, epic: 0, legendary: 0 } as Record<Rarity, number>;
+  for (const r of RARITY_ORDER) pct[r] = Math.round((counts[r] / total) * 1000) / 10;
+  return {
+    depth: clampDepth(depth),
+    sector,
+    band: getDepthBand(depth, sector),
+    source,
+    luck,
+    n: total,
+    counts,
+    pct,
+    maxCommonStreak,
+  };
 }
 
 /**
@@ -289,14 +456,41 @@ function buildTagBadges(weapon: Weapon): string[] {
   return badges;
 }
 
+/** Steps a rarity up (or down if negative) within RARITY_ORDER, clamped at common..legendary. */
+export function bumpRarity(rarity: Rarity, steps = 1): Rarity {
+  const idx = rarityIndex(rarity);
+  const next = Math.max(0, Math.min(RARITY_ORDER.length - 1, idx + Math.round(steps)));
+  return RARITY_ORDER[next];
+}
+
+/** Returns a safe copy of a weapon (cloned arrays) so run state does not alias live engine state. */
+export function cloneWeapon(w: Weapon): Weapon {
+  return {
+    ...w,
+    affixes: w.affixes.map((a) => ({ ...a })),
+    tagBadges: [...w.tagBadges],
+  };
+}
+
 /**
- * Generates a rolled RPG weapon across the 4 Phase 1 archetypes with rarity-scaled
+ * Generates a rolled RPG weapon across the active archetypes with rarity-scaled
  * stats, distinct affixes, Legendary archetype hooks, readable drop badges, and salvage scrap.
  */
 export function generateWeapon(options?: GenerateWeaponOptions): Weapon {
-  const powerLevel = Math.max(0, options?.powerLevel ?? 0);
+  const depth = clampDepth(options?.depth ?? 1);
+  const sector = Math.max(1, options?.sector ?? 1);
+  const source: DropSource = options?.source ?? 'standard';
+  const powerLevel =
+    options?.powerLevel !== undefined
+      ? Math.max(0, options.powerLevel)
+      : Math.max(0, (depth - 1) * 0.25 + (sector - 1) * 2.0);
   const lootLuckBonus = options?.lootLuckBonus ?? 0;
-  const rarity = options?.forcedRarity ?? rollRarity(powerLevel, lootLuckBonus, options?.minRarity);
+  const rarity =
+    options?.forcedRarity ??
+    rollRarity(
+      { depth, sector, source, lootLuck: lootLuckBonus, minRarity: options?.minRarity },
+      options?.lootGuard
+    );
   const archetypeId = options?.forcedArchetype ?? pick(WEAPON_ARCHETYPE_LIST);
 
   const cfg = WEAPON_ARCHETYPES[archetypeId];
@@ -577,6 +771,10 @@ function pickAugmentOption(
 }
 
 function generateCuratedWeaponCard(ctx: SynthDraftContext): DraftOption {
+  const depth = clampDepth(ctx.depth ?? 1);
+  const sector = Math.max(1, ctx.sector ?? 1);
+  const band = getDepthBand(depth, sector);
+  const source: DropSource = ctx.source ?? 'standard';
   const otherArchetypes = WEAPON_ARCHETYPE_LIST.filter((a) => a !== ctx.currentWeapon.archetype);
   const currentRarityIdx = RARITY_ORDER.indexOf(ctx.currentWeapon.rarity);
 
@@ -586,28 +784,38 @@ function generateCuratedWeaponCard(ctx: SynthDraftContext): DraftOption {
     ? pick(otherArchetypes)
     : ctx.currentWeapon.archetype;
 
-  let minRarity: Rarity = ctx.powerLevel >= 2 ? 'epic' : 'rare';
-  if (!pickDifferentArchetype && currentRarityIdx >= RARITY_ORDER.indexOf('rare')) {
-    minRarity = RARITY_ORDER[Math.min(RARITY_ORDER.length - 1, currentRarityIdx + 1)];
+  const baseFloor = getCuratedCardFloor(depth, sector);
+  let minRarity: Rarity = baseFloor;
+  if (!pickDifferentArchetype) {
+    const capIdx = rarityIndex(CURATED_UPGRADE_FLOOR_CAP[band]);
+    const bumpedIdx = Math.min(capIdx, currentRarityIdx + 1);
+    minRarity = higherRarity(baseFloor, RARITY_ORDER[bumpedIdx]);
   }
 
   const weapon = generateWeapon({
-    powerLevel: ctx.powerLevel + 0.35,
+    powerLevel: ctx.powerLevel + 0.25,
     forcedArchetype,
     minRarity,
-    lootLuckBonus: ctx.lootLuckBonus + 0.35,
+    lootLuckBonus: ctx.lootLuckBonus,
+    depth,
+    sector,
+    source,
+    lootGuard: ctx.lootGuard,
   });
 
   return makeWeaponCard(weapon, ctx.currentWeapon);
 }
 
 /**
- * Generates exactly 3 distinct Synth-Terminal Draft cards (P1-5):
+ * Generates exactly 3 distinct Synth-Terminal Draft cards (P1-5 / P2-1):
  * - Card 1: Wingman or Drone slot (strongly favors Lv.1→2 / Lv.2→3 OVERDRIVE upgrades or empty-slot recruits; falls back to Legendary Augment if all 4 slots are Lv.3).
- * - Card 2: Opposite-category Class Slot if available, OR high-tier Passive Augment.
- * - Card 3: Curated high-tier Weapon (Rare/Epic/Legendary with DPS delta readout) OR Passive Augment.
+ * - Card 2: Opposite-category Class Slot if available, OR Passive Augment (scaled by depth band).
+ * - Card 3: Curated depth-scaled Weapon (with DPS delta readout) OR Passive Augment.
  */
 export function generateSynthTerminalDraft(ctx: SynthDraftContext): DraftOption[] {
+  const depth = clampDepth(ctx.depth ?? 1);
+  const sector = Math.max(1, ctx.sector ?? 1);
+  const preferHighTier = getDepthBand(depth, sector) !== 'early';
   const cards: DraftOption[] = [];
   const usedKeys = new Set<string>();
 
@@ -649,7 +857,7 @@ export function generateSynthTerminalDraft(ctx: SynthDraftContext): DraftOption[
     pushEntry(pickAugmentOption(usedKeys, true, true));
   }
 
-  // --- Card 2: Opposite Class Slot OR High-Tier Passive Augment ---
+  // --- Card 2: Opposite Class Slot OR Passive Augment ---
   const totalSlotsFilled = ctx.wingmen.length + ctx.drones.length;
   const preferSecondClass = totalSlotsFilled < 3 ? 0.78 : 0.58;
   let addedCard2 = false;
@@ -671,13 +879,13 @@ export function generateSynthTerminalDraft(ctx: SynthDraftContext): DraftOption[
   }
 
   if (!addedCard2) {
-    addedCard2 = pushEntry(pickAugmentOption(usedKeys, true, false));
+    addedCard2 = pushEntry(pickAugmentOption(usedKeys, preferHighTier, false));
   }
   if (!addedCard2) {
     pushEntry(pickWingmanOption(ctx.wingmen, usedKeys) ?? pickDroneOption(ctx.drones, usedKeys));
   }
 
-  // --- Card 3: Curated High-Tier Weapon OR Passive Augment ---
+  // --- Card 3: Curated Depth-Scaled Weapon OR Passive Augment ---
   const card2WasAugment = cards.some((c) => c.kind === 'augment');
   const offerCuratedWeapon = card2WasAugment || Math.random() < 0.76;
 
@@ -686,7 +894,7 @@ export function generateSynthTerminalDraft(ctx: SynthDraftContext): DraftOption[
     usedKeys.add(`weapon:${weaponCard.weapon?.id ?? weaponCard.id}`);
     cards.push(weaponCard);
   } else {
-    const augEntry = pickAugmentOption(usedKeys, true, false);
+    const augEntry = pickAugmentOption(usedKeys, preferHighTier, false);
     if (!pushEntry(augEntry)) {
       const weaponCard = generateCuratedWeaponCard(ctx);
       cards.push(weaponCard);

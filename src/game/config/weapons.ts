@@ -1,4 +1,12 @@
-import type { AffixId, LegendaryHookId, Rarity, RarityMeta, WeaponArchetypeId } from '../types';
+import type {
+  AffixId,
+  DepthBand,
+  DropSource,
+  LegendaryHookId,
+  Rarity,
+  RarityMeta,
+  WeaponArchetypeId,
+} from '../types';
 
 export const RARITY_ORDER: Rarity[] = ['common', 'uncommon', 'rare', 'epic', 'legendary'];
 
@@ -314,10 +322,118 @@ export const AFFIX_POOL: AffixConfig[] = [
   },
 ];
 
-export const BASE_RARITY_WEIGHTS: Record<Rarity, number> = {
-  common: 34,
-  uncommon: 32,
-  rare: 20,
-  epic: 10,
-  legendary: 4,
+// ==================== DEPTH-SCALED RARITY ECONOMY (Phase 2 · P2-1) ====================
+// Replaces the Phase 1 flat BASE_RARITY_WEIGHTS + linear powerLevel ramp.
+// See docs/design/progression.md §3 for the target distribution.
+
+/** Map depth range within a Sector (Route Map rows). */
+export const MIN_MAP_DEPTH = 1;
+export const MAX_MAP_DEPTH = 10;
+
+/**
+ * Depth-band boundaries. Sector 2+ always uses the `overdrive` band regardless of depth.
+ * Early = Depth 1..earlyMaxDepth, Mid = ..midMaxDepth, Late = the rest.
+ */
+export const DEPTH_BAND_BOUNDS = {
+  earlyMaxDepth: 3,
+  midMaxDepth: 7,
+  overdriveFromSector: 2,
+} as const;
+
+/** Standard-drop rarity weights per depth band (each row sums to 100). */
+export const DEPTH_BAND_RARITY_WEIGHTS: Record<DepthBand, Record<Rarity, number>> = {
+  early: { common: 42, uncommon: 40, rare: 14.5, epic: 3.0, legendary: 0.5 },
+  mid: { common: 22, uncommon: 38, rare: 26.5, epic: 11.0, legendary: 2.5 },
+  late: { common: 8, uncommon: 24, rare: 36.0, epic: 24.0, legendary: 8.0 },
+  overdrive: { common: 4, uncommon: 16, rare: 34.0, epic: 32.0, legendary: 14.0 },
+};
+
+export interface DropSourceBandModifier {
+  /** Minimum rarity this source can ever roll in this band. */
+  floor: Rarity;
+  /** Multipliers applied to the band's base weights (missing keys = ×1). */
+  weightMult: Partial<Record<Rarity, number>>;
+}
+
+/**
+ * Drop source modifiers. Vaults / Loot-Speeders boost Epic/Legendary weights (~2× Epic, ~5× Legendary)
+ * without hard-forcing early Legendaries. Elite/Boss sources apply floors (Rare early/mid, Epic late)
+ * with boosted Legendary odds (~3% early → ~10% mid → ~22% late).
+ */
+export const DROP_SOURCE_MODIFIERS: Record<DropSource, Record<DepthBand, DropSourceBandModifier>> = {
+  standard: {
+    early: { floor: 'common', weightMult: {} },
+    mid: { floor: 'common', weightMult: {} },
+    late: { floor: 'common', weightMult: {} },
+    overdrive: { floor: 'common', weightMult: {} },
+  },
+  vault: {
+    early: { floor: 'uncommon', weightMult: { uncommon: 0.9, rare: 1.3, epic: 2.2, legendary: 5.0 } },
+    mid: { floor: 'uncommon', weightMult: { uncommon: 0.85, rare: 1.2, epic: 1.8, legendary: 3.0 } },
+    late: { floor: 'rare', weightMult: { rare: 1.0, epic: 1.4, legendary: 2.0 } },
+    overdrive: { floor: 'rare', weightMult: { rare: 0.9, epic: 1.25, legendary: 1.6 } },
+  },
+  elite: {
+    early: { floor: 'rare', weightMult: { legendary: 1.1 } }, // ~2.8% Legendary
+    mid: { floor: 'rare', weightMult: { legendary: 1.75 } }, // ~10% Legendary
+    late: { floor: 'epic', weightMult: { legendary: 0.85 } }, // ~22% Legendary
+    overdrive: { floor: 'epic', weightMult: { legendary: 1.0 } }, // ~30% Legendary
+  },
+  boss: {
+    early: { floor: 'rare', weightMult: { epic: 1.3, legendary: 1.6 } },
+    mid: { floor: 'rare', weightMult: { epic: 1.2, legendary: 2.2 } },
+    late: { floor: 'epic', weightMult: { legendary: 1.1 } },
+    overdrive: { floor: 'epic', weightMult: { legendary: 1.3 } },
+  },
+};
+
+/**
+ * Loot Luck → rarity weight scaling. Each tier's weight is multiplied by (1 + luck × coef),
+ * clamped to `minMult`. With +35% luck at Depth 1: Epic ~3% → ~5.8%, Legendary ~0.5% → ~1.2%.
+ */
+export const LOOT_LUCK_RARITY_SCALING = {
+  maxLuck: 1.5,
+  coef: { common: -1.2, uncommon: -0.2, rare: 1.0, epic: 2.0, legendary: 3.0 } as Record<Rarity, number>,
+  minMult: 0.2,
+};
+
+/**
+ * Synth-Terminal curated weapon card floor by depth (`uncommon` 1–2 → `rare` 3–6 → `epic` 7+).
+ * Sector 2+ always uses the deepest entry.
+ */
+export const CURATED_CARD_FLOOR_BY_DEPTH: Array<{ maxDepth: number; floor: Rarity }> = [
+  { maxDepth: 2, floor: 'uncommon' },
+  { maxDepth: 6, floor: 'rare' },
+  { maxDepth: MAX_MAP_DEPTH, floor: 'epic' },
+];
+
+/**
+ * Highest floor a curated card may push to when "upgrading" the current archetype (+1 tier),
+ * so a lucky early Rare can't snowball into a guaranteed Node 1 Epic.
+ */
+export const CURATED_UPGRADE_FLOOR_CAP: Record<DepthBand, Rarity> = {
+  early: 'rare',
+  mid: 'epic',
+  late: 'legendary',
+  overdrive: 'legendary',
+};
+
+/**
+ * Highest rarity floor a scripted encounter (e.g. timeline `minRarity` on crates) may impose per band.
+ * Timeline hints above this cap are clamped so Phase 1 pacing can't force early Epics.
+ */
+export const ENCOUNTER_FLOOR_CAP: Record<DepthBand, Rarity> = {
+  early: 'uncommon',
+  mid: 'rare',
+  late: 'epic',
+  overdrive: 'epic',
+};
+
+/** Soft early anti-drought guard (Depth 1..maxDepth in Sector 1 only). */
+export const LOOT_ANTI_DROUGHT = {
+  maxDepth: 2,
+  /** After this many Commons in a row, the next roll is floored at Uncommon (never 4+ in a row). */
+  maxConsecutiveCommons: 3,
+  /** After this many non-Rare+ drops in a row, the next roll is floored at Rare. */
+  rarePityAfter: 9,
 };
