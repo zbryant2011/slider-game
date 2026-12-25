@@ -133,6 +133,14 @@ export interface PassiveAugment {
   stats: string[];
 }
 
+export interface BossRelic {
+  id: string;
+  title: string;
+  description: string;
+  rarity: 'legendary';
+  stats: string[];
+}
+
 export interface PlayerMods {
   damageMult: number;
   fireRateMult: number;

@@ -402,3 +402,48 @@ export const PASSIVE_AUGMENTS: PassiveAugment[] = [
     stats: ['+35% LOOT LUCK', '+40% SCRAP GAIN'],
   },
 ];
+
+export const BOSS_RELICS = [
+  {
+    id: 'barracks_uplink',
+    title: 'Barracks Drop-Uplink',
+    description: 'Deploy deeper every node with a larger Base Trooper Pack and faster squad volleys.',
+    rarity: 'legendary' as const,
+    stats: ['+2 BASE TROOPERS', '+15% SQUAD ROF'],
+  },
+  {
+    id: 'overdrive_relay',
+    title: 'Overdrive Sync Relay',
+    description: 'Force-upgrades every equipped Wingman & Drone by +1 Level (up to Lv.3) and boosts damage.',
+    rarity: 'legendary' as const,
+    stats: ['+1 LV ALL SLOTS', '+20% DAMAGE'],
+  },
+  {
+    id: 'aegis_reactor',
+    title: 'Aegis Pulse Reactor',
+    description: 'Reinforces Hero shields massively, accelerates shield regen, and restores Hero hull.',
+    rarity: 'legendary' as const,
+    stats: ['+35% MAX SHIELD', '+50% SHD REGEN', '+35% HP HEAL'],
+  },
+  {
+    id: 'overcrit_engine',
+    title: 'Boss Overcrit Engine',
+    description: 'Pushes Crit Chance deeper past 100% and escalates Overcrit multiplier to 2.0×.',
+    rarity: 'legendary' as const,
+    stats: ['+25% CRIT CHANCE', '+60% CRIT DMG', '2.0× OVERCRIT'],
+  },
+  {
+    id: 'hyper_ammo_forge',
+    title: 'Hyper-Ammo Forge',
+    description: 'Fires an extra projectile per Hero volley with bonus pierce and rapid cycling.',
+    rarity: 'legendary' as const,
+    stats: ['+1 MULTISHOT', '+1 PIERCE', '+20% FIRE RATE'],
+  },
+  {
+    id: 'syndicate_vault_key',
+    title: 'Syndicate Vault Key',
+    description: 'Cracks the black-market economy wide open with Luck, Scrap scaling, and instant Scrap.',
+    rarity: 'legendary' as const,
+    stats: ['+30% LOOT LUCK', '+50% SCRAP GAIN', '+120 SCRAP'],
+  },
+];

@@ -1,5 +1,6 @@
 import type {
   AffixRoll,
+  BossRelic,
   DepthBand,
   DraftOption,
   DropSource,
@@ -34,6 +35,7 @@ import {
 } from './config/weapons';
 import type { AffixConfig } from './config/weapons';
 import {
+  BOSS_RELICS,
   DRONE_CONFIGS,
   DRONE_IDS,
   PASSIVE_AUGMENTS,
@@ -910,4 +912,17 @@ export function generateSynthTerminalDraft(ctx: SynthDraftContext): DraftOption[
   }
 
   return cards.slice(0, 3);
+}
+
+/** Picks distinct Boss Relic choices, prioritizing unowned relics (P2-3). */
+export function pickBossRelicChoices(ownedRelicIds: string[], count = 3): BossRelic[] {
+  const unowned = BOSS_RELICS.filter((r) => !ownedRelicIds.includes(r.id));
+  const pool = [...(unowned.length >= count ? unowned : BOSS_RELICS)];
+  const chosen: BossRelic[] = [];
+  while (chosen.length < count && pool.length > 0) {
+    const idx = Math.floor(Math.random() * pool.length);
+    chosen.push(pool[idx]);
+    pool.splice(idx, 1);
+  }
+  return chosen;
 }

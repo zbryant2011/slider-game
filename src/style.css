@@ -1980,3 +1980,41 @@ body {
   color: #f4f7ff;
   background: rgba(28, 18, 56, 0.95);
 }
+
+/* ---------- Phase 2: Node Clear & Boss Relic Overlays (P2-3) ---------- */
+
+.elite-draft-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.boss-clear-card {
+  border-color: rgba(255, 123, 0, 0.55);
+  box-shadow: 0 0 36px rgba(255, 123, 0, 0.24);
+}
+
+.primary-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: grayscale(0.4);
+}
+
+.summary-relic-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.summary-relic-pill {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  color: #fbbf24;
+  background: rgba(255, 123, 0, 0.16);
+  border: 1px solid rgba(255, 123, 0, 0.45);
+  border-radius: 6px;
+  padding: 2px 6px;
+}

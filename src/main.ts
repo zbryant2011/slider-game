@@ -3,16 +3,19 @@ import { LootLaneEngine } from './game/engine';
 import { initAutoUpdater } from './updater';
 import { RARITY_TABLE } from './game/config/weapons';
 import { BALANCE, DEFAULT_BALANCE_CONFIG } from './game/config/balance';
-import { DRONE_CONFIGS, WINGMAN_CONFIGS } from './game/config/classes';
+import { BOSS_RELICS, DRONE_CONFIGS, WINGMAN_CONFIGS } from './game/config/classes';
 import { MAP_NODE_META } from './game/config/map';
 import {
+  applyBossRelicToCampaign,
   applyCombatNodeResult,
+  applyDraftOptionToCampaign,
   clearCampaignRun,
   createCampaignRun,
   loadCampaignRun,
   saveCampaignRun,
 } from './game/campaign';
-import { getMapNode, getSelectableNodeIds, markMapNodeCleared } from './game/map';
+import { generateSynthTerminalDraft, pickBossRelicChoices } from './game/loot';
+import { generateSectorMap, getMapNode, getSelectableNodeIds, markMapNodeCleared } from './game/map';
 import type {
   BalanceConfig,
   CampaignRunState,
@@ -157,6 +160,25 @@ function boot(): void {
   const stopStubTitle = getEl<HTMLElement>('stop-stub-title');
   const stopStubDesc = getEl<HTMLElement>('stop-stub-desc');
   const btnStopStubClaim = getEl<HTMLButtonElement>('btn-stop-stub-claim');
+
+  // Node Clear & Boss Relic Overlays (P2-3)
+  const overlayNodeClear = getEl<HTMLElement>('overlay-node-clear');
+  const ncKicker = getEl<HTMLElement>('nc-kicker');
+  const ncTitle = getEl<HTMLElement>('nc-title');
+  const ncStats = getEl<HTMLElement>('nc-stats');
+  const ncEliteDraft = getEl<HTMLElement>('nc-elite-draft');
+  const ncEliteChoices = getEl<HTMLElement>('nc-elite-choices');
+  const btnNcMap = getEl<HTMLButtonElement>('btn-nc-map');
+
+  const overlayBossClear = getEl<HTMLElement>('overlay-boss-clear');
+  const bcKicker = getEl<HTMLElement>('bc-kicker');
+  const bcTitle = getEl<HTMLElement>('bc-title');
+  const bcRelicPhase = getEl<HTMLElement>('bc-relic-phase');
+  const bcRelicChoices = getEl<HTMLElement>('bc-relic-choices');
+  const bcDecisionPhase = getEl<HTMLElement>('bc-decision-phase');
+  const bcRelicClaimedMsg = getEl<HTMLElement>('bc-relic-claimed-msg');
+  const btnBcNextSector = getEl<HTMLButtonElement>('btn-bc-next-sector');
+  const btnBcExtract = getEl<HTMLButtonElement>('btn-bc-extract');
 
   const bestScrapVal = getEl<HTMLElement>('best-scrap-val');
   const bestCritVal = getEl<HTMLElement>('best-crit-val');
@@ -469,53 +491,71 @@ function boot(): void {
     wingmen: HudSnapshot['wingmen'],
     drones: HudSnapshot['drones']
   ): void {
-    saveBest(stats);
+    const campaign = activeCampaign;
+    const isExtracted = campaign?.status === 'extracted';
+    const isWin = stats.victory || isExtracted;
+    const bestPayload: RunStats = campaign
+      ? {
+          ...stats,
+          victory: isWin,
+          scrapCollected: Math.max(stats.scrapCollected, campaign.totals.scrapEarned),
+          highestCrit: Math.max(stats.highestCrit, campaign.totals.highestCrit),
+        }
+      : stats;
+    saveBest(bestPayload);
     refreshBestStrip();
     setDebugOpen(false);
 
-    summaryCard.classList.toggle('is-victory', stats.victory);
-    summaryCard.classList.toggle('is-defeat', !stats.victory);
+    summaryCard.classList.toggle('is-victory', isWin);
+    summaryCard.classList.toggle('is-defeat', !isWin);
 
-    if (stats.victory) {
+    if (isExtracted) {
+      summaryKicker.textContent = `EXTRACTED // SECTOR ${campaign?.sector ?? 1} CLEARED`;
+      summaryTitle.textContent = 'RUN BANKED';
+    } else if (stats.victory) {
       summaryKicker.textContent = 'ZONE CLEARED // OUTRUN WAR-RIG DESTROYED';
       summaryTitle.textContent = 'VICTORY';
     } else {
-      summaryKicker.textContent = 'SIGNAL LOST // RUN OVER';
+      summaryKicker.textContent = `SIGNAL LOST // SECTOR ${campaign?.sector ?? 1} · DEPTH ${campaign?.depth ?? 1}`;
       summaryTitle.textContent = 'RUN OVER';
     }
 
-    const overcritNote =
-      stats.overcritCount > 0
-        ? `${stats.overcritCount} overcrit${stats.overcritCount === 1 ? '' : 's'}`
-        : '0 overcrits';
+    const totalDmg = campaign ? campaign.totals.totalDamage : stats.totalDamage;
+    const bestCrit = campaign ? Math.max(campaign.totals.highestCrit, stats.highestCrit) : stats.highestCrit;
+    const totalScrap = campaign ? campaign.totals.scrapEarned : stats.scrapCollected;
+    const totalKills = campaign ? campaign.totals.kills : stats.kills;
+    const nodesCleared = campaign ? campaign.totals.nodesCleared : stats.victory ? 1 : 0;
+    const sectorReached = campaign ? campaign.sector : 1;
+    const depthReached = campaign ? campaign.depth : 1;
 
     summaryStats.innerHTML = `
       <div class="stat-box">
-        <span>MAX TROOPER PACK</span>
-        <strong style="color:#22d3ee">x${stats.maxTroopers}</strong>
+        <span>NODES CLEARED</span>
+        <strong style="color:#22d3ee">${nodesCleared}</strong>
+        <small>S${sectorReached} · D${depthReached}</small>
       </div>
       <div class="stat-box">
         <span>TOTAL DAMAGE</span>
-        <strong>${Math.round(stats.totalDamage).toLocaleString()}</strong>
+        <strong>${Math.round(totalDmg).toLocaleString()}</strong>
       </div>
       <div class="stat-box">
         <span>HIGHEST CRIT</span>
-        <strong style="color:#fde047">${stats.highestCrit > 0 ? Math.round(stats.highestCrit).toLocaleString() : '—'}</strong>
-        <small>${escapeHtml(overcritNote)}</small>
+        <strong style="color:#fde047">${bestCrit > 0 ? Math.round(bestCrit).toLocaleString() : '—'}</strong>
+        <small>${campaign?.totals.elitesDefeated ?? 0} elites · ${campaign?.totals.bossesDefeated ?? 0} bosses</small>
       </div>
       <div class="stat-box">
-        <span>RUN SCRAP</span>
-        <strong style="color:#fb923c">⚙ ${Math.floor(stats.scrapCollected).toLocaleString()}</strong>
+        <span>TOTAL SCRAP</span>
+        <strong style="color:#fb923c">⚙ ${Math.floor(totalScrap).toLocaleString()}</strong>
       </div>
       <div class="stat-box">
-        <span>ELAPSED TIME</span>
-        <strong>${formatTime(stats.elapsedSeconds)}</strong>
-        <small>${Math.round(stats.zoneProgress * 100)}% zone</small>
+        <span>BASE PACK</span>
+        <strong style="color:#22c55e">x${campaign?.baseStartingTroopers ?? BALANCE.startingTroopers}</strong>
+        <small>Peak node: x${stats.maxTroopers}</small>
       </div>
       <div class="stat-box">
         <span>HOSTILES SLAIN</span>
-        <strong>${stats.kills.toLocaleString()}</strong>
-        <small>${stats.cratesBroken} crates · ${stats.gatesFlipped} gates</small>
+        <strong>${totalKills.toLocaleString()}</strong>
+        <small>${formatTime(stats.elapsedSeconds)} last node</small>
       </div>
     `;
 
@@ -560,15 +600,26 @@ function boot(): void {
             .join('')
         : '<span class="summary-unit-empty">No Wingmen or Orbital Drones deployed</span>';
 
+    const relicIds = campaign?.relicIds ?? [];
+    const relicStripHtml =
+      relicIds.length > 0
+        ? `<div class="summary-relic-strip">${relicIds
+            .map((id) => {
+              const relic = BOSS_RELICS.find((r) => r.id === id);
+              return `<span class="summary-relic-pill">👑 ${escapeHtml(relic ? relic.title : id)}</span>`;
+            })
+            .join('')}</div>`
+        : '';
+
     summarySquad.innerHTML = `
       <div class="summary-squad-title">ACTIVE WINGMEN &amp; ORBITAL DRONES (${squadUnits.length}/4)</div>
       <div class="summary-squad-list">${squadListHtml}</div>
+      ${relicStripHtml}
     `;
 
+    hideAllOverlays();
     hudTop.classList.add('hidden');
     hudBottom.classList.add('hidden');
-    overlayDraft.classList.add('hidden');
-    overlayPause.classList.add('hidden');
     overlaySummary.classList.remove('hidden');
   }
 
@@ -587,6 +638,8 @@ function boot(): void {
     overlayStart.classList.add('hidden');
     overlayMap.classList.add('hidden');
     overlayStopStub.classList.add('hidden');
+    overlayNodeClear.classList.add('hidden');
+    overlayBossClear.classList.add('hidden');
     overlayDraft.classList.add('hidden');
     overlayPause.classList.add('hidden');
     overlaySummary.classList.add('hidden');
@@ -859,6 +912,163 @@ function boot(): void {
     overlayStopStub.classList.remove('hidden');
   }
 
+  let lastBossStats: RunStats | null = null;
+
+  function showNodeClearModal(result: CombatNodeResult): void {
+    const campaign = activeCampaign;
+    const nodeMeta = MAP_NODE_META[result.nodeKind];
+    hideAllOverlays();
+    hudTop.classList.add('hidden');
+    hudBottom.classList.add('hidden');
+
+    ncKicker.textContent = `SECTOR ${result.sector} · DEPTH ${result.depth}/${campaign?.map?.totalRows ?? 10} CLEARED`;
+    ncTitle.textContent = `${nodeMeta.label.toUpperCase()} CLEARED`;
+    ncTitle.style.color = nodeMeta.color;
+
+    ncStats.innerHTML = `
+      <div class="stat-box">
+        <span>SCRAP EARNED</span>
+        <strong style="color:#fb923c">+⚙ ${Math.round(result.scrapEarned)}</strong>
+        <small>Bank: ⚙ ${Math.floor(result.runScrap)}</small>
+      </div>
+      <div class="stat-box">
+        <span>HERO HP</span>
+        <strong style="color:#22c55e">${Math.ceil(result.heroHp)}/${Math.round(result.heroMaxHp)}</strong>
+        <small>Shield refills next node</small>
+      </div>
+      <div class="stat-box">
+        <span>HOSTILES SLAIN</span>
+        <strong>${result.stats.kills}</strong>
+        <small>Peak pack: x${result.stats.maxTroopers}</small>
+      </div>
+      <div class="stat-box">
+        <span>HIGHEST CRIT</span>
+        <strong style="color:#fde047">${result.stats.highestCrit > 0 ? Math.round(result.stats.highestCrit).toLocaleString() : '—'}</strong>
+        <small>${formatTime(result.stats.elapsedSeconds)}</small>
+      </div>
+    `;
+
+    if (result.nodeKind === 'elite_convoy' && campaign) {
+      ncEliteDraft.classList.remove('hidden');
+      btnNcMap.disabled = true;
+      ncEliteChoices.innerHTML = '';
+
+      const options = generateSynthTerminalDraft({
+        powerLevel: (result.depth - 1) * 0.25 + (result.sector - 1) * 2.0,
+        lootLuckBonus: campaign.mods.lootLuckAdd + campaign.weapon.lootLuckBonus,
+        currentWeapon: campaign.weapon,
+        wingmen: campaign.wingmen.map((w) => ({ ...w, cooldown: 0, muzzleFlash: 0 })),
+        drones: campaign.drones.map((d) => ({
+          ...d,
+          x: 0,
+          y: 0,
+          cooldown: 0,
+          beamTimer: 0,
+          beamTargetX: 0,
+          beamTargetY: 0,
+          beamColor: DRONE_CONFIGS[d.id].color,
+        })),
+        depth: result.depth,
+        sector: result.sector,
+        source: 'elite',
+        lootGuard: campaign.lootGuard,
+      });
+
+      options.forEach((opt) => {
+        const meta = RARITY_TABLE[opt.rarity];
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'draft-option';
+        card.style.borderColor = meta.color;
+        card.style.borderLeftColor = meta.color;
+        card.style.boxShadow = `0 0 14px ${meta.bgTint}`;
+        const statsHtml = opt.stats
+          .map((s) => `<span class="draft-stat-chip">${escapeHtml(s)}</span>`)
+          .join('');
+        card.innerHTML = `
+          <div class="draft-opt-head">
+            <span class="draft-opt-badge" style="color:${escapeHtml(meta.color)};background:${escapeHtml(meta.bgTint)}">${escapeHtml(opt.badge)}</span>
+            <span class="draft-opt-rarity" style="color:${escapeHtml(meta.color)}">${escapeHtml(meta.label)}</span>
+          </div>
+          <div class="draft-opt-title" style="color:${escapeHtml(meta.color)}">${escapeHtml(opt.title)}</div>
+          <div class="draft-opt-sub">${escapeHtml(opt.subtitle)}</div>
+          <div class="draft-opt-stats">${statsHtml}</div>
+        `;
+        card.addEventListener('click', () => {
+          if (!activeCampaign) return;
+          applyDraftOptionToCampaign(activeCampaign, opt);
+          saveCampaignRun(activeCampaign);
+          engine.audio.playLootPickup(opt.rarity);
+          showToast(`ELITE REWARD: ${opt.title.toUpperCase()}`, meta.color);
+          Array.from(ncEliteChoices.querySelectorAll('button')).forEach((b) => {
+            (b as HTMLButtonElement).disabled = true;
+            b.style.opacity = b === card ? '1' : '0.35';
+          });
+          btnNcMap.disabled = false;
+        });
+        ncEliteChoices.appendChild(card);
+      });
+    } else {
+      ncEliteDraft.classList.add('hidden');
+      btnNcMap.disabled = false;
+    }
+
+    overlayNodeClear.classList.remove('hidden');
+  }
+
+  function showBossClearModal(result: CombatNodeResult): void {
+    const campaign = activeCampaign;
+    if (!campaign) return;
+    lastBossStats = result.stats;
+    hideAllOverlays();
+    hudTop.classList.add('hidden');
+    hudBottom.classList.add('hidden');
+
+    bcKicker.textContent = `SECTOR ${result.sector} BOSS DESTROYED`;
+    bcTitle.textContent = 'CHOOSE A BOSS RELIC';
+    bcRelicPhase.classList.remove('hidden');
+    bcDecisionPhase.classList.add('hidden');
+    bcRelicChoices.innerHTML = '';
+
+    const relics = pickBossRelicChoices(campaign.relicIds, 3);
+    relics.forEach((relic) => {
+      const meta = RARITY_TABLE.legendary;
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'draft-option';
+      card.style.borderColor = meta.color;
+      card.style.borderLeftColor = meta.color;
+      card.style.boxShadow = `0 0 18px ${meta.bgTint}`;
+      const statsHtml = relic.stats
+        .map((s) => `<span class="draft-stat-chip">${escapeHtml(s)}</span>`)
+        .join('');
+      card.innerHTML = `
+        <div class="draft-opt-head">
+          <span class="draft-opt-badge" style="color:${escapeHtml(meta.color)};background:${escapeHtml(meta.bgTint)}">BOSS RELIC</span>
+          <span class="draft-opt-rarity" style="color:${escapeHtml(meta.color)}">LEGENDARY</span>
+        </div>
+        <div class="draft-opt-title" style="color:${escapeHtml(meta.color)}">👑 ${escapeHtml(relic.title)}</div>
+        <div class="draft-opt-sub">${escapeHtml(relic.description)}</div>
+        <div class="draft-opt-stats">${statsHtml}</div>
+      `;
+      card.addEventListener('click', () => {
+        if (!activeCampaign) return;
+        applyBossRelicToCampaign(activeCampaign, relic.id);
+        saveCampaignRun(activeCampaign);
+        engine.audio.playLootPickup('legendary');
+        showToast(`RELIC INSTALLED: ${relic.title.toUpperCase()}`, '#ff7b00');
+        bcTitle.textContent = 'INTERCHANGE SECURED';
+        bcRelicPhase.classList.add('hidden');
+        bcDecisionPhase.classList.remove('hidden');
+        bcRelicClaimedMsg.textContent = `${relic.title} installed! Advance into Sector ${activeCampaign.sector + 1} (Overdrive) or Extract & bank your run.`;
+        btnBcNextSector.textContent = `ADVANCE TO SECTOR ${activeCampaign.sector + 1} (OVERDRIVE)`;
+      });
+      bcRelicChoices.appendChild(card);
+    });
+
+    overlayBossClear.classList.remove('hidden');
+  }
+
   function handleCombatNodeComplete(result: CombatNodeResult): void {
     if (!activeCampaign) {
       activeCampaign = createCampaignRun();
@@ -885,16 +1095,57 @@ function boot(): void {
     refreshResumeButton();
 
     if (result.bossDefeated) {
-      const hud = engine.getHudSnapshot();
-      clearCampaignRun();
-      refreshResumeButton();
-      showRunEnd(result.stats, result.weapon, hud.wingmen, hud.drones);
+      showBossClearModal(result);
       return;
     }
 
-    showToast(`NODE CLEARED! +${result.scrapEarned} SCRAP`, '#22c55e');
-    openRouteMap();
+    showNodeClearModal(result);
   }
+
+  btnNcMap.addEventListener('click', () => {
+    openRouteMap();
+  });
+
+  btnBcNextSector.addEventListener('click', () => {
+    if (!activeCampaign) return;
+    activeCampaign.sector += 1;
+    activeCampaign.depth = 1;
+    const heal = Math.round(activeCampaign.heroMaxHp * 0.25);
+    activeCampaign.heroHp = Math.min(activeCampaign.heroMaxHp, activeCampaign.heroHp + heal);
+    activeCampaign.map = generateSectorMap(
+      activeCampaign.sector,
+      activeCampaign.seed + activeCampaign.sector * 313
+    );
+    saveCampaignRun(activeCampaign);
+    refreshResumeButton();
+    showToast(`SECTOR ${activeCampaign.sector} OVERDRIVE · +${heal} HP`, '#ff7b00');
+    openRouteMap();
+  });
+
+  btnBcExtract.addEventListener('click', () => {
+    if (!activeCampaign) return;
+    activeCampaign.status = 'extracted';
+    clearCampaignRun();
+    refreshResumeButton();
+    const hud = engine.getHudSnapshot();
+    const statsFallback: RunStats = lastBossStats ?? {
+      victory: true,
+      elapsedSeconds: 0,
+      zoneProgress: 1,
+      totalDamage: activeCampaign.totals.totalDamage,
+      highestCrit: activeCampaign.totals.highestCrit,
+      overcritCount: 0,
+      maxTroopers: activeCampaign.baseStartingTroopers,
+      kills: activeCampaign.totals.kills,
+      cratesBroken: 0,
+      vaultsCracked: 0,
+      gatesFlipped: 0,
+      scrapCollected: activeCampaign.totals.scrapEarned,
+      weaponsLooted: activeCampaign.totals.weaponsLooted,
+      score: 0,
+    };
+    showRunEnd(statsFallback, activeCampaign.weapon, hud.wingmen, hud.drones);
+  });
 
   const engine = new LootLaneEngine(canvas, {
     onHudUpdate: updateHud,

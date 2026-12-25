@@ -14,10 +14,11 @@ import {
 } from './config/balance';
 import { DRONE_CONFIGS, PASSIVE_AUGMENTS, WINGMAN_CONFIGS } from './config/classes';
 import {
+  buildNodeEncounter,
   ENEMY_CONFIGS,
   GATE_TEMPLATES,
   SECTOR_BOSS_CONFIG,
-  ZONE_1_TIMELINE,
+  type NodeEncounterProfile,
   type ZoneTimelineEvent,
 } from './config/encounters';
 import { RARITY_TABLE, WEAPON_ARCHETYPES } from './config/weapons';
@@ -114,6 +115,12 @@ export class LootLaneEngine {
   private lootGuard: LootDroughtState = createLootDroughtState();
   private nodeStartScrap = 0;
   private nodeElitesDefeated = 0;
+  private currentEncounter: NodeEncounterProfile = buildNodeEncounter('highway_clash', 1, 1);
+  private currentTimeline: ZoneTimelineEvent[] = this.currentEncounter.timeline;
+  private currentNodeDuration = this.currentEncounter.durationSeconds;
+  private nodeTimelineDone = false;
+  private nodeSweepTimer = 0;
+  private miniBossDefeated = false;
 
   // Hero & Hybrid Squad
   private playerX = ROAD_CENTER;
@@ -282,6 +289,17 @@ export class LootLaneEngine {
     this.nodeStartScrap = Math.max(0, Math.round(campaign.runScrap));
     this.nodeElitesDefeated = 0;
 
+    this.currentEncounter = buildNodeEncounter(
+      this.currentNodeKind,
+      this.currentDepth,
+      this.currentSector
+    );
+    this.currentTimeline = this.currentEncounter.timeline;
+    this.currentNodeDuration = this.currentEncounter.durationSeconds;
+    this.nodeTimelineDone = false;
+    this.nodeSweepTimer = 0;
+    this.miniBossDefeated = false;
+
     this.playerX = ROAD_CENTER;
     this.prevPlayerX = ROAD_CENTER;
     this.targetX = ROAD_CENTER;
@@ -330,10 +348,10 @@ export class LootLaneEngine {
 
     this.elapsedSeconds = 0;
     this.timelineIndex = 0;
-    this.fillerCooldown = 4.8;
+    this.fillerCooldown = 4.2;
     this.activeHordeLane = 2;
     this.laneWaveCounter = 0;
-    this.phaseLabel = 'BEAT 1 · NEON ON-RAMP';
+    this.phaseLabel = this.currentEncounter.title;
     this.bannerTimer = 0;
     this.trooperDmgBuffer.clear();
 
@@ -441,8 +459,8 @@ export class LootLaneEngine {
     this.crates = [];
     this.barrels = [];
     this.barriers = [];
-    this.elapsedSeconds = BALANCE.zoneDurationSeconds;
-    this.timelineIndex = ZONE_1_TIMELINE.length;
+    this.elapsedSeconds = this.currentNodeDuration;
+    this.timelineIndex = this.currentTimeline.length;
     this.spawnSectorBoss();
     this.emitHud();
   }
@@ -498,7 +516,7 @@ export class LootLaneEngine {
       this.trooperCount >= BALANCE.trooperHardCap ? 1 : standardCount / ratio;
     const progress = this.boss
       ? 1
-      : Math.min(1, this.elapsedSeconds / Math.max(1, BALANCE.zoneDurationSeconds));
+      : Math.min(1, this.elapsedSeconds / Math.max(1, this.currentNodeDuration));
 
     return {
       state: this.state,
@@ -774,7 +792,8 @@ export class LootLaneEngine {
     const mult = this.getTotalCritMult();
     if (critTier === 1) return Math.max(1, Math.round(baseDmg * mult));
     // OVERCRIT! Massive escalation reward for stacking crit past 100%
-    return Math.max(1, Math.round(baseDmg * mult * 1.75));
+    const overMult = this.hasRelic('overcrit_engine') ? 2.0 : 1.75;
+    return Math.max(1, Math.round(baseDmg * mult * overMult));
   }
 
   private getSquadBreakdown(): { veteranCount: number; standardCount: number; effectiveFirepowerTroopers: number } {
@@ -1040,7 +1059,11 @@ export class LootLaneEngine {
     if (this.shieldRegenCooldown > 0) {
       this.shieldRegenCooldown -= dt;
     } else if (this.heroShield < this.mods.heroMaxShield) {
-      this.heroShield = Math.min(this.mods.heroMaxShield, this.heroShield + BALANCE.shieldRegenRate * dt);
+      const regenMult = this.hasRelic('aegis_reactor') ? 1.5 : 1.0;
+      this.heroShield = Math.min(
+        this.mods.heroMaxShield,
+        this.heroShield + BALANCE.shieldRegenRate * regenMult * dt
+      );
     }
 
     // Zone Timeline & Spawning
@@ -1985,6 +2008,7 @@ export class LootLaneEngine {
 
     if (e.kind === 'mini_boss') {
       this.nodeElitesDefeated += 1;
+      this.miniBossDefeated = true;
       this.spawnFloatingText(e.x, e.y, 'ENFORCER DESTROYED!', '#fbbf24', 1.35, 2);
       return true;
     }
@@ -2276,7 +2300,7 @@ export class LootLaneEngine {
     this.stats.elapsedSeconds = this.elapsedSeconds;
     this.stats.zoneProgress = victory
       ? 1
-      : Math.min(1, this.elapsedSeconds / Math.max(1, BALANCE.zoneDurationSeconds));
+      : Math.min(1, this.elapsedSeconds / Math.max(1, this.currentNodeDuration));
     this.state = victory ? 'victory' : 'gameover';
     this.audio.setMusicMode('summary');
     if (victory) {
@@ -2712,7 +2736,8 @@ export class LootLaneEngine {
 
   private spawnSectorBoss(): void {
     const teamDps = Math.max(120, this.getEffectiveTeamDps());
-    const scale = Math.max(1, teamDps / 210);
+    const sectorScale = Math.pow(1.45, Math.max(0, this.currentSector - 1));
+    const scale = Math.max(1, teamDps / 210) * sectorScale;
     const hullHp = Math.round(SECTOR_BOSS_CONFIG.baseHullHp * scale);
     const turretHp = Math.round(SECTOR_BOSS_CONFIG.turretHp * scale);
     const armorHp = Math.round(SECTOR_BOSS_CONFIG.armorPodHp * scale);
@@ -2778,11 +2803,12 @@ export class LootLaneEngine {
     ];
 
     const totalMaxHp = hullHp + turretHp * 2 + armorHp + coreHp;
-    this.phaseLabel = 'BOSS INTERCHANGE · WAR-RIG';
+    const bossName = `OUTRUN WAR-RIG MK-${this.currentSector + 3}${this.currentSector >= 2 ? ' OVERDRIVE' : ''}`;
+    this.phaseLabel = `S${this.currentSector} · BOSS INTERCHANGE`;
     this.audio.setMusicMode('boss');
     this.boss = {
       id: this.nextEntityId++,
-      name: SECTOR_BOSS_CONFIG.name,
+      name: bossName,
       x: ROAD_CENTER,
       y: -95,
       targetY: SECTOR_BOSS_CONFIG.targetY,
@@ -3048,25 +3074,63 @@ export class LootLaneEngine {
 
     // Trigger scripted timeline beats in exact order
     while (
-      this.timelineIndex < ZONE_1_TIMELINE.length &&
-      this.elapsedSeconds >= ZONE_1_TIMELINE[this.timelineIndex].atSeconds
+      this.timelineIndex < this.currentTimeline.length &&
+      this.elapsedSeconds >= this.currentTimeline[this.timelineIndex].atSeconds
     ) {
-      const ev = ZONE_1_TIMELINE[this.timelineIndex];
+      const ev = this.currentTimeline[this.timelineIndex];
       this.timelineIndex += 1;
       this.executeTimelineEvent(ev);
-      this.fillerCooldown = 6.2;
+      this.fillerCooldown = this.currentEncounter.fillerIntervalBase;
+    }
+
+    // Check clean completion for non-boss combat nodes (Highway Clash, Elite Convoy, Vault Heist)
+    if (
+      !this.currentEncounter.hasBoss &&
+      this.timelineIndex >= this.currentTimeline.length &&
+      this.elapsedSeconds >= this.currentNodeDuration
+    ) {
+      if (!this.nodeTimelineDone) {
+        this.nodeTimelineDone = true;
+        this.nodeSweepTimer = 5.0;
+        this.showBanner('CHECKPOINT REACHED!', 'CLEAR REMAINING HOSTILES', '#22c55e', 2.4);
+      } else {
+        this.nodeSweepTimer -= dt;
+      }
+      const objectivesMet =
+        !this.currentEncounter.hasMiniBoss || this.miniBossDefeated;
+      if ((this.enemies.length === 0 && objectivesMet) || this.nodeSweepTimer <= 0) {
+        this.addScrap(Math.round(this.currentEncounter.clearScrapBonus * this.getTotalScrapMult()));
+        this.finishRun(true);
+      }
+      return;
     }
 
     // Continuous lively 3-lane triage waves: 1 Horde Lane + 2 Power-Up Option Lanes
     this.fillerCooldown -= dt;
     if (this.fillerCooldown <= 0 && this.enemies.length < 10 && !this.boss) {
-      this.fillerCooldown = Math.max(4.6, 6.4 - this.getPowerLevel() * 0.45);
-      const scale = 0.9 + this.getPowerLevel() * 0.5;
+      const isVault = this.currentNodeKind === 'vault_heist';
+      const baseInt = this.currentEncounter.fillerIntervalBase;
+      this.fillerCooldown = Math.max(4.4, baseInt - this.getPowerLevel() * 0.35);
+      const scale = this.currentEncounter.difficultyMult * (0.95 + this.getPowerLevel() * 0.14);
       this.advanceLaneRotation();
       const { powerLaneA, powerLaneB, hordeX } = this.getThreeLaneSetup();
       const roll = Math.random();
 
-      if (roll < 0.48) {
+      if (isVault) {
+        // High-greed Vault Heist sprint: armored crate + gate vs light horde column
+        const rarity = rollRarity(
+          {
+            depth: this.currentDepth,
+            sector: this.currentSector,
+            source: 'vault',
+            lootLuck: this.getTotalLootLuck(),
+          },
+          this.lootGuard
+        );
+        this.spawnFlipGate(powerLaneA, this.pickStatGateKind(), null, true);
+        this.spawnCrate(powerLaneB, 'armored', rarity, scale, null, -58);
+        this.spawnHordeColumn(hordeX, 3, scale * 0.8, false, false);
+      } else if (roll < 0.48) {
         // Classic 3-lane triage: Trooper Gate + Stat Gate vs Marching Horde Column!
         this.spawnFlipGate(powerLaneA, 'troopers', null, true);
         this.spawnFlipGate(powerLaneB, this.pickStatGateKind(), null, true);

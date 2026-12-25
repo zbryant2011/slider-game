@@ -4,6 +4,7 @@ import { generateSectorMap } from './map';
 import type {
   CampaignRunState,
   CombatNodeResult,
+  DraftOption,
   DroneId,
   PlayerMods,
   Weapon,
@@ -249,4 +250,88 @@ export function applyCombatNodeResult(
   }
 
   return campaign;
+}
+
+/** Applies a chosen Synth-Terminal DraftOption directly to CampaignRunState (e.g. Elite Reward Draft). */
+export function applyDraftOptionToCampaign(
+  campaign: CampaignRunState,
+  option: DraftOption
+): void {
+  if (option.kind === 'weapon' && option.weapon) {
+    campaign.weapon = cloneWeapon(option.weapon);
+    campaign.totals.weaponsLooted += 1;
+  } else if (option.kind === 'wingman' && option.wingmanId) {
+    const existing = campaign.wingmen.find((w) => w.id === option.wingmanId);
+    if (existing) {
+      if (existing.level < 3) existing.level = (existing.level + 1) as 1 | 2 | 3;
+    } else if (campaign.wingmen.length < 2) {
+      const side: 'left' | 'right' = campaign.wingmen.some((w) => w.side === 'left')
+        ? 'right'
+        : 'left';
+      campaign.wingmen.push({ id: option.wingmanId, level: 1, side });
+    }
+  } else if (option.kind === 'drone' && option.droneId) {
+    const existing = campaign.drones.find((d) => d.id === option.droneId);
+    if (existing) {
+      if (existing.level < 3) existing.level = (existing.level + 1) as 1 | 2 | 3;
+    } else if (campaign.drones.length < 2) {
+      const slotIndex: 0 | 1 = campaign.drones.some((d) => d.slotIndex === 0) ? 1 : 0;
+      campaign.drones.push({ id: option.droneId, level: 1, slotIndex });
+    }
+  } else if (option.kind === 'augment' && option.augmentId) {
+    const { healHp } = applyPassiveAugmentStats(campaign.mods, option.augmentId);
+    campaign.heroMaxHp = campaign.mods.heroMaxHp;
+    campaign.heroMaxShield = campaign.mods.heroMaxShield;
+    if (healHp > 0) {
+      campaign.heroHp = Math.min(campaign.heroMaxHp, campaign.heroHp + healHp);
+    }
+    if (!campaign.augmentIds.includes(option.augmentId)) {
+      campaign.augmentIds.push(option.augmentId);
+    }
+  }
+}
+
+/** Applies a run-defining Boss Relic to CampaignRunState (P2-3). */
+export function applyBossRelicToCampaign(campaign: CampaignRunState, relicId: string): void {
+  if (!campaign.relicIds.includes(relicId)) {
+    campaign.relicIds.push(relicId);
+  }
+  switch (relicId) {
+    case 'barracks_uplink':
+      campaign.baseStartingTroopers += 2;
+      campaign.mods.squadFireRateMult = Number((campaign.mods.squadFireRateMult + 0.15).toFixed(2));
+      break;
+    case 'overdrive_relay':
+      for (const wm of campaign.wingmen) {
+        if (wm.level < 3) wm.level = (wm.level + 1) as 1 | 2 | 3;
+      }
+      for (const dr of campaign.drones) {
+        if (dr.level < 3) dr.level = (dr.level + 1) as 1 | 2 | 3;
+      }
+      campaign.mods.damageMult = Number((campaign.mods.damageMult + 0.2).toFixed(2));
+      break;
+    case 'aegis_reactor': {
+      const nextShield = Math.round(campaign.heroMaxShield * 1.35);
+      campaign.heroMaxShield = nextShield;
+      campaign.mods.heroMaxShield = nextShield;
+      const heal = Math.round(campaign.heroMaxHp * 0.35);
+      campaign.heroHp = Math.min(campaign.heroMaxHp, campaign.heroHp + heal);
+      break;
+    }
+    case 'overcrit_engine':
+      campaign.mods.critChanceAdd = Number((campaign.mods.critChanceAdd + 0.25).toFixed(2));
+      campaign.mods.critDamageAdd = Number((campaign.mods.critDamageAdd + 0.6).toFixed(2));
+      break;
+    case 'hyper_ammo_forge':
+      campaign.mods.extraPellets += 1;
+      campaign.mods.extraPierce += 1;
+      campaign.mods.fireRateMult = Number((campaign.mods.fireRateMult + 0.2).toFixed(2));
+      break;
+    case 'syndicate_vault_key':
+      campaign.mods.lootLuckAdd = Number((campaign.mods.lootLuckAdd + 0.3).toFixed(2));
+      campaign.mods.scrapGainMult = Number((campaign.mods.scrapGainMult + 0.5).toFixed(2));
+      campaign.runScrap += 120;
+      campaign.totals.scrapEarned += 120;
+      break;
+  }
 }

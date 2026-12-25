@@ -450,6 +450,47 @@
           </div>
         </section>
 
+        <!-- Combat Node Clear Overlay (P2-3) -->
+        <section class="overlay hidden" id="overlay-node-clear">
+          <div class="overlay-card summary-card is-victory">
+            <div class="summary-header">
+              <span class="summary-kicker" id="nc-kicker">SECTOR 1 · DEPTH 1 CLEARED</span>
+              <h2 id="nc-title">NODE CLEARED</h2>
+            </div>
+            <div class="stats-grid" id="nc-stats"></div>
+            <div class="elite-draft-section hidden" id="nc-elite-draft">
+              <span class="draft-kicker">ELITE CONVOY REWARD // SELECT 1</span>
+              <div class="draft-choices" id="nc-elite-choices"></div>
+            </div>
+            <button id="btn-nc-map" class="primary-btn" type="button">BACK TO HIGHWAY MAP</button>
+          </div>
+        </section>
+
+        <!-- Boss Interchange Clear & Boss Relic Choice Overlay (P2-3) -->
+        <section class="overlay hidden" id="overlay-boss-clear">
+          <div class="overlay-card draft-card boss-clear-card">
+            <div class="summary-header">
+              <span class="summary-kicker" id="bc-kicker">BOSS INTERCHANGE CLEARED</span>
+              <h2 id="bc-title">CHOOSE A BOSS RELIC</h2>
+            </div>
+            <div id="bc-relic-phase">
+              <p class="draft-sub">Run-defining Overdrive tech — persists into Sector N+1</p>
+              <div class="draft-choices" id="bc-relic-choices"></div>
+            </div>
+            <div id="bc-decision-phase" class="hidden">
+              <p class="draft-sub" id="bc-relic-claimed-msg">Relic installed! Ready for the next interchange.</p>
+              <div class="btn-stack">
+                <button id="btn-bc-next-sector" class="primary-btn" type="button">
+                  ADVANCE TO SECTOR 2 (OVERDRIVE)
+                </button>
+                <button id="btn-bc-extract" class="secondary-btn" type="button">
+                  EXTRACT &amp; BANK RUN
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <!-- Synth-Terminal 3-Card Draft Overlay (P1-5) -->
         <section class="overlay hidden" id="overlay-draft">
           <div class="overlay-card draft-card">
