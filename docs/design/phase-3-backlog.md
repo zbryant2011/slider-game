@@ -1,23 +1,16 @@
-# Phase 3+ Backlog (Deferred Ideas)
+# Phase 3 Planning Archive (Graduated)
 
-> **Status:** Parking Lot / Post-Phase 2 Ideas
-> **Purpose:** Keeps ambitious future features documented cleanly without bloating Phase 2 scope.
+> **Status:** Graduated — Decisions locked into active Phase 3 docs.
+>
+> - **Active Phase 3 Design Spec:** [phase-3-systems.md](./phase-3-systems.md)
+> - **Active Phase 3 Implementation Epic:** [phase-3-depth-and-campaign.md](../epics/phase-3-depth-and-campaign.md)
+> - **Deferred Phase 4+ Ideas:** [phase-4-backlog.md](./phase-4-backlog.md)
 
----
-
-## 1. Elemental Damage System
-Deferred from Phase 1 & Phase 2 until multi-node progression and depth-scaled loot pacing feel rock solid:
-- **Cryo (Ice Blue):** Slows oncoming enemies (buying extra DPS time for Flip-Gates/Crates); frozen targets shatter on crit for AoE burst.
-- **Shock (Cyan):** Bonus damage against energy shields + arcs between nearby targets.
-- **Plasma (Magenta/Orange):** Stacking burn DoT for melting heavy armor and Boss subsystems.
-- **Corrosive (Neon Green):** Shreds armor on Vault Crates and heavy mechs so the full squad deals amplified damage.
-
-## 2. Glitched / Cursed Loot Tier
-- **Glitch Crimson** rarity tier offering massive statistical or mechanical upsides paired with wild trade-offs (e.g., *+200% Multishot, shots wave unpredictably*, or *+60% Crit Damage, -25% Max Shield*).
-- Natural fit for **Glitch Signal (`?`)** risk/reward nodes or late-sector Elites.
-
-## 3. Multi-Act Story / Broader Route Destination
-- Define distinct visual biomes/acts along the highway journey (e.g., *Act 1: Neon Skyway* → *Act 2: Orbital Causeway* → *Act 3: Corporate Spire Core*), each with its own Boss Interchange, enemy modifiers, and ultimate run climax.
-
-## 4. Daily Runs & Seeded Challenges
-- Daily seeded Neon GPS map with fixed starting loadout/modifiers and local personal-best score tracking.
+### Summary of Locked Decisions
+- **Elemental Damage System:** Shipped with all 4 core statuses (`Cryo`, `Shock`, `Plasma`, `Corrosive`) + **4 Signature Combos** (`Superconduct`, `Meltdown`, `Thermal Shatter`, `Acid Arc`), `0.9s` per-target combo ICD, non-cancelling coexistence, and multi-source painting (Weapons, innate Class Slots, Elemental Barrels, and Infusion).
+- **Weapon Manufacturers:** **1 fixed Manufacturer chassis per archetype** (6 total: `HYPER-WAVE`, `VLADO-FLUX`, `ATLAS-VOLT`, `TORGUE-SYNTH`, `TRON-WAVE`, `TESLA-SYNC`), each granting a distinct mechanical trait.
+- **Glitched / Cursed Loot Tier:** `Glitch Crimson` tier with 8 build-warping Weapon Quirks, 6 Glitched Passive Augments, and strict **Auto-Scrap immunity**.
+- **Reactive Buildcraft & Unified Dossier:** 12 new trigger-based Passive Augments (22 total), 6 new Boss Relics (12 total), Service Bay/Chop Shop Elemental Infusion & Black-Market slot, plus a shared **Build & Career Dossier** usable both **mid-run** (live Inspector + Combo Matrix) and **between runs** (Run History archive with full snapshots, Career Stats, per-Runner Heat records & Field Codex).
+- **3-Act Biome Campaign (`3 × 8 Rows = 24 Stops`):** *Act 1: Neon Skyway* (*Outrun War-Rig Mk-IV*) → *Act 2: Orbital Causeway* (*Aegis Orbital Carrier*) → *Act 3: The Solar Vault / Dyson Horizon* (*HELIOS-ZERO: THE VAULT SOVEREIGN*), plus true Campaign Victory climax & Endless Overdrive (`Act 4+`).
+- **Expanded Neon Garage Meta (Build Agency + Modest Power Ceiling):** 3 new Starting Runners (6 total covering all archetypes), **Overdrive Heat `0→10`** Ascension ladder, **18 Milestone Contracts / Feats**, and 7 agency-focused Garage upgrades (`~3,900–4,300` total Synth-Core economy).
+- **Deferred to Phase 4+:** Daily Runs & Seeded Challenges, shareable build codes / seed cards, and custom per-Act synthwave BGM tracks.

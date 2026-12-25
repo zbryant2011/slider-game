@@ -51,8 +51,11 @@ Rather than dusty post-apocalyptic scrap, the visual identity blends **sleek, hi
 ## 4. Design Document Map
 
 - [x] `core-loop.md` — Controls, bullet allocation (Flip-Gates/crates/hazards), attrition + Hero HP, per-node combat pacing, enemies, and bosses.
-- [x] `loot-and-rpg.md` — Hybrid squad (Trooper Pack + 4 Class Slots), mobile loot flow, rarity tiers, weapon archetypes, affixes, damage numbers, and deferred Elements.
-- [x] `progression.md` — **Phase 2 Design Spec:** Neon GPS route map (7 node types), fresh-pack-per-node + persistent loadout model, depth-scaled rarity curves, Neon Garage meta-progression, Overclock Banners, and expansion weapons.
+- [x] `loot-and-rpg.md` — Hybrid squad (Trooper Pack + 4 Class Slots), mobile loot flow, rarity tiers, weapon archetypes, affixes, damage numbers, and Phase 3 Elements link.
+- [x] `progression.md` — **Phase 2 Design Spec:** Neon GPS route map (7 node types), fresh-pack-per-node + persistent loadout model, depth-scaled rarity curves, Neon Garage meta-progression, Overclock Banners, and expansion weapons *(Shipped; expanded in `phase-3-systems.md`)*.
+- [x] `phase-3-systems.md` — **Phase 3 Design Spec:** Elemental system & 4 Signature Combos, fixed Weapon Manufacturers, Glitched/Cursed tier, reactive Augments/Relics, Unified Build & Career Dossier, 3-Act *Solar Vault* Campaign, 6 Runners, Overdrive Heat `0→10`, and Milestone Contracts.
 - [x] `../epics/phase-1-core-prototype.md` — **Phase 1 Implementation Epic** *(Implemented)*
-- [x] `../epics/phase-2-progression-and-map.md` — **Phase 2 Implementation Epic** (`P2-1` through `P2-8`) *(Active)*
-- [ ] `phase-3-backlog.md` — Deferred Phase 3+ ideas (Elements, Glitched/Cursed loot, multi-act biomes, daily runs).
+- [x] `../epics/phase-2-progression-and-map.md` — **Phase 2 Implementation Epic** (`P2-1` through `P2-8`) *(Implemented)*
+- [x] `../epics/phase-3-depth-and-campaign.md` — **Phase 3 Implementation Epic** (`P3-1` through `P3-12`, Milestones `G–J`) *(Active)*
+- [x] `phase-3-backlog.md` — Graduated Phase 3 planning archive.
+- [ ] `phase-4-backlog.md` — Deferred Phase 4+ ideas (Daily Runs & seeded challenges, shareable build codes, per-Act adaptive synthwave BGM).

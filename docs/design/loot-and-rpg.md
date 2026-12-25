@@ -49,7 +49,7 @@ Color-coded for instant readability against a dark synthwave highway backdrop:
 | **Rare** | Electric Blue | 2 | Build-defining stat combos |
 | **Epic** | Synth Purple | 3 | High power + mechanical perk |
 | **Legendary** | Solar Orange | 3 + Unique Effect | Rule-breaking gun behavior (e.g., *crits split into 3 bolts*) |
-| **Glitched / Cursed** *(Phase 3+)* | Glitch Crimson | High Upside + Quirk | Wild risk/reward mods (e.g., *+200% multishot, shots wave unpredictably*) |
+| **Glitched / Cursed** *(Phase 3)* | Glitch Crimson | 2 + Mandatory Quirk | Build-warping trade-offs (Auto-Scrap immune; see [phase-3-systems.md](./phase-3-systems.md)) |
 
 > **Drop Curve Note (Phase 2):** Epic and Legendary drop rates scale by **Map Depth** rather than staying flat—early nodes emphasize Common/Uncommon/exciting Rares with scarce Epics and rare lightning-strike Legendaries, ramping up across Mid/Late depth and Sector 2+ (see [progression.md](./progression.md)).
 
@@ -88,12 +88,12 @@ Visual escalation is a core pillar of the game's feel:
 
 ---
 
-## 6. Deferred Expansion: Elemental System (`Later Phase`)
+## 6. Elemental System (`Locked for Phase 3`)
 
-> **Design Note:** Intentionally deferred past initial prototype/vertical slice to keep early combat math and visual readability clean. Revisit once core shooting, squad growth, and rarity/affix loops feel great.
+> **Design Note:** Locked for Phase 3 implementation with **4 core statuses + 4 Signature Combos** (`Superconduct`, `Meltdown`, `Thermal Shatter`, `Acid Arc`), multi-source painting across Weapons/Class Slots/Barrels, and crisp mobile readability guardrails. See [phase-3-systems.md](./phase-3-systems.md) §1 for full specs.
 
-Planned neon elemental suite for a future update:
-- **Cryo (Ice Blue):** Slows oncoming enemies (buying precious seconds to greedily shoot gates/crates); frozen targets shatter on crit.
+Planned neon elemental suite:
+- **Cryo (Ice Blue):** Slows oncoming enemies (buying precious seconds to greedily shoot gates/crates); frozen/brittle targets shatter on crit.
 - **Shock (Cyan):** Bonus damage to shields + arcs between nearby targets.
 - **Plasma (Magenta/Orange):** Stacking burn DoT for melting high-HP elites and bosses.
 - **Corrosive (Neon Green):** Shreds armor on Vault Crates and heavy mechs so the entire squad deals bonus damage.

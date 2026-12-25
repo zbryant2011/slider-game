@@ -1,6 +1,6 @@
 # Epic: Phase 2 — Neon GPS Route Map, Depth-Scaled Loot & Roguelite Meta
 
-> **Status:** Ready for Implementation Agents
+> **Status:** Implemented (Graduated — See [Phase 3 Epic](./phase-3-depth-and-campaign.md))
 > **Design References:**
 > - [Progression, Route Map & Loot Economy](../design/progression.md)
 > - [Vision & Theme](../design/vision-and-theme.md)
