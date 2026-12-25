@@ -419,6 +419,9 @@ export interface Enemy {
   // Marching horde engagement at Defense Line
   engaged?: boolean;
   attackCooldown?: number;
+  /** Lane-locked mobs (swarm runners, bruisers): home lane center X and formation offset within it. */
+  laneX?: number;
+  laneOffsetX?: number;
   attackFlash?: number;
   // Lane Sniper telegraph state
   sniperState?: 'entering' | 'aiming' | 'firing' | 'cooldown';
@@ -662,6 +665,20 @@ export interface BalanceConfig {
   gateClaimMode: GateClaimMode;
   enemyConvergeY: number;
   enemyAttackInterval: number;
+  /** Multiplier on horde-column runner counts (enemy density). */
+  enemyDensityMult: number;
+  /** Max simultaneous enemies before filler waves pause. */
+  maxActiveEnemies: number;
+  /** Scales every encounter's filler-wave interval (lower = more frequent waves). */
+  fillerIntervalScale: number;
+  /** Hard floor on seconds between filler waves. */
+  fillerMinInterval: number;
+  /** Chance a filler wave also drops a small mob picket in front of a power-up lane. */
+  powerLanePicketChance: number;
+  /** Seconds between ranged breach shots from dug-in mobs when you are NOT in their lane. */
+  enemyBreachInterval: number;
+  /** Fraction of heroDamage dealt by each breach shot. */
+  enemyBreachDamageMult: number;
   heroBaseHp: number;
   heroBaseShield: number;
   shieldRegenDelay: number;

@@ -3156,22 +3156,19 @@ export class LootLaneEngine {
       }
 
       // Marching Horde Units: swarm_runner, barrier_bruiser, mini_boss
-      // They march down their Horde Lane, funnel toward the squad below enemyConvergeY,
-      // and lock onto the Defense Line to attack your squad until gunned down!
+      // Mobs (runners & bruisers) are LANE-LOCKED: they march straight down their own lane and never
+      // drift toward the squad, so you must slide into that lane to clear them. Only the Mini-Boss
+      // still homes in. On reaching the Defense Line they dig in and keep attacking until gunned down.
+      const laneLocked = e.kind !== 'mini_boss' && e.laneX !== undefined;
       if (!e.engaged) {
         e.y += e.vy * speedScale * dt;
         if (e.kind === 'mini_boss') {
           const targetX = e.y >= BALANCE.enemyConvergeY ? this.playerX : ROAD_CENTER + Math.sin(e.wobblePhase * 0.35) * 85;
           const dx = targetX - e.x;
           e.x += Math.sign(dx) * Math.min(Math.abs(dx), 85 * speedScale * dt);
-        } else {
-          e.x += e.vx * dt;
-          if (e.y >= BALANCE.enemyConvergeY) {
-            const dx = this.playerX - e.x;
-            const t = Math.min(1, (e.y - BALANCE.enemyConvergeY) / Math.max(1, engageLineY - BALANCE.enemyConvergeY));
-            const chaseSpeed = (e.kind === 'barrier_bruiser' ? 52 + 88 * t : 72 + 125 * t) * speedScale;
-            e.x += Math.sign(dx) * Math.min(Math.abs(dx), chaseSpeed * dt);
-          }
+        } else if (laneLocked) {
+          const slotX = (e.laneX ?? e.x) + (e.laneOffsetX ?? 0) + Math.sin(e.wobblePhase * 0.4) * 3;
+          e.x += (slotX - e.x) * Math.min(1, dt * 6);
         }
         e.x = Math.max(ROAD_LEFT + e.radius, Math.min(ROAD_RIGHT - e.radius, e.x));
 
@@ -3181,10 +3178,48 @@ export class LootLaneEngine {
           e.y = Math.min(e.y, engageLineY);
           e.attackCooldown = 0.25; // quick first strike once they reach you!
         }
+      } else if (laneLocked) {
+        // Dug in at the Defense Line inside THEIR lane. They hold position (staggered rows so the pile
+        // reads clearly) and never leave until killed.
+        const row = e.id % 3;
+        const holdY = PLAYER_Y - 30 - row * 16 - (e.kind === 'barrier_bruiser' ? 10 : 0);
+        e.y += (holdY - e.y) * Math.min(1, dt * 8);
+        const slotX = (e.laneX ?? e.x) + (e.laneOffsetX ?? 0);
+        e.x += (slotX - e.x) * Math.min(1, dt * 8);
+
+        e.attackCooldown = (e.attackCooldown ?? BALANCE.enemyAttackInterval) - dt;
+        const inStrikeRange = Math.abs(e.x - this.playerX) <= squadRadius + e.radius + 14;
+        if (e.attackCooldown <= 0) {
+          e.attackFlash = 0.22;
+          if (inStrikeRange) {
+            // You're in their lane: full-strength melee.
+            e.attackCooldown = BALANCE.enemyAttackInterval * (e.kind === 'barrier_bruiser' ? 1.2 : 1.0);
+            this.applySquadDamage(e.trooperDamage, e.heroDamage, false);
+            this.spawnSparks(e.x, e.y + e.radius * 0.6, '#ff2e63', 10);
+          } else {
+            // You're powering up elsewhere: they pepper you with ranged breach shots until cleared.
+            e.attackCooldown = BALANCE.enemyBreachInterval * (0.85 + Math.random() * 0.3);
+            this.applySquadDamage(
+              Math.max(1, Math.round(e.trooperDamage * 0.5)),
+              Math.round(e.heroDamage * BALANCE.enemyBreachDamageMult),
+              false
+            );
+            this.zaps.push({
+              x1: e.x,
+              y1: e.y,
+              x2: this.playerX,
+              y2: PLAYER_Y + 6,
+              color: '#ff2e63',
+              width: 2.2,
+              life: 0.16,
+              maxLife: 0.16,
+            });
+            this.spawnSparks(this.playerX, PLAYER_Y + 6, '#ff2e63', 5);
+          }
+        }
       } else {
-        // Engaged at the Defense Line: relentlessly close onto playerX and melee-attack your squad!
-        // Clamp Y just in front of Hero muzzle (PLAYER_Y - 26..PLAYER_Y - 16) so sliding over lets you shoot them cleanly!
-        const meleeY = e.kind === 'mini_boss' ? PLAYER_Y - 44 : PLAYER_Y - 26;
+        // Mini-Boss engaged at the Defense Line: relentlessly closes onto playerX and melee-attacks your squad!
+        const meleeY = PLAYER_Y - 44;
         e.y += (meleeY - e.y) * Math.min(1, dt * 8);
 
         const desiredOffset = ((e.id % 5) - 2) * 14;
@@ -3193,13 +3228,13 @@ export class LootLaneEngine {
           Math.min(ROAD_RIGHT - e.radius, this.playerX + desiredOffset)
         );
         const dx = targetX - e.x;
-        const chaseSpeed = (e.kind === 'mini_boss' ? 115 : e.kind === 'barrier_bruiser' ? 145 : 195) * speedScale;
+        const chaseSpeed = 115 * speedScale;
         e.x += Math.sign(dx) * Math.min(Math.abs(dx), chaseSpeed * dt);
 
         e.attackCooldown = (e.attackCooldown ?? BALANCE.enemyAttackInterval) - dt;
         const inStrikeRange = Math.abs(e.x - this.playerX) <= squadRadius + e.radius + 14;
         if (inStrikeRange && e.attackCooldown <= 0) {
-          e.attackCooldown = BALANCE.enemyAttackInterval * (e.kind === 'barrier_bruiser' ? 1.2 : 1.0);
+          e.attackCooldown = BALANCE.enemyAttackInterval;
           e.attackFlash = 0.22;
           this.applySquadDamage(e.trooperDamage, e.heroDamage, false);
           this.spawnSparks(e.x, e.y + e.radius * 0.6, '#ff2e63', 10);
@@ -3251,11 +3286,19 @@ export class LootLaneEngine {
       e.sniperTimer = (e.sniperTimer ?? 0) - dt;
       if ((e.sniperTimer ?? 0) <= 0) {
         e.sniperState = 'cooldown';
+        e.sniperTimer = 1.5;
         this.sniperBeams = this.sniperBeams.filter((b) => b.enemyId !== e.id);
       }
     } else {
-      // Drift down and exit after firing
-      e.y += e.vy * 1.15 * dt;
+      // Movement enemy: instead of drifting off-screen, it slides over to your current lane
+      // and re-telegraphs, staying on the highway until you shoot it down.
+      e.sniperTimer = (e.sniperTimer ?? 0) - dt;
+      const lane = Math.max(0, Math.min(2, Math.floor((this.playerX - ROAD_LEFT) / LANE_W))) as LaneIndex;
+      const dx = getLaneCenter(lane) - e.x;
+      e.x += Math.sign(dx) * Math.min(Math.abs(dx), 95 * dt);
+      if ((e.sniperTimer ?? 0) <= 0) {
+        e.sniperState = 'entering';
+      }
     }
   }
 
@@ -3635,7 +3678,7 @@ export class LootLaneEngine {
       const ev = this.currentTimeline[this.timelineIndex];
       this.timelineIndex += 1;
       this.executeTimelineEvent(ev);
-      this.fillerCooldown = this.currentEncounter.fillerIntervalBase;
+      this.fillerCooldown = this.currentEncounter.fillerIntervalBase * BALANCE.fillerIntervalScale;
     }
 
     // 10-second warning before Exit Interchange arrives on non-boss combat nodes
@@ -3682,17 +3725,20 @@ export class LootLaneEngine {
     this.fillerCooldown -= dt;
     if (
       this.fillerCooldown <= 0 &&
-      this.enemies.length < 10 &&
+      this.enemies.length < BALANCE.maxActiveEnemies &&
       !this.boss &&
       (this.currentEncounter.hasBoss || this.elapsedSeconds < this.currentNodeDuration - 4.5)
     ) {
       const isVault = this.currentNodeKind === 'vault_heist';
-      const baseInt = this.currentEncounter.fillerIntervalBase;
-      this.fillerCooldown = Math.max(4.4, baseInt - this.getPowerLevel() * 0.35);
+      const baseInt = this.currentEncounter.fillerIntervalBase * BALANCE.fillerIntervalScale;
+      this.fillerCooldown = Math.max(BALANCE.fillerMinInterval, baseInt - this.getPowerLevel() * 0.3);
       const scale = this.currentEncounter.difficultyMult * (0.95 + this.getPowerLevel() * 0.14);
       this.advanceLaneRotation();
       const { powerLaneA, powerLaneB, hordeX } = this.getThreeLaneSetup();
       const roll = Math.random();
+      if (Math.random() < BALANCE.powerLanePicketChance) {
+        this.spawnLanePicket(Math.random() < 0.5 ? powerLaneA : powerLaneB, scale);
+      }
 
       if (isVault) {
         // High-greed Vault Heist sprint: armored crate + gate vs light horde column
@@ -3772,6 +3818,7 @@ export class LootLaneEngine {
       case 'swarm_and_gate': {
         this.spawnFlipGate(powerLaneA, 'troopers', null, true);
         this.spawnFlipGate(powerLaneB, this.pickStatGateKind(), null, true);
+        this.spawnLanePicket(powerLaneA, scale);
         this.spawnHordeColumn(hordeX, 6, scale, false, false);
         break;
       }
@@ -3799,6 +3846,7 @@ export class LootLaneEngine {
         const forkId = this.nextForkId++;
         this.spawnFlipGate(powerLaneA, 'troopers', forkId, true);
         this.spawnFlipGate(powerLaneB, this.pickStatGateKind(), forkId, true);
+        this.spawnLanePicket(Math.random() < 0.5 ? powerLaneA : powerLaneB, scale);
         this.spawnHordeColumn(hordeX, 6, scale, false, false);
         break;
       }
@@ -3845,6 +3893,8 @@ export class LootLaneEngine {
         const forkId = this.nextForkId++;
         this.spawnFlipGate(powerLaneA, 'troopers_mult', forkId, true);
         this.spawnFlipGate(powerLaneB, 'crit_chance', forkId, true);
+        this.spawnLanePicket(powerLaneA, scale);
+        this.spawnLanePicket(powerLaneB, scale);
         this.spawnHordeColumn(hordeX, 5, scale, false, true);
         break;
       }
@@ -4041,13 +4091,29 @@ export class LootLaneEngine {
       leadOffsetY += 38;
     }
 
-    // Disciplined 2-column marching horde inside the 117px lane
-    for (let i = 0; i < runnerCount; i++) {
-      const col = i % 2;
-      const row = Math.floor(i / 2);
-      const ox = (col === 0 ? -24 : 24) + (Math.random() - 0.5) * 10;
-      const oy = -36 - leadOffsetY - row * 38 - Math.random() * 8;
+    // Disciplined marching horde inside the 117px lane: 2-wide for small packs, 3-wide for dense ones
+    const count = Math.max(1, Math.round(runnerCount * BALANCE.enemyDensityMult));
+    const cols = count > 6 ? 3 : 2;
+    const colOffsets = cols === 3 ? [-34, 0, 34] : [-24, 24];
+    for (let i = 0; i < count; i++) {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      const ox = colOffsets[col] + (Math.random() - 0.5) * 6;
+      const oy = -36 - leadOffsetY - row * 36 - Math.random() * 8;
       this.spawnEnemy('swarm_runner', centerX + ox, oy, scale);
+    }
+  }
+
+  /**
+   * Small mob picket marching just ahead of a power-up lane's gate/crate, so powering up
+   * means shooting through enemies instead of free-charging gates while the horde is ignored.
+   */
+  private spawnLanePicket(lane: LaneIndex, scale: number): void {
+    const cx = getLaneCenter(lane);
+    const count = 2 + (this.getPowerLevel() >= 3 ? 1 : 0);
+    for (let i = 0; i < count; i++) {
+      const ox = count === 2 ? (i === 0 ? -22 : 22) : (i - 1) * 32;
+      this.spawnEnemy('swarm_runner', cx + ox, -20 - (i % 2) * 14, scale * 0.85);
     }
   }
 
@@ -4057,13 +4123,25 @@ export class LootLaneEngine {
     const dpsNorm = Math.max(0.9, teamDps / 150);
     const hp = Math.round(cfg.baseHp * scale * (kind === 'mini_boss' ? dpsNorm * 0.85 : 0.75 + dpsNorm * 0.25));
     const shieldHp = Math.round(cfg.baseShieldHp * scale);
+    const spawnX = Math.max(ROAD_LEFT + cfg.radius + 4, Math.min(ROAD_RIGHT - cfg.radius - 4, x));
+
+    // Lane-lock standard mobs to whichever lane they spawn in (they never track the player)
+    const laneLocked = kind === 'swarm_runner' || kind === 'barrier_bruiser';
+    let laneX: number | undefined;
+    let laneOffsetX: number | undefined;
+    if (laneLocked) {
+      const lane = Math.max(0, Math.min(2, Math.floor((spawnX - ROAD_LEFT) / LANE_W))) as LaneIndex;
+      laneX = getLaneCenter(lane);
+      const maxOff = Math.max(0, LANE_W / 2 - cfg.radius - 4);
+      laneOffsetX = Math.max(-maxOff, Math.min(maxOff, spawnX - laneX));
+    }
 
     this.enemies.push({
       id: this.nextEntityId++,
       kind,
-      x: Math.max(ROAD_LEFT + cfg.radius + 4, Math.min(ROAD_RIGHT - cfg.radius - 4, x)),
+      x: spawnX,
       y,
-      vx: kind === 'swarm_runner' ? (Math.random() - 0.5) * 8 : 0,
+      vx: 0,
       vy: cfg.speedY,
       radius: cfg.radius,
       hp,
@@ -4080,6 +4158,8 @@ export class LootLaneEngine {
       engaged: false,
       attackCooldown: 0,
       attackFlash: 0,
+      laneX,
+      laneOffsetX,
       sniperState: kind === 'lane_sniper' ? 'entering' : undefined,
       sniperStopY: kind === 'lane_sniper' ? 175 + Math.random() * 75 : undefined,
     });
