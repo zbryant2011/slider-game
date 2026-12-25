@@ -2996,15 +2996,20 @@ export class SynthwaveRenderer {
       const isVeteran = b.source === 'veteran';
       const isCrit = b.critTier >= 1;
       const color = isVeteran ? '#fbbf24' : b.color;
-      const scale = isTrooper ? 0.78 : isVeteran ? 0.95 : 1;
+      const scale = isTrooper ? 0.82 : isVeteran ? 1.04 : 1;
       ctx.scale(scale, scale);
 
       switch (b.archetype) {
         case 'pulse_repeater': {
-          // Glowing cyan plasma bolt capsule with bright core
+          // Glowing cyan plasma bolt capsule with bright core (and solar-gold halo for Veterans)
           const w = Math.max(3, b.width);
           const l = Math.max(12, b.length);
-          ctx.fillStyle = this.hexToRgba(color, 0.35);
+          if (isVeteran) {
+            ctx.fillStyle = 'rgba(255, 123, 0, 0.28)';
+            this.roundRect(ctx, -w * 1.55, -l * 0.72, w * 3.1, l * 1.44, w * 1.3);
+            ctx.fill();
+          }
+          ctx.fillStyle = this.hexToRgba(color, isVeteran ? 0.45 : 0.35);
           this.roundRect(ctx, -w * 1.1, -l * 0.6, w * 2.2, l * 1.2, w);
           ctx.fill();
 

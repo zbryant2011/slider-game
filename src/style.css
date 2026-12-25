@@ -567,17 +567,76 @@ body {
 }
 
 .squad-chip {
-  width: 68px;
+  position: relative;
+  width: 82px;
   flex-shrink: 0;
   background: var(--surface);
-  border: 1px solid rgba(34, 211, 238, 0.32);
+  border: 1px solid rgba(34, 211, 238, 0.34);
   border-radius: 11px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 4px 5px;
+  padding: 4px 5px 7px;
+  overflow: hidden;
   backdrop-filter: blur(8px);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
+
+.squad-chip[data-tier='1'] {
+  border-color: rgba(34, 211, 238, 0.65);
+  box-shadow: 0 0 12px rgba(34, 211, 238, 0.24);
+}
+
+.squad-chip[data-tier='2'] {
+  border-color: rgba(250, 204, 21, 0.72);
+  background: linear-gradient(180deg, rgba(28, 18, 48, 0.92), rgba(40, 22, 18, 0.88));
+  box-shadow: 0 0 16px rgba(250, 204, 21, 0.32);
+}
+
+.squad-chip[data-tier='3'] {
+  border-color: rgba(255, 123, 0, 0.9);
+  background: linear-gradient(180deg, rgba(44, 18, 42, 0.94), rgba(62, 24, 10, 0.9));
+  box-shadow:
+    0 0 18px rgba(255, 123, 0, 0.45),
+    inset 0 0 10px rgba(253, 224, 71, 0.2);
+}
+
+.squad-chip.is-gain {
+  animation: packGainPop 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.squad-chip.is-vet-burst {
+  animation: packVetBurst 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes packGainPop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.09);
+    box-shadow: 0 0 18px rgba(34, 211, 238, 0.68);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes packVetBurst {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.14);
+    border-color: var(--overcrit-yellow);
+    box-shadow:
+      0 0 24px rgba(253, 224, 71, 0.9),
+      inset 0 0 14px rgba(253, 224, 71, 0.45);
+  }
+  100% {
+    transform: scale(1);
+  }
 }
 
 .squad-chip-top {
@@ -587,7 +646,7 @@ body {
 }
 
 .squad-chip-label {
-  font-size: 8.5px;
+  font-size: 8px;
   font-weight: 800;
   letter-spacing: 0.08em;
   color: var(--text-muted);
@@ -595,23 +654,62 @@ body {
 
 .veteran-badge {
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 8.5px;
   font-weight: 900;
   padding: 0 4px;
   border-radius: 4px;
-  background: rgba(255, 123, 0, 0.24);
-  border: 1px solid rgba(253, 224, 71, 0.55);
+  background: rgba(255, 123, 0, 0.26);
+  border: 1px solid rgba(253, 224, 71, 0.65);
   color: var(--overcrit-yellow);
   line-height: 1.3;
+  text-shadow: 0 0 6px rgba(253, 224, 71, 0.55);
 }
 
 .squad-chip-val {
   font-family: var(--font-mono);
-  font-size: 18px;
+  font-size: 16.5px;
   font-weight: 900;
   color: var(--neon-cyan);
-  line-height: 1.1;
+  line-height: 1.05;
   text-shadow: 0 0 10px rgba(34, 211, 238, 0.4);
+}
+
+.squad-chip[data-tier='2'] .squad-chip-val,
+.squad-chip[data-tier='3'] .squad-chip-val {
+  color: var(--overcrit-yellow);
+  text-shadow: 0 0 10px rgba(253, 224, 71, 0.55);
+}
+
+.squad-chip-dps {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 800;
+  color: #a5f3fc;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.squad-chip[data-tier='2'] .squad-chip-dps,
+.squad-chip[data-tier='3'] .squad-chip-dps {
+  color: #fed7aa;
+}
+
+.squad-vet-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.squad-vet-fill {
+  height: 100%;
+  width: 20%;
+  background: linear-gradient(90deg, var(--neon-cyan), var(--overcrit-yellow));
+  box-shadow: 0 0 8px rgba(253, 224, 71, 0.65);
+  transition: width 0.16s ease-out;
 }
 
 /* ---------- Loot Toast ---------- */
