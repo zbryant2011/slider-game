@@ -1,4 +1,23 @@
-export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'glitched';
+
+export type GlitchQuirkId =
+  | 'sine_wave_overdrive'
+  | 'glass_overclock'
+  | 'blood_siphon_cap'
+  | 'volatile_chamber'
+  | 'ricochet_virus'
+  | 'scrap_fueled_core'
+  | 'hyper_recoil_loop'
+  | 'trooper_overfeed';
+
+export interface GlitchQuirkMeta {
+  id: GlitchQuirkId;
+  name: string;
+  shortBadge: string;
+  upside: string;
+  curse: string;
+  label: string;
+}
 
 export type WeaponArchetypeId =
   | 'pulse_repeater'
@@ -156,6 +175,11 @@ export interface Weapon {
   tagBadges: string[]; // 1-2 concise badges for lane drop beams
   legendaryHook: LegendaryHookId | null;
   legendaryLabel: string | null;
+  glitchQuirk?: GlitchQuirkId | null;
+  glitchQuirkName?: string | null;
+  glitchQuirkLabel?: string | null;
+  glitchUpside?: string | null;
+  glitchCurse?: string | null;
   dps: number;
   salvageValue: number;
 }
@@ -193,6 +217,10 @@ export interface PassiveAugment {
   rarity: Rarity;
   stats: string[];
   garageUnlock?: boolean;
+  isGlitched?: boolean;
+  reactive?: boolean;
+  contractUnlockId?: string;
+  armoryUnlockId?: string;
 }
 
 export interface BossRelic {
@@ -201,6 +229,8 @@ export interface BossRelic {
   description: string;
   rarity: 'legendary';
   stats: string[];
+  contractUnlockId?: string;
+  armoryUnlockId?: string;
 }
 
 export interface PlayerMods {
@@ -219,6 +249,9 @@ export interface PlayerMods {
   magnetRangeAdd: number;
   heroMaxHp: number;
   heroMaxShield: number;
+  moveSpeedMult?: number;
+  comboDamageAdd?: number;
+  statusPotencyAdd?: number;
 }
 
 // ---------- Persistent Campaign Run State (P2-1) ----------
@@ -248,7 +281,13 @@ export interface CampaignRunTotals {
   kills: number;
   totalDamage: number;
   highestCrit: number;
+  overcritCount: number;
+  gatesFlipped: number;
+  vaultsCracked: number;
   scrapEarned: number;
+  scrapSpentAtShop: number;
+  speedersKilled: number;
+  maxTroopers: number;
   weaponsLooted: number;
   combosTriggered: number;
   combosByType: Record<ComboId, number>;
@@ -299,7 +338,13 @@ export interface CampaignRunState {
   runnerId: string;
   status: CampaignRunStatus;
   sector: number; // 1-based; 2+ = Overdrive Sectors
-  depth: number; // current/next map depth 1..10 within the sector
+  depth: number; // current/next map depth 1..8 within the act
+  heatLevel: number; // Overdrive Heat 0..10
+  banishCharges: number;
+  banishedKeys: string[];
+  bountyCritStacks: number;
+  runStartTimeMs: number;
+  runDurationSeconds: number;
   heroHp: number; // carries between nodes (heal via Service Bay / Chop Shop / Relics)
   heroMaxHp: number;
   heroMaxShield: number; // Shield refills to this at every node start
@@ -345,6 +390,11 @@ export interface CombatNodeResult {
   scrapEarned: number; // scrap gained during this node
   elitesDefeated: number;
   bossDefeated: boolean;
+  banishCharges: number;
+  banishedKeys: string[];
+  bountyCritStacks: number;
+  speedersKilled: number;
+  lowHpEliteClear: boolean;
   lootGuard: LootDroughtState;
   stats: RunStats;
 }
@@ -664,6 +714,11 @@ export interface Bullet {
   bouncesLeft?: number;
   hasSplit?: boolean;
   chainCount?: number;
+  sinePhase?: number;
+  sineAmp?: number;
+  isRicochetVirus?: boolean;
+  hasBouncedOrPierced?: boolean;
+  volatileSplash?: boolean;
 }
 
 export interface DamageNumber {
@@ -733,6 +788,7 @@ export interface DraftOption {
   droneId?: DroneId;
   weapon?: Weapon;
   augmentId?: string;
+  banishKey?: string;
 }
 
 export interface RunStats {
@@ -750,6 +806,7 @@ export interface RunStats {
   scrapCollected: number;
   weaponsLooted: number;
   score: number;
+  speedersKilled: number;
   combosTriggered: number;
   combosByType: Record<ComboId, number>;
 }
@@ -787,6 +844,9 @@ export interface HudSnapshot {
   combosTriggered: number;
   spoolRatio: number;
   meridianLockStacks: number;
+  heatLevel: number;
+  comboOverdriveStacks: number;
+  activeReactiveBuffs?: string[];
   wingmen: Array<{
     id: WingmanId;
     name: string;
@@ -888,6 +948,8 @@ export interface RenderState {
   spoolRatio: number;
   meridianLockTargetId: number | null;
   meridianLockStacks: number;
+  dysonSweepTimer: number;
+  dysonSweepMax: number;
   trooperCount: number;
   veteranCount: number;
   trooperUnits: SquadDisplayUnit[];
@@ -923,3 +985,110 @@ export interface RenderState {
 }
 
 export type NodeOutroKind = 'none' | 'victory_cruise' | 'boss_explode' | 'defeat_fade';
+
+// ---------- Build & Career Dossier / Run History / Field Codex (P3-6) ----------
+
+export interface ComboMatrixEntry {
+  comboId: ComboId;
+  label: string;
+  color: string;
+  pair: [ElementId, ElementId];
+  sourcesA: string[];
+  sourcesB: string[];
+  status: 'LIVE' | 'PARTIAL' | 'OFF';
+}
+
+export interface RunSnapshot {
+  runId: string;
+  timestamp: number;
+  runnerId: string;
+  heatLevel: number;
+  sector: number;
+  depth: number;
+  outcome: 'victory' | 'extracted' | 'defeated';
+  seed: number;
+  durationSeconds: number;
+  weapon: Weapon;
+  wingmen: CampaignWingmanSlot[];
+  drones: CampaignDroneSlot[];
+  augmentIds: string[];
+  relicIds: string[];
+  mods: PlayerMods;
+  heroMaxHp: number;
+  heroMaxShield: number;
+  baseStartingTroopers: number;
+  maxTroopers: number;
+  effectiveDps: number;
+  packDps: number;
+  totalCritChance: number;
+  kills: number;
+  totalDamage: number;
+  highestCrit: number;
+  overcritCount: number;
+  combosTriggered: number;
+  combosByType: Record<ComboId, number>;
+  gatesFlipped: number;
+  vaultsCracked: number;
+  elitesDefeated: number;
+  bossesDefeated: number;
+  speedersKilled: number;
+  scrapEarned: number;
+  scrapSpentAtShop: number;
+  synthCoresEarned: number;
+  nodesCleared: number;
+  pinReason?: 'highest_heat_victory' | 'deepest_endless' | 'highest_crit';
+}
+
+export interface RunnerCareerRecord {
+  runs: number;
+  wins: number;
+  bestAct: number;
+  highestHeatCleared: number;
+}
+
+export interface CodexState {
+  weapons: string[];
+  manufacturers: string[];
+  elements: string[];
+  combos: string[];
+  quirks: string[];
+  augments: string[];
+  glitchedAugments: string[];
+  relics: string[];
+  bosses: string[];
+}
+
+export interface CareerHistoryState {
+  version: number;
+  runs: RunSnapshot[]; // most recent 20
+  pinned: {
+    highestHeatVictory: RunSnapshot | null;
+    deepestEndless: RunSnapshot | null;
+    highestCrit: RunSnapshot | null;
+  };
+  lifetime: {
+    totalRuns: number;
+    victories: number;
+    extractions: number;
+    highestAct: number;
+    totalKills: number;
+    totalCombos: number;
+    combosByType: Record<ComboId, number>;
+    allTimeHighestCrit: number;
+    allTimeMaxTroopers: number;
+    totalSynthCores: number;
+    totalVaultsCracked: number;
+    totalGatesFlipped: number;
+    totalSpeedersKilled: number;
+    bestRunGatesFlipped: number;
+    bestRunVaultsCracked: number;
+    bestRunScrapSpentAtShop: number;
+    hasLowHpEliteClear: boolean;
+    hasGlitchedActWin: boolean;
+    byArchetype: Record<string, number>;
+    byManufacturer: Record<string, number>;
+    byElement: Record<string, number>;
+  };
+  runners: Record<string, RunnerCareerRecord>;
+  codex: CodexState;
+}

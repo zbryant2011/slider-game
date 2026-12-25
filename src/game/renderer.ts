@@ -16,6 +16,7 @@ import {
 import { DRONE_CONFIGS, WINGMAN_CONFIGS } from './config/classes';
 import { ELEMENT_META } from './config/elements';
 import { ENEMY_CONFIGS } from './config/encounters';
+import { GLITCH_ACCENT_CYAN, GLITCH_COLOR, GLITCH_QUIRKS } from './config/glitch';
 import { MANUFACTURER_TABLE, RARITY_TABLE, WEAPON_ARCHETYPES } from './config/weapons';
 import type {
   AcidPoolZone,
@@ -91,6 +92,9 @@ export class SynthwaveRenderer {
     this.drawSquad(ctx, state);
     this.drawBullets(ctx, state.bullets, state.time);
     this.drawActiveBeams(ctx, state);
+    if ((state.dysonSweepTimer ?? 0) > 0) {
+      this.drawDysonSolarSweep(ctx, state.dysonSweepTimer ?? 0, state.dysonSweepMax ?? 0.72, state.time);
+    }
     this.drawEffects(ctx, state.rings, state.zaps, state.particles);
     this.drawDamageNumbers(ctx, state.dmgNumbers);
 
@@ -98,6 +102,48 @@ export class SynthwaveRenderer {
 
     // Screen-space UI/feedback pass (unshaken)
     this.drawOverlays(ctx, state);
+
+    ctx.restore();
+  }
+
+  private drawDysonSolarSweep(
+    ctx: CanvasRenderingContext2D,
+    timer: number,
+    maxTimer: number,
+    time: number
+  ): void {
+    const t = Math.max(0, Math.min(1, 1 - timer / Math.max(0.01, maxTimer)));
+    const alpha = Math.sin(t * Math.PI) * 0.92;
+    const sweepY = PLAYER_Y - 10 - t * (PLAYER_Y + 40);
+    const beamH = 44 + (1 - t) * 24;
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.05, alpha);
+
+    // Full 3-lane golden-solar sweeping curtain
+    const grad = ctx.createLinearGradient(ROAD_LEFT, sweepY - beamH, ROAD_LEFT, sweepY + beamH * 0.6);
+    grad.addColorStop(0, 'rgba(251, 191, 36, 0)');
+    grad.addColorStop(0.35, 'rgba(251, 146, 60, 0.48)');
+    grad.addColorStop(0.55, 'rgba(254, 240, 138, 0.92)');
+    grad.addColorStop(0.75, 'rgba(249, 115, 22, 0.55)');
+    grad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(ROAD_LEFT, sweepY - beamH, ROAD_W, beamH * 1.6);
+
+    // White-hot leading solar rail
+    ctx.fillStyle = '#fffbeb';
+    ctx.fillRect(ROAD_LEFT, sweepY - 3, ROAD_W, 6);
+
+    // Energy filaments arcing across lanes
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let x = ROAD_LEFT; x <= ROAD_RIGHT; x += 18) {
+      const y = sweepY + Math.sin(x * 0.08 + time * 26) * 8;
+      if (x === ROAD_LEFT) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
 
     ctx.restore();
   }
@@ -2158,31 +2204,50 @@ export class SynthwaveRenderer {
     if (!weapon) return;
 
     const effectiveScrap = Math.max(1, Math.round(drop.scrapAmount * scrapMult));
-    if (isAutoScrapWeapon(weapon.dps, equippedDps)) {
+    if (isAutoScrapWeapon(weapon.dps, equippedDps, weapon.rarity)) {
       this.drawAutoScrapWeaponDrop(ctx, drop, weapon, equippedDps, effectiveScrap, time);
       return;
     }
 
     const meta = RARITY_TABLE[drop.rarity];
     const pulse = 0.78 + 0.22 * Math.sin(time * 6 + drop.pulse);
-    const isHighTier = drop.rarity === 'epic' || drop.rarity === 'legendary';
-    const beamH = isHighTier ? 185 : drop.rarity === 'rare' ? 150 : 125;
-    const beamW = isHighTier ? 26 : 18;
+    const isGlitched = drop.rarity === 'glitched';
+    const isHighTier = drop.rarity === 'epic' || drop.rarity === 'legendary' || isGlitched;
+    const beamH = isGlitched ? 205 : isHighTier ? 185 : drop.rarity === 'rare' ? 150 : 125;
+    const beamW = isGlitched ? 30 : isHighTier ? 26 : 18;
+    const glitchJitter = isGlitched ? Math.sin(time * 38 + drop.id) * 2.1 : 0;
 
     ctx.save();
 
+    if (isGlitched) {
+      // Flickering dual-offset crimson (#ff1e56) + cyan (#00f0ff) Glitched loot pillar
+      const cyanGrad = ctx.createLinearGradient(drop.x - 5 + glitchJitter, drop.y, drop.x - 5, drop.y - beamH * 0.92);
+      cyanGrad.addColorStop(0, this.hexToRgba(GLITCH_ACCENT_CYAN, 0.78));
+      cyanGrad.addColorStop(0.5, this.hexToRgba(GLITCH_ACCENT_CYAN, 0.3));
+      cyanGrad.addColorStop(1, this.hexToRgba(GLITCH_ACCENT_CYAN, 0));
+      ctx.fillStyle = cyanGrad;
+      ctx.beginPath();
+      ctx.moveTo(drop.x - beamW * 0.45 - 4 + glitchJitter, drop.y);
+      ctx.lineTo(drop.x - beamW * 0.2 - 3, drop.y - beamH * 0.92);
+      ctx.lineTo(drop.x + beamW * 0.16 - 3, drop.y - beamH * 0.92);
+      ctx.lineTo(drop.x + beamW * 0.35 - 4 + glitchJitter, drop.y);
+      ctx.closePath();
+      ctx.fill();
+    }
+
     // Dramatic Borderlands vertical glowing rarity beam shooting upward
-    const beamGrad = ctx.createLinearGradient(drop.x, drop.y, drop.x, drop.y - beamH);
+    const beamOriginX = drop.x + (isGlitched ? 3 - glitchJitter : 0);
+    const beamGrad = ctx.createLinearGradient(beamOriginX, drop.y, beamOriginX, drop.y - beamH);
     beamGrad.addColorStop(0, meta.beamColor);
-    beamGrad.addColorStop(0.55, this.hexToRgba(meta.color, isHighTier ? 0.42 : 0.26));
+    beamGrad.addColorStop(0.55, this.hexToRgba(isGlitched ? GLITCH_COLOR : meta.color, isHighTier ? 0.46 : 0.26));
     beamGrad.addColorStop(1, this.hexToRgba(meta.color, 0));
 
     ctx.fillStyle = beamGrad;
     ctx.beginPath();
-    ctx.moveTo(drop.x - beamW * 0.55, drop.y);
-    ctx.lineTo(drop.x - beamW * 0.22, drop.y - beamH);
-    ctx.lineTo(drop.x + beamW * 0.22, drop.y - beamH);
-    ctx.lineTo(drop.x + beamW * 0.55, drop.y);
+    ctx.moveTo(beamOriginX - beamW * 0.55, drop.y);
+    ctx.lineTo(beamOriginX - beamW * 0.22, drop.y - beamH);
+    ctx.lineTo(beamOriginX + beamW * 0.22, drop.y - beamH);
+    ctx.lineTo(beamOriginX + beamW * 0.55, drop.y);
     ctx.closePath();
     ctx.fill();
 
@@ -2192,13 +2257,20 @@ export class SynthwaveRenderer {
     coreGrad.addColorStop(0.4, this.hexToRgba(meta.glowColor, 0.55));
     coreGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.fillStyle = coreGrad;
-    ctx.fillRect(drop.x - 2.2, drop.y - beamH * 0.82, 4.4, beamH * 0.82);
+    ctx.fillRect(drop.x - 2.2 + glitchJitter * 0.4, drop.y - beamH * 0.82, 4.4, beamH * 0.82);
 
     // Pulsing ground pad ring
     ctx.fillStyle = this.hexToRgba(meta.color, 0.26 * pulse);
     ctx.beginPath();
     ctx.ellipse(drop.x, drop.y + 4, 22 * pulse, 10 * pulse, 0, 0, Math.PI * 2);
     ctx.fill();
+    if (isGlitched) {
+      ctx.strokeStyle = this.hexToRgba(GLITCH_ACCENT_CYAN, 0.65 * pulse);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(drop.x + glitchJitter * 0.6, drop.y + 4, 26 * pulse, 12 * pulse, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     // Pulsing weapon core medallion
     ctx.fillStyle = '#0c0820';
@@ -2221,26 +2293,34 @@ export class SynthwaveRenderer {
     );
     const cardY = drop.y - cardH - 22;
 
+    if (isGlitched) {
+      // Chromatic cyan offset shadow border behind card
+      ctx.strokeStyle = this.hexToRgba(GLITCH_ACCENT_CYAN, 0.8);
+      ctx.lineWidth = 1.8;
+      this.roundRect(ctx, cardX - 2.2, cardY - 1.5, cardW, cardH, 6);
+      ctx.stroke();
+    }
+
     // Card background
-    ctx.fillStyle = 'rgba(9, 7, 24, 0.93)';
+    ctx.fillStyle = isGlitched ? 'rgba(20, 4, 16, 0.95)' : 'rgba(9, 7, 24, 0.93)';
     this.roundRect(ctx, cardX, cardY, cardW, cardH, 6);
     ctx.fill();
 
     // Rarity left/top accent border
-    ctx.strokeStyle = meta.color;
+    ctx.strokeStyle = isGlitched ? GLITCH_COLOR : meta.color;
     ctx.lineWidth = isHighTier ? 2 : 1.5;
     ctx.stroke();
 
-    ctx.fillStyle = meta.color;
+    ctx.fillStyle = isGlitched ? GLITCH_COLOR : meta.color;
     ctx.fillRect(cardX + 1, cardY + 1, 4, cardH - 2);
 
     // Line 1: [RARITY] SHORT (left) + Manufacturer code pill (right)
-    const rarityShort = meta.label.slice(0, 4);
+    const rarityShort = isGlitched ? 'GLIT' : meta.label.slice(0, 4);
     const mfg = MANUFACTURER_TABLE[weapon.manufacturer];
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.font = `900 8.5px ${FONT_MONO}`;
-    ctx.fillStyle = meta.color;
+    ctx.fillStyle = isGlitched ? '#ff4d7a' : meta.color;
     ctx.fillText(`[${rarityShort}]`, cardX + 9, cardY + 5);
 
     ctx.fillStyle = '#f8fafc';
@@ -2264,7 +2344,7 @@ export class SynthwaveRenderer {
     ctx.fillStyle = mfg.color;
     ctx.fillText(mfg.code, mfgX + mfgW / 2, mfgY + mfgH / 2 + 0.4);
 
-    // Line 2: Element pill (CRYO / SHK / PLS / CORR / KIN) + concise tag badge(s)
+    // Line 2: Element pill (CRYO / SHK / PLS / CORR / KIN) + concise tag badge(s) or Glitch Quirk tag
     const elMeta = weapon.element ? ELEMENT_META[weapon.element] : null;
     const elLabel = weapon.element && elMeta ? `${elMeta.icon} ${DROP_ELEMENT_SHORT[weapon.element]}` : 'KIN';
     const elColor = elMeta ? elMeta.color : '#94a3b8';
@@ -2286,12 +2366,16 @@ export class SynthwaveRenderer {
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    if (weapon.tagBadges.length > 0) {
-      const badgeLine = weapon.tagBadges.slice(0, 2).join(' · ');
+    const quirkTag =
+      isGlitched && weapon.glitchQuirk ? GLITCH_QUIRKS[weapon.glitchQuirk].shortBadge : null;
+    if (quirkTag || weapon.tagBadges.length > 0) {
+      const badgeLine = quirkTag
+        ? quirkTag
+        : weapon.tagBadges.slice(0, 2).join(' · ');
       const tagX = elX + elW + 5;
       const maxTagW = Math.max(20, cardX + cardW - 6 - tagX);
       ctx.font = `800 8px ${FONT_MONO}`;
-      ctx.fillStyle = '#67e8f9';
+      ctx.fillStyle = isGlitched ? '#7ef9ff' : '#67e8f9';
       ctx.fillText(badgeLine, tagX, elY + 2, maxTagW);
     }
 

@@ -1,21 +1,39 @@
 import './style.css';
 import { LootLaneEngine } from './game/engine';
 import { initAutoUpdater } from './updater';
-import { MANUFACTURER_TABLE, RARITY_TABLE } from './game/config/weapons';
+import { MANUFACTURER_TABLE, RARITY_TABLE, WEAPON_ARCHETYPES } from './game/config/weapons';
 import { getActConfig } from './game/config/acts';
 import {
+  COMBO_CONFIG,
   createEmptyComboCounts,
   ELEMENT_IDS,
   ELEMENT_META,
   KINETIC_DAMAGE_BONUS,
 } from './game/config/elements';
 import { BALANCE, DEFAULT_BALANCE_CONFIG } from './game/config/balance';
-import { BOSS_RELICS, DRONE_CONFIGS, WINGMAN_CONFIGS } from './game/config/classes';
+import { BOSS_RELICS, DRONE_CONFIGS, PASSIVE_AUGMENTS, WINGMAN_CONFIGS } from './game/config/classes';
 import { getEnemyLevel } from './game/config/encounters';
+import {
+  GLITCH_AUGMENTS,
+  GLITCH_QUIRK_IDS,
+  GLITCH_QUIRKS,
+} from './game/config/glitch';
+import {
+  getHeatBadgeColor,
+  getHeatEffects,
+  HEAT_MODIFIERS,
+  MAX_OVERDRIVE_HEAT,
+} from './game/config/heat';
+import {
+  getContractProgress,
+  MILESTONE_CONTRACTS,
+  type ContractConfig,
+} from './game/config/contracts';
 import { MAP_NODE_META } from './game/config/map';
 import {
   generateChopShopInventory,
   getBaseTrooperShopCost,
+  getShopPrice,
   SHOP_CONFIG,
   type ShopOffer,
 } from './game/config/shop';
@@ -32,12 +50,17 @@ import {
 } from './game/campaign';
 import {
   createStarterWeaponForArchetype,
+  generateReplacementDraftOption,
   generateSynthTerminalDraft,
   generateWeapon,
+  infuseWeaponElement,
   isAutoScrapWeapon,
   pickBossRelicChoices,
   rerollWeaponAffixes,
   setBonusAugmentsUnlockedResolver,
+  setDevUnlockAllResolver,
+  setUnlockedArmoryResolver,
+  setUnlockedContractsResolver,
   setWeaponPoolResolver,
   simulateRarityRolls,
   tuneUpWeapon,
@@ -50,6 +73,7 @@ import {
 import {
   awardRunSynthCores,
   buildCampaignOptionsFromGarage,
+  evaluateAndClaimContracts,
   getUnlockedWeaponArchetypes,
   loadGarageProfile,
   purchaseArmoryItem,
@@ -58,10 +82,21 @@ import {
   resetGarageProfile,
   saveGarageProfile,
   selectRunner,
+  setSelectedHeat,
   unlockAllGarageItems,
   type GarageProfile,
   type SynthCoreBreakdown,
 } from './game/meta';
+import {
+  computeComboMatrix,
+  createSampleRunSnapshot,
+  discoverCodexEntry,
+  loadCareerHistory,
+  recordRunSnapshot,
+  resetCareerHistory,
+  saveCareerHistory,
+  syncCodexFromCampaign,
+} from './game/history';
 import {
   generateSectorMap,
   getMapNode,
@@ -72,6 +107,7 @@ import {
 import type {
   BalanceConfig,
   CampaignRunState,
+  CareerHistoryState,
   CombatNodeKind,
   CombatNodeResult,
   ComboId,
@@ -80,9 +116,11 @@ import type {
   DropSource,
   ElementId,
   EnemyKind,
+  GlitchQuirkId,
   HudSnapshot,
   MapNode,
   Rarity,
+  RunSnapshot,
   RunStats,
   Weapon,
   WeaponArchetypeId,
@@ -196,16 +234,28 @@ function boot(): void {
   const garageContent = getEl<HTMLElement>('garage-content');
   const btnGarageClose = getEl<HTMLButtonElement>('btn-garage-close');
   const btnOpenGarageStart = getEl<HTMLButtonElement>('btn-open-garage-start');
+  const btnOpenDossierStart = getEl<HTMLButtonElement>('btn-open-dossier-start');
   const btnOpenGarageSummary = getEl<HTMLButtonElement>('btn-open-garage-summary');
+  const btnSummaryBuild = getEl<HTMLButtonElement>('btn-summary-build');
   const startRunnerLabel = getEl<HTMLElement>('start-runner-label');
   const startCoresVal = getEl<HTMLElement>('start-cores-val');
+  const startHeatStrip = getEl<HTMLElement>('start-heat-strip');
   const summaryCores = getEl<HTMLElement>('summary-cores');
+
+  const contractToast = getEl<HTMLElement>('contract-toast');
+  const overlayDossier = getEl<HTMLElement>('overlay-dossier');
+  const dossierTitle = getEl<HTMLElement>('dossier-title');
+  const dossierModePill = getEl<HTMLElement>('dossier-mode-pill');
+  const dossierBody = getEl<HTMLElement>('dossier-body');
+  const btnDossierBackHistory = getEl<HTMLButtonElement>('btn-dossier-back-history');
+  const btnDossierClose = getEl<HTMLButtonElement>('btn-dossier-close');
 
   const btnResumeRun = getEl<HTMLButtonElement>('btn-resume-run');
   const resumeRunMeta = getEl<HTMLElement>('resume-run-meta');
 
   // Neon GPS Route Map elements
   const mapSectorLabel = getEl<HTMLElement>('map-sector-label');
+  const mapHeatBadge = getEl<HTMLElement>('map-heat-badge');
   const mapProgressLabel = getEl<HTMLElement>('map-progress-label');
   const mapViewport = getEl<HTMLElement>('map-viewport');
   const mapEdgesSvgEl = document.getElementById('map-edges-svg');
@@ -227,6 +277,7 @@ function boot(): void {
   const mapPreviewTag = getEl<HTMLElement>('map-preview-tag');
   const mapPreviewSub = getEl<HTMLElement>('map-preview-sub');
   const btnMapLaunch = getEl<HTMLButtonElement>('btn-map-launch');
+  const btnMapBuild = getEl<HTMLButtonElement>('btn-map-build');
   const btnMapMute = getEl<HTMLButtonElement>('btn-map-mute');
   const btnMapDebug = getEl<HTMLButtonElement>('btn-map-debug');
   const btnMapTitle = getEl<HTMLButtonElement>('btn-map-title');
@@ -262,6 +313,7 @@ function boot(): void {
   const ncTitle = getEl<HTMLElement>('nc-title');
   const ncStats = getEl<HTMLElement>('nc-stats');
   const ncEliteDraft = getEl<HTMLElement>('nc-elite-draft');
+  const ncEliteBanishPill = getEl<HTMLElement>('nc-elite-banish-pill');
   const ncEliteChoices = getEl<HTMLElement>('nc-elite-choices');
   const btnNcMap = getEl<HTMLButtonElement>('btn-nc-map');
 
@@ -285,6 +337,7 @@ function boot(): void {
   const bestCritVal = getEl<HTMLElement>('best-crit-val');
   const bestClearsVal = getEl<HTMLElement>('best-clears-val');
   const draftKicker = getEl<HTMLElement>('draft-kicker');
+  const draftBanishPill = getEl<HTMLElement>('draft-banish-pill');
   const draftChoices = getEl<HTMLElement>('draft-choices');
   const pauseStats = getEl<HTMLElement>('pause-stats');
 
@@ -301,6 +354,7 @@ function boot(): void {
   const btnDebug = getEl<HTMLButtonElement>('btn-debug');
   const btnPause = getEl<HTMLButtonElement>('btn-pause');
   const btnResume = getEl<HTMLButtonElement>('btn-resume');
+  const btnPauseBuild = getEl<HTMLButtonElement>('btn-pause-build');
   const btnRestartPause = getEl<HTMLButtonElement>('btn-restart-pause');
   const btnPauseMap = getEl<HTMLButtonElement>('btn-pause-map');
   const btnRetry = getEl<HTMLButtonElement>('btn-retry');
@@ -310,6 +364,9 @@ function boot(): void {
   const btnDebugClose = getEl<HTMLButtonElement>('btn-debug-close');
   const debugRarityBar = getEl<HTMLElement>('debug-rarity-bar');
   const debugElementBar = getEl<HTMLElement>('debug-element-bar');
+  const selectQuirk = getEl<HTMLSelectElement>('dbg-select-quirk');
+  const selectGlitchAug = getEl<HTMLSelectElement>('dbg-select-glitch-aug');
+  const btnDbgGrantGlitchAug = getEl<HTMLButtonElement>('btn-dbg-grant-glitch-aug');
   const btnDbgDropWeapon = getEl<HTMLButtonElement>('btn-dbg-drop-weapon');
   const btnDbgInfuseGun = getEl<HTMLButtonElement>('btn-dbg-infuse-gun');
   const btnDbgElemBarrel = getEl<HTMLButtonElement>('btn-dbg-elem-barrel');
@@ -340,6 +397,10 @@ function boot(): void {
   const selectSource = getEl<HTMLSelectElement>('dbg-select-source');
   const btnDbgSim1000 = getEl<HTMLButtonElement>('btn-dbg-sim-1000');
   const dbgSimOutput = getEl<HTMLElement>('dbg-sim-output');
+  const sliderHeat = getEl<HTMLInputElement>('dbg-slider-heat');
+  const valHeat = getEl<HTMLElement>('dbg-val-heat');
+  const btnDbgDossier = getEl<HTMLButtonElement>('btn-dbg-dossier');
+  const btnDbgSeedHistory = getEl<HTMLButtonElement>('btn-dbg-seed-history');
   const btnDbgGrantScrap = getEl<HTMLButtonElement>('btn-dbg-grant-scrap');
   const btnDbgGrantCores = getEl<HTMLButtonElement>('btn-dbg-grant-cores');
   const btnDbgGrantBase = getEl<HTMLButtonElement>('btn-dbg-grant-base');
@@ -365,6 +426,8 @@ function boot(): void {
   const valMusicVol = getEl<HTMLElement>('dbg-val-musicvol');
 
   let toastTimer: number | null = null;
+  let contractToastQueue: ContractConfig[] = [];
+  let contractToastBusy = false;
   let debugOpen = false;
   let devUnlockAllGear = false;
   let selectedDebugRarity: Rarity = 'rare';
@@ -379,10 +442,18 @@ function boot(): void {
   let selectedMapNodeId: string | null = null;
   let inspectedMapNodeId: string | null = null;
   let currentShopOffers: ShopOffer[] = [];
+  let currentDraftOptions: DraftOption[] = [];
+  let currentDraftSourceLabel = 'VAULT CRATE CRACKED // SYNTH-TERMINAL';
   let garageProfile: GarageProfile = loadGarageProfile();
-  let activeGarageTab: 'armory' | 'runners' | 'upgrades' = 'armory';
+  let careerHistory: CareerHistoryState = loadCareerHistory();
+  let activeGarageTab: 'runners' | 'armory' | 'upgrades' | 'contracts' = 'runners';
   let garageReturnTo: 'title' | 'summary' = 'title';
+  let activeDossierTab: 'build' | 'history' | 'career' = 'build';
+  let dossierReturnTo: 'title' | 'map' | 'pause' | 'summary' | 'garage' | 'live' = 'title';
+  let dossierSnapshot: RunSnapshot | null = null;
+  let dossierPausedByOpen = false;
   let lastAwardedRunId = '';
+  let lastRecordedRunId = '';
   let lastCoreBreakdown: SynthCoreBreakdown | null = null;
   let lastBossResult: CombatNodeResult | null = null;
 
@@ -627,6 +698,7 @@ function boot(): void {
     weaponBadge.style.boxShadow = `0 0 12px ${meta.bgTint}`;
     weaponRarityBar.style.background = meta.color;
     weaponRarityBar.style.boxShadow = `0 0 10px ${meta.glowColor}`;
+    weaponBadge.classList.toggle('is-glitched', hud.weapon.rarity === 'glitched');
     weaponName.textContent = hud.weapon.name;
     weaponDps.textContent = `${Math.round(hud.effectiveDps).toLocaleString()} DPS`;
 
@@ -639,7 +711,7 @@ function boot(): void {
     weaponTier.style.color = meta.color;
 
     const spoolActive = hud.spoolRatio > 0.25 ? '1' : '0';
-    const affixKey = `${hud.weapon.id}|${hud.weapon.manufacturer}|${hud.weapon.element ?? 'kin'}|${spoolActive}|${hud.meridianLockStacks}|${hud.weapon.legendaryHook ?? ''}|${hud.weapon.affixes.map((a) => a.badge).join(',')}`;
+    const affixKey = `${hud.weapon.id}|${hud.weapon.rarity}|${hud.weapon.manufacturer}|${hud.weapon.element ?? 'kin'}|${spoolActive}|${hud.meridianLockStacks}|${hud.weapon.legendaryHook ?? ''}|${hud.weapon.glitchQuirk ?? ''}|${hud.weapon.affixes.map((a) => a.badge).join(',')}`;
     if (affixKey !== lastWeaponAffixKey) {
       lastWeaponAffixKey = affixKey;
       const chips: string[] = [
@@ -652,7 +724,9 @@ function boot(): void {
       if (hud.meridianLockStacks > 0) {
         chips.push(`<span class="affix-chip trait-pip is-lock">LK×${hud.meridianLockStacks}</span>`);
       }
-      if (hud.weapon.legendaryHook) {
+      if (hud.weapon.glitchQuirk) {
+        chips.push(`<span class="affix-chip is-glitched-chip">⚡ ${escapeHtml(GLITCH_QUIRKS[hud.weapon.glitchQuirk].shortBadge)}</span>`);
+      } else if (hud.weapon.legendaryHook) {
         chips.push('<span class="affix-chip is-legendary">★ PERK</span>');
       }
       for (const affix of hud.weapon.affixes) {
@@ -688,21 +762,65 @@ function boot(): void {
     lastVeteranCount = hud.veteranCount;
   }
 
-  function showDraftModal(sourceLabel: string, options: DraftOption[]): void {
-    setDebugOpen(false);
-    const upperSource = sourceLabel.trim().toUpperCase();
-    draftKicker.textContent = upperSource.includes('SYNTH-TERMINAL')
-      ? upperSource
-      : `${upperSource} // SYNTH-TERMINAL`;
+  function showNextContractToast(): void {
+    if (contractToastBusy || contractToastQueue.length === 0) return;
+    contractToastBusy = true;
+    const c = contractToastQueue.shift()!;
+    const rewardParts = [`+⚡ ${c.coreReward} CORES`];
+    if (c.unlockLabel) rewardParts.push(c.unlockLabel);
+    contractToast.innerHTML = `
+      <span class="contract-toast-kicker">🏆 CONTRACT COMPLETE</span>
+      <span class="contract-toast-title">${escapeHtml(c.title)}</span>
+      <span class="contract-toast-reward">${escapeHtml(rewardParts.join(' · '))}</span>
+    `;
+    contractToast.classList.remove('hidden');
+    engine.audio.playLootPickup('legendary');
+    window.setTimeout(() => {
+      contractToast.classList.add('hidden');
+      contractToastBusy = false;
+      showNextContractToast();
+    }, 2800);
+  }
 
+  function runContractCheck(liveCampaign?: CampaignRunState | null): void {
+    const newly = evaluateAndClaimContracts(garageProfile, careerHistory, liveCampaign);
+    if (newly.length > 0) {
+      saveGarageProfile(garageProfile);
+      saveCareerHistory(careerHistory);
+      refreshTitleGarageStrip();
+      contractToastQueue.push(...newly);
+      showNextContractToast();
+    }
+  }
+
+  function syncCodexSafe(campaign: CampaignRunState | null | undefined): void {
+    if (!campaign) return;
+    syncCodexFromCampaign(careerHistory, campaign);
+    saveCareerHistory(careerHistory);
+  }
+
+  function syncEngineGarageFlags(): void {
+    const extraCard = (garageProfile.upgrades.draft_extra_card ?? 0) > 0 || devUnlockAllGear;
+    engine.setDraftExtraCardUnlocked(extraCard);
+  }
+
+  function renderDraftCards(options: DraftOption[]): void {
+    currentDraftOptions = [...options];
+    const banishCharges = engine.getBanishCharges();
+    draftBanishPill.textContent = `BANISH ×${banishCharges}`;
+    draftBanishPill.classList.toggle('hidden', banishCharges <= 0);
+    draftChoices.classList.toggle('is-four-cards', options.length >= 4);
     draftChoices.innerHTML = '';
     const heroEl = activeCampaign?.weapon.element ?? engine.getHudSnapshot().weapon.element;
 
-    options.forEach((opt) => {
+    currentDraftOptions.forEach((opt, idx) => {
       const meta = RARITY_TABLE[opt.rarity];
+      const wrap = document.createElement('div');
+      wrap.className = 'draft-option-wrap';
+
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = 'draft-option';
+      card.className = `draft-option${opt.rarity === 'glitched' ? ' is-glitched' : ''}`;
       card.style.borderColor = meta.color;
       card.style.borderLeftColor = meta.color;
       card.style.boxShadow = `0 0 14px ${meta.bgTint}`;
@@ -729,10 +847,100 @@ function boot(): void {
         overlayDraft.classList.add('hidden');
         engine.selectDraftOption(opt);
       });
-      draftChoices.appendChild(card);
-    });
+      wrap.appendChild(card);
 
+      if (banishCharges > 0) {
+        wrap.classList.add('has-banish');
+        const banishBtn = document.createElement('button');
+        banishBtn.type = 'button';
+        banishBtn.className = 'draft-banish-btn';
+        banishBtn.title = 'Banish & reroll card';
+        banishBtn.setAttribute('aria-label', `Banish ${opt.title}`);
+        banishBtn.textContent = '×';
+        banishBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const next = engine.banishDraftOption(currentDraftOptions, idx);
+          engine.audio.playGateBump(false);
+          showToast(`BANISHED: ${opt.title.toUpperCase()}`, '#f472b6');
+          renderDraftCards(next);
+        });
+        wrap.appendChild(banishBtn);
+      }
+
+      draftChoices.appendChild(wrap);
+    });
+  }
+
+  function showDraftModal(sourceLabel: string, options: DraftOption[]): void {
+    setDebugOpen(false);
+    currentDraftSourceLabel = sourceLabel;
+    const upperSource = currentDraftSourceLabel.trim().toUpperCase();
+    draftKicker.textContent = upperSource.includes('SYNTH-TERMINAL')
+      ? upperSource
+      : `${upperSource} // SYNTH-TERMINAL`;
+
+    renderDraftCards(options);
     overlayDraft.classList.remove('hidden');
+  }
+
+  function buildRunSnapshotFromCampaign(
+    campaign: CampaignRunState,
+    stats: RunStats,
+    weapon: Weapon,
+    wingmen: HudSnapshot['wingmen'],
+    drones: HudSnapshot['drones'],
+    outcome: RunSnapshot['outcome'],
+    coresEarned: number
+  ): RunSnapshot {
+    const hud = engine.getHudSnapshot();
+    const duration =
+      campaign.runDurationSeconds && campaign.runDurationSeconds > 0
+        ? campaign.runDurationSeconds
+        : Math.max(
+            Math.round(stats.elapsedSeconds),
+            campaign.runStartTimeMs
+              ? Math.max(0, Math.round((Date.now() - campaign.runStartTimeMs) / 1000))
+              : 0
+          );
+    return {
+      runId: campaign.runId,
+      timestamp: Date.now(),
+      runnerId: campaign.runnerId,
+      heatLevel: campaign.heatLevel ?? 0,
+      sector: campaign.sector,
+      depth: campaign.depth,
+      outcome,
+      seed: campaign.seed,
+      durationSeconds: duration,
+      weapon,
+      wingmen: wingmen.map((w) => ({ id: w.id, level: w.level, side: w.side })),
+      drones: drones.map((d, idx) => ({ id: d.id, level: d.level, slotIndex: (idx >= 1 ? 1 : 0) as 0 | 1 })),
+      augmentIds: [...campaign.augmentIds],
+      relicIds: [...campaign.relicIds],
+      mods: { ...campaign.mods },
+      heroMaxHp: Math.round(campaign.heroMaxHp),
+      heroMaxShield: Math.round(campaign.heroMaxShield),
+      baseStartingTroopers: campaign.baseStartingTroopers,
+      maxTroopers: Math.max(campaign.totals.maxTroopers ?? 0, stats.maxTroopers),
+      effectiveDps: Math.round(hud.effectiveDps || weapon.dps),
+      packDps: Math.round(hud.packDps || 0),
+      totalCritChance: hud.critChanceTotal || weapon.critChance,
+      kills: Math.max(campaign.totals.kills, stats.kills),
+      totalDamage: Math.max(campaign.totals.totalDamage, stats.totalDamage),
+      highestCrit: Math.max(campaign.totals.highestCrit, stats.highestCrit),
+      overcritCount: Math.max(campaign.totals.overcritCount ?? 0, stats.overcritCount),
+      combosTriggered: Math.max(campaign.totals.combosTriggered, stats.combosTriggered),
+      combosByType: { ...createEmptyComboCounts(), ...campaign.totals.combosByType },
+      gatesFlipped: Math.max(campaign.totals.gatesFlipped ?? 0, stats.gatesFlipped),
+      vaultsCracked: Math.max(campaign.totals.vaultsCracked ?? 0, stats.vaultsCracked),
+      elitesDefeated: campaign.totals.elitesDefeated,
+      bossesDefeated: campaign.totals.bossesDefeated,
+      speedersKilled: Math.max(campaign.totals.speedersKilled ?? 0, stats.speedersKilled ?? 0),
+      scrapEarned: Math.max(campaign.totals.scrapEarned, stats.scrapCollected),
+      scrapSpentAtShop: campaign.totals.scrapSpentAtShop ?? 0,
+      synthCoresEarned: coresEarned,
+      nodesCleared: campaign.totals.nodesCleared,
+    };
   }
 
   function showRunEnd(
@@ -826,6 +1034,7 @@ function boot(): void {
 
     const meta = RARITY_TABLE[weapon.rarity];
     const maker = MANUFACTURER_TABLE[weapon.manufacturer];
+    summaryWeapon.classList.toggle('is-glitched', weapon.rarity === 'glitched');
     summaryWeapon.style.borderLeftColor = meta.color;
     summaryWeapon.style.borderColor = meta.bgTint;
     const affixChipsHtml =
@@ -834,9 +1043,11 @@ function boot(): void {
             .map((a) => `<span class="affix-chip">${escapeHtml(a.label)}</span>`)
             .join('')
         : '<span class="affix-chip">Standard Issue</span>';
-    const perkHtml = weapon.legendaryLabel
-      ? `<div class="summary-weapon-perk">★ LEGENDARY: ${escapeHtml(weapon.legendaryLabel)}</div>`
-      : '';
+    const perkHtml = weapon.glitchQuirkLabel
+      ? `<div class="summary-weapon-perk" style="color:#ff4d7a">⚡ GLITCHED: ${escapeHtml(weapon.glitchQuirkName ?? '')} — ${escapeHtml(weapon.glitchQuirkLabel)}</div>`
+      : weapon.legendaryLabel
+        ? `<div class="summary-weapon-perk">★ LEGENDARY: ${escapeHtml(weapon.legendaryLabel)}</div>`
+        : '';
 
     summaryWeapon.innerHTML = `
       <div class="summary-weapon-kicker" style="color:${escapeHtml(meta.color)}">EQUIPPED WEAPON • ${escapeHtml(meta.label)}</div>
@@ -887,12 +1098,36 @@ function boot(): void {
       ${relicStripHtml}
     `;
 
-    // Award persistent Synth-Cores once per finished run (P2-7 / P3-9)
+    // Award persistent Synth-Cores once per finished run (P2-7 / P3-9 / P3-11)
     if (campaign && campaign.runId !== lastAwardedRunId) {
       lastAwardedRunId = campaign.runId;
       lastCoreBreakdown = awardRunSynthCores(garageProfile, campaign);
       refreshTitleGarageStrip();
     }
+
+    // Record Career RunSnapshot & evaluate Milestone Contracts exactly once per finished run (P3-6 / P3-12)
+    if (campaign && campaign.runId !== lastRecordedRunId) {
+      lastRecordedRunId = campaign.runId;
+      const outcome: RunSnapshot['outcome'] = isCampaignVictory
+        ? 'victory'
+        : isExtracted
+          ? 'extracted'
+          : 'defeated';
+      const snap = buildRunSnapshotFromCampaign(
+        campaign,
+        stats,
+        weapon,
+        wingmen,
+        drones,
+        outcome,
+        lastCoreBreakdown?.totalEarned ?? 0
+      );
+      syncCodexSafe(campaign);
+      recordRunSnapshot(careerHistory, snap);
+      saveCareerHistory(careerHistory);
+      runContractCheck(campaign);
+    }
+
     const b = lastCoreBreakdown;
     if (b) {
       const parts = [
@@ -903,6 +1138,8 @@ function boot(): void {
         b.extractionBonusCores > 0 ? `extract (+${b.extractionBonusCores})` : '',
         b.victoryBonusCores > 0 ? `victory (+${b.victoryBonusCores})` : '',
         b.midRunSiphonedCores > 0 ? `siphoned (+${b.midRunSiphonedCores})` : '',
+        b.heatBonusCores > 0 ? `H${b.heatLevel} (+${b.heatBonusCores})` : '',
+        b.extractorBonusCores > 0 ? `extractor (+${b.extractorBonusCores})` : '',
       ].filter(Boolean);
       summaryCores.innerHTML = `
         <div class="summary-cores-head">
@@ -922,12 +1159,52 @@ function boot(): void {
     overlaySummary.classList.remove('hidden');
   }
 
+  function renderStartHeatStrip(): void {
+    const unlocked = garageProfile.heatUnlocked || devUnlockAllGear;
+    const sel = garageProfile.selectedHeat ?? 0;
+    const badgeColor = getHeatBadgeColor(sel);
+    const fx = getHeatEffects(sel);
+    if (!unlocked) {
+      startHeatStrip.innerHTML = `
+        <div class="heat-strip-head">
+          <span>OVERDRIVE HEAT</span>
+          <span class="heat-badge" style="color:#94a3b8">🔒 CLEAR ACT 3 TO UNLOCK</span>
+        </div>
+      `;
+      return;
+    }
+    const pills = Array.from({ length: MAX_OVERDRIVE_HEAT + 1 })
+      .map(
+        (_, h) =>
+          `<button type="button" class="heat-pill-btn${h === sel ? ' is-active' : ''}" data-start-heat="${h}">H${h}</button>`
+      )
+      .join('');
+    startHeatStrip.innerHTML = `
+      <div class="heat-strip-head">
+        <span>OVERDRIVE HEAT</span>
+        <span class="heat-badge" style="color:${escapeHtml(badgeColor)}">H${sel} · ×${fx.coreMultiplier.toFixed(2)} CORES</span>
+      </div>
+      <div class="heat-pills-row">${pills}</div>
+    `;
+    Array.from(startHeatStrip.querySelectorAll<HTMLButtonElement>('[data-start-heat]')).forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const h = Number(btn.dataset.startHeat) || 0;
+        setSelectedHeat(garageProfile, h);
+        sliderHeat.value = String(h);
+        valHeat.textContent = `H${h}`;
+        engine.audio.playGateBump(true);
+        renderStartHeatStrip();
+      });
+    });
+  }
+
   function refreshTitleGarageStrip(): void {
     const runner =
       STARTING_RUNNERS.find((r) => r.id === garageProfile.selectedRunnerId) ?? STARTING_RUNNERS[0];
     startRunnerLabel.textContent = runner.name.toUpperCase();
     startCoresVal.textContent = `⚡ ${garageProfile.synthCores}`;
     garageCoresVal.textContent = String(garageProfile.synthCores);
+    renderStartHeatStrip();
   }
 
   function renderGarage(): void {
@@ -939,65 +1216,70 @@ function boot(): void {
 
     garageContent.innerHTML = '';
 
-    if (activeGarageTab === 'armory') {
-      for (const item of GARAGE_ARMORY_ITEMS) {
-        const unlocked = garageProfile.unlockedArmory.includes(item.id);
-        const card = document.createElement('div');
-        card.className = 'garage-item-card';
-        card.style.borderLeftColor = item.color;
-        card.innerHTML = `
-          <div class="garage-item-head">
-            <span class="garage-item-title" style="color:${escapeHtml(item.color)}">${escapeHtml(item.title)}</span>
-            <span class="draft-opt-badge" style="color:${escapeHtml(item.color)};background:rgba(255,255,255,0.08)">${escapeHtml(item.badge)}</span>
-          </div>
-          <div class="garage-item-sub">${escapeHtml(item.subtitle)}</div>
-        `;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `garage-buy-btn${unlocked ? ' is-unlocked' : ''}`;
-        if (unlocked) {
-          btn.textContent = 'UNLOCKED ✓';
-          btn.disabled = true;
-        } else {
-          btn.textContent = `UNLOCK · ⚡ ${item.cost}`;
-          btn.disabled = garageProfile.synthCores < item.cost;
-          btn.addEventListener('click', () => {
-            if (purchaseArmoryItem(garageProfile, item.id)) {
-              engine.audio.playLootPickup('epic');
-              showToast(`UNLOCKED: ${item.title.toUpperCase()}`, item.color);
-              renderGarage();
-            }
-          });
-        }
-        card.appendChild(btn);
-        garageContent.appendChild(card);
-      }
-      return;
-    }
-
     if (activeGarageTab === 'runners') {
+      const heatUnlocked = garageProfile.heatUnlocked || devUnlockAllGear;
+      const selHeat = garageProfile.selectedHeat ?? 0;
+      const fx = getHeatEffects(selHeat);
+      const heatCard = document.createElement('div');
+      heatCard.className = 'garage-item-card';
+      heatCard.style.borderLeftColor = getHeatBadgeColor(selHeat);
+      const activeMods = HEAT_MODIFIERS.filter((m) => m.level <= selHeat);
+      heatCard.innerHTML = `
+        <div class="garage-item-head">
+          <span class="garage-item-title" style="color:${escapeHtml(getHeatBadgeColor(selHeat))}">OVERDRIVE HEAT · H${selHeat}</span>
+          <span class="heat-badge" style="color:${escapeHtml(getHeatBadgeColor(selHeat))}">${heatUnlocked ? `×${fx.coreMultiplier.toFixed(2)} CORES` : 'LOCKED'}</span>
+        </div>
+        <div class="garage-item-sub">${heatUnlocked ? 'Stack cumulative modifiers for higher Synth-Core payouts & Heat crowns.' : 'Defeat Act 3 (HELIOS-ZERO) to unlock Overdrive Heat H1–H10.'}</div>
+        <div class="heat-pills-row">${Array.from({ length: MAX_OVERDRIVE_HEAT + 1 })
+          .map(
+            (_, h) =>
+              `<button type="button" class="heat-pill-btn${h === selHeat ? ' is-active' : ''}" data-garage-heat="${h}"${heatUnlocked ? '' : ' disabled'}>H${h}</button>`
+          )
+          .join('')}</div>
+        ${
+          activeMods.length > 0
+            ? `<div class="heat-mods-list">${activeMods.map((m) => `<span>• H${m.level} ${escapeHtml(m.name)}: ${escapeHtml(m.effectText)}</span>`).join('')}</div>`
+            : '<div class="garage-item-sub" style="color:#94a3b8">Standard baseline difficulty (H0).</div>'
+        }
+      `;
+      Array.from(heatCard.querySelectorAll<HTMLButtonElement>('[data-garage-heat]')).forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const h = Number(btn.dataset.garageHeat) || 0;
+          setSelectedHeat(garageProfile, h);
+          sliderHeat.value = String(h);
+          valHeat.textContent = `H${h}`;
+          engine.audio.playGateBump(true);
+          renderGarage();
+        });
+      });
+      garageContent.appendChild(heatCard);
+
       for (const runner of STARTING_RUNNERS) {
         const unlocked = garageProfile.unlockedRunners.includes(runner.id);
         const selected = garageProfile.selectedRunnerId === runner.id;
+        const rec = careerHistory.runners[runner.id];
+        const hasWin =
+          (rec?.wins ?? 0) > 0 || garageProfile.runnerAct3Victories.includes(runner.id);
+        const crownText = hasWin ? `👑 H${rec?.highestHeatCleared ?? 0}` : 'NO CLEAR';
         const unitNote = runner.starterWingman
           ? `${WINGMAN_CONFIGS[runner.starterWingman.id].name} Lv.1`
           : runner.starterDrone
             ? `${DRONE_CONFIGS[runner.starterDrone.id].name} Lv.1`
             : 'Balanced';
+        const capEl = ELEMENT_META[runner.starterCapElement];
         const stats = [
           `${runner.heroMaxHp} HP / ${runner.heroMaxShield} SHD`,
           runner.weaponArchetype.replace(/_/g, ' ').toUpperCase(),
           unitNote.toUpperCase(),
+          `CAP: ${capEl.icon} ${capEl.shortLabel}`,
+          crownText,
         ];
-        if (runner.critChanceBonus > 0) {
-          stats.push(`+${Math.round(runner.critChanceBonus * 100)}% CRIT`);
-        }
-        if (runner.baseTrooperBonus && runner.baseTrooperBonus > 0) {
-          stats.push(`+${runner.baseTrooperBonus} BASE PACK`);
-        }
-        if (runner.gateFlipBonus && runner.gateFlipBonus > 0) {
-          stats.push(`+${Math.round(runner.gateFlipBonus * 100)}% GATE`);
-        }
+        if (runner.critChanceBonus > 0) stats.push(`+${Math.round(runner.critChanceBonus * 100)}% CRIT`);
+        if (runner.baseTrooperBonus && runner.baseTrooperBonus > 0) stats.push(`+${runner.baseTrooperBonus} BASE`);
+        if (runner.gateFlipBonus && runner.gateFlipBonus > 0) stats.push(`+${Math.round(runner.gateFlipBonus * 100)}% GATE`);
+        if (runner.blastRadiusBonus && runner.blastRadiusBonus > 0) stats.push(`+${runner.blastRadiusBonus}% BLAST`);
+        if (runner.moveSpeedBonus && runner.moveSpeedBonus > 0) stats.push(`+${Math.round(runner.moveSpeedBonus * 100)}% SPD`);
+        if (runner.comboDamageBonus && runner.comboDamageBonus > 0) stats.push(`+${Math.round(runner.comboDamageBonus * 100)}% COMBO`);
 
         const card = document.createElement('div');
         card.className = `garage-item-card${selected ? ' is-selected' : ''}`;
@@ -1008,6 +1290,7 @@ function boot(): void {
             <span class="draft-opt-badge" style="color:${escapeHtml(runner.color)};background:rgba(255,255,255,0.08)">${selected ? 'ACTIVE' : unlocked ? 'READY' : 'LOCKED'}</span>
           </div>
           <div class="garage-item-sub">${escapeHtml(runner.subtitle)}</div>
+          <div class="garage-item-sub" style="color:#67e8f9;font-family:var(--font-mono);font-size:9px">SYNERGY: ${escapeHtml(runner.synergyHint)} · BEST ACT ${rec?.bestAct ?? 0}</div>
           <div class="garage-item-stats">${stats.map((s) => `<span class="draft-stat-chip">${escapeHtml(s)}</span>`).join('')}</div>
         `;
         const btn = document.createElement('button');
@@ -1040,7 +1323,82 @@ function boot(): void {
       return;
     }
 
-    // Upgrades tab
+    if (activeGarageTab === 'armory') {
+      for (const item of GARAGE_ARMORY_ITEMS) {
+        const unlocked = garageProfile.unlockedArmory.includes(item.id);
+        const card = document.createElement('div');
+        card.className = `garage-item-card${item.badge === 'GLITCHED' ? ' is-glitched' : ''}`;
+        card.style.borderLeftColor = item.color;
+        card.innerHTML = `
+          <div class="garage-item-head">
+            <span class="garage-item-title" style="color:${escapeHtml(item.color)}">${escapeHtml(item.title)}</span>
+            <span class="draft-opt-badge" style="color:${escapeHtml(item.color)};background:rgba(255,255,255,0.08)">${escapeHtml(item.badge)}</span>
+          </div>
+          <div class="garage-item-sub">${escapeHtml(item.subtitle)}</div>
+        `;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `garage-buy-btn${unlocked ? ' is-unlocked' : ''}`;
+        if (unlocked) {
+          btn.textContent = 'UNLOCKED ✓';
+          btn.disabled = true;
+        } else {
+          btn.textContent = `UNLOCK · ⚡ ${item.cost}`;
+          btn.disabled = garageProfile.synthCores < item.cost;
+          btn.addEventListener('click', () => {
+            if (purchaseArmoryItem(garageProfile, item.id)) {
+              engine.audio.playLootPickup('epic');
+              showToast(`UNLOCKED: ${item.title.toUpperCase()}`, item.color);
+              renderGarage();
+            }
+          });
+        }
+        card.appendChild(btn);
+        garageContent.appendChild(card);
+      }
+      return;
+    }
+
+    if (activeGarageTab === 'contracts') {
+      const claimedSet = new Set(garageProfile.completedContracts);
+      const evalCtx = {
+        history: careerHistory,
+        runnerAct3Victories: garageProfile.runnerAct3Victories,
+        highestHeatCleared: garageProfile.highestHeatCleared,
+        liveCampaign: activeCampaign,
+      };
+      const doneCount = MILESTONE_CONTRACTS.filter((c) => claimedSet.has(c.id)).length;
+      const summary = document.createElement('div');
+      summary.className = 'contract-meta-row';
+      summary.style.padding = '2px 4px';
+      summary.innerHTML = `<span>MILESTONE CONTRACTS</span><strong style="color:#fde047">${doneCount} / ${MILESTONE_CONTRACTS.length} CLAIMED</strong>`;
+      garageContent.appendChild(summary);
+
+      for (const c of MILESTONE_CONTRACTS) {
+        const claimed = claimedSet.has(c.id);
+        const prog = getContractProgress(c.id, evalCtx, claimed);
+        const pct = Math.min(100, Math.round((prog.current / Math.max(1, prog.target)) * 100));
+        const card = document.createElement('div');
+        card.className = `contract-card${claimed ? ' is-complete' : ''}`;
+        card.style.borderLeftColor = claimed ? '#4ade80' : c.color;
+        card.innerHTML = `
+          <div class="garage-item-head">
+            <span class="garage-item-title" style="color:${escapeHtml(claimed ? '#4ade80' : c.color)};font-size:12px">${escapeHtml(c.title)}</span>
+            <span class="draft-opt-badge" style="color:${escapeHtml(c.color)};background:rgba(255,255,255,0.08)">${claimed ? 'CLAIMED ✓' : c.category.toUpperCase()}</span>
+          </div>
+          <div class="garage-item-sub">${escapeHtml(c.description)}</div>
+          <div class="contract-progress-track"><div class="contract-progress-fill" style="width:${claimed ? 100 : pct}%"></div></div>
+          <div class="contract-meta-row">
+            <span>${Math.min(prog.current, prog.target)} / ${prog.target}</span>
+            <span style="color:#fde047">+⚡ ${c.coreReward}${c.unlockLabel ? ` · ${escapeHtml(c.unlockLabel)}` : ''}</span>
+          </div>
+        `;
+        garageContent.appendChild(card);
+      }
+      return;
+    }
+
+    // Upgrades tab (12 entries)
     for (const u of GARAGE_UPGRADES) {
       const rank = garageProfile.upgrades[u.id] ?? 0;
       const maxed = rank >= u.maxRank;
@@ -1070,6 +1428,7 @@ function boot(): void {
         btn.disabled = garageProfile.synthCores < nextCost;
         btn.addEventListener('click', () => {
           if (purchaseGarageUpgrade(garageProfile, u.id)) {
+            syncEngineGarageFlags();
             engine.audio.playLootPickup('rare');
             showToast(`${u.title.toUpperCase()} RANK ${rank + 1}!`, u.color);
             renderGarage();
@@ -1086,6 +1445,505 @@ function boot(): void {
     hideAllOverlays();
     renderGarage();
     overlayGarage.classList.remove('hidden');
+  }
+
+  // ==================== UNIFIED BUILD & CAREER DOSSIER (P3-6) ====================
+
+  function renderUsageBarsHtml(title: string, map: Record<string, number>, labelFn: (k: string) => string): string {
+    const entries = Object.entries(map)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4);
+    if (entries.length === 0) {
+      return `<div class="dossier-section"><div class="dossier-section-title">${escapeHtml(title)}</div><div class="garage-item-sub" style="color:#94a3b8">No runs recorded yet.</div></div>`;
+    }
+    const maxVal = Math.max(1, entries[0][1]);
+    return `
+      <div class="dossier-section">
+        <div class="dossier-section-title">${escapeHtml(title)}</div>
+        ${entries
+          .map(
+            ([k, v]) => `
+            <div class="usage-bar-row">
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(labelFn(k))}</span>
+              <div class="usage-bar-track"><div class="usage-bar-fill" style="width:${Math.round((v / maxVal) * 100)}%"></div></div>
+              <strong style="text-align:right">${v}</strong>
+            </div>
+          `
+          )
+          .join('')}
+      </div>
+    `;
+  }
+
+  function renderDossierBuildTab(): void {
+    const snap = dossierSnapshot;
+    const isLive = !snap;
+    const campaign = activeCampaign;
+    const hud = engine.getHudSnapshot();
+    const inActiveCombat =
+      engine.state === 'playing' || engine.state === 'paused' || engine.state === 'draft';
+
+    const weapon = snap ? snap.weapon : inActiveCombat ? hud.weapon : campaign?.weapon ?? hud.weapon;
+    const wingmen = snap
+      ? snap.wingmen
+      : campaign?.wingmen ?? hud.wingmen.map((w) => ({ id: w.id, level: w.level, side: w.side }));
+    const drones = snap
+      ? snap.drones
+      : campaign?.drones ?? hud.drones.map((d, idx) => ({ id: d.id, level: d.level, slotIndex: (idx >= 1 ? 1 : 0) as 0 | 1 }));
+    const augmentIds = snap ? snap.augmentIds : campaign?.augmentIds ?? [];
+    const relicIds = snap ? snap.relicIds : campaign?.relicIds ?? [];
+    const mods = snap ? snap.mods : campaign?.mods;
+    const heat = snap ? snap.heatLevel : campaign?.heatLevel ?? hud.heatLevel ?? 0;
+    const sector = snap ? snap.sector : inActiveCombat ? hud.act : campaign?.sector ?? 1;
+    const depth = snap ? snap.depth : inActiveCombat ? hud.depth : campaign?.depth ?? 1;
+    const runnerId = snap ? snap.runnerId : campaign?.runnerId ?? garageProfile.selectedRunnerId;
+    const runnerName = STARTING_RUNNERS.find((r) => r.id === runnerId)?.name ?? runnerId;
+    const statusLabel = snap
+      ? snap.outcome.toUpperCase()
+      : campaign
+        ? 'LIVE RUN'
+        : inActiveCombat
+          ? 'LIVE COMBAT'
+          : 'LOADOUT PREVIEW';
+    const durationSec = snap
+      ? snap.durationSeconds
+      : inActiveCombat
+        ? Math.round(hud.elapsedSeconds)
+        : campaign?.runDurationSeconds ?? 0;
+    const heroMaxHp = snap ? snap.heroMaxHp : Math.round(campaign?.heroMaxHp ?? hud.heroMaxHp);
+    const heroMaxShield = snap
+      ? snap.heroMaxShield
+      : Math.round(inActiveCombat ? hud.heroMaxShield : campaign?.heroMaxShield ?? hud.heroMaxShield);
+    const basePack = snap ? snap.baseStartingTroopers : campaign?.baseStartingTroopers ?? hud.baseStartingTroopers;
+    const peakPack = snap ? snap.maxTroopers : hud.trooperCount;
+    const effDps = snap ? snap.effectiveDps : Math.round(inActiveCombat ? hud.effectiveDps : weapon.dps);
+    const critChance = snap ? snap.totalCritChance : inActiveCombat ? hud.critChanceTotal : weapon.critChance;
+
+    dossierTitle.textContent = snap ? 'ARCHIVED BUILD' : 'ACTIVE BUILD';
+    dossierModePill.textContent = statusLabel;
+    dossierModePill.style.color =
+      snap?.outcome === 'victory'
+        ? '#fde047'
+        : snap?.outcome === 'defeated'
+          ? '#ff4d7a'
+          : '#22d3ee';
+    btnDossierBackHistory.classList.toggle('hidden', !snap);
+
+    const wMeta = RARITY_TABLE[weapon.rarity];
+    const maker = MANUFACTURER_TABLE[weapon.manufacturer];
+    const heatFx = getHeatEffects(heat);
+
+    // Header Strip
+    const headSec = document.createElement('div');
+    headSec.className = 'dossier-section';
+    headSec.innerHTML = `
+      <div class="dossier-head-strip">
+        <span class="draft-stat-chip" style="color:#67e8f9">${escapeHtml(runnerName.toUpperCase())}</span>
+        <span class="draft-stat-chip">ACT ${sector} · D${depth}</span>
+        <span class="heat-badge" style="color:${escapeHtml(getHeatBadgeColor(heat))}">H${heat}</span>
+        <span class="draft-stat-chip">${formatTime(durationSec)}</span>
+        <span class="draft-stat-chip">${isLive ? 'LIVE' : 'SNAPSHOT'}</span>
+      </div>
+    `;
+    dossierBody.appendChild(headSec);
+
+    // Weapon Card
+    const wSec = document.createElement('div');
+    wSec.className = `dossier-section${weapon.rarity === 'glitched' ? ' is-glitched' : ''}`;
+    wSec.style.borderLeft = `4px solid ${wMeta.color}`;
+    wSec.innerHTML = `
+      <div class="dossier-section-title">
+        <span style="color:${escapeHtml(wMeta.color)}">${escapeHtml(wMeta.label)} ${escapeHtml(weapon.shortName.toUpperCase())}</span>
+        <span>${Math.round(weapon.dps).toLocaleString()} BASE DPS</span>
+      </div>
+      <div style="font-size:14px;font-weight:900;color:#f8fafc">${escapeHtml(weapon.name)}</div>
+      <div class="dossier-head-strip">
+        ${renderMakerPillHtml(weapon.manufacturer)}
+        <span style="font-size:9.5px;color:${escapeHtml(maker.color)};font-family:var(--font-mono)">${escapeHtml(maker.name)} · ${escapeHtml(maker.traitName)}</span>
+        ${renderElementPillHtml(weapon.element, false, true)}
+      </div>
+      <div class="dossier-pill-list">
+        ${
+          weapon.affixes.length > 0
+            ? weapon.affixes.map((a) => `<span class="affix-chip">${escapeHtml(a.label)}</span>`).join('')
+            : '<span class="affix-chip">Standard Issue</span>'
+        }
+      </div>
+      ${
+        weapon.glitchQuirk
+          ? `<div class="dossier-inspect-box" style="border-color:#ff1e56;background:rgba(36,6,20,0.85)">
+              <strong style="color:#ff4d7a">⚡ ${escapeHtml(weapon.glitchQuirkName ?? GLITCH_QUIRKS[weapon.glitchQuirk].name)}</strong>
+              <span style="color:#4ade80">▲ ${escapeHtml(weapon.glitchUpside ?? GLITCH_QUIRKS[weapon.glitchQuirk].upside)}</span>
+              <span style="color:#fb7185">▼ ${escapeHtml(weapon.glitchCurse ?? GLITCH_QUIRKS[weapon.glitchQuirk].curse)}</span>
+            </div>`
+          : weapon.legendaryLabel
+            ? `<div class="dossier-inspect-box" style="border-color:#fbbf24"><strong style="color:#fde047">★ ${escapeHtml(weapon.legendaryLabel)}</strong></div>`
+            : ''
+      }
+    `;
+    dossierBody.appendChild(wSec);
+
+    // Hybrid Squad Section
+    const squadSec = document.createElement('div');
+    squadSec.className = 'dossier-section';
+    const unitPills = [
+      ...wingmen.map((w) => {
+        const cfg = WINGMAN_CONFIGS[w.id];
+        const el = cfg.innateElement ? `${ELEMENT_META[cfg.innateElement].icon}` : 'KIN';
+        return `<span class="dossier-inspect-pill" style="border-left-color:${escapeHtml(cfg.color)}">WM · ${escapeHtml(cfg.name)} Lv.${w.level} (${el})</span>`;
+      }),
+      ...drones.map((d) => {
+        const cfg = DRONE_CONFIGS[d.id];
+        const el =
+          cfg.innateElement === 'hero'
+            ? 'HERO'
+            : cfg.innateElement
+              ? ELEMENT_META[cfg.innateElement].icon
+              : 'KIN';
+        return `<span class="dossier-inspect-pill" style="border-left-color:${escapeHtml(cfg.color)}">DRN · ${escapeHtml(cfg.name)} Lv.${d.level} (${el})</span>`;
+      }),
+    ];
+    squadSec.innerHTML = `
+      <div class="dossier-section-title"><span>HYBRID SQUAD</span><span>HP ${heroMaxHp} · SHD ${heroMaxShield} · BASE x${basePack} (PEAK x${peakPack})</span></div>
+      <div class="dossier-pill-list">${unitPills.length > 0 ? unitPills.join('') : '<span class="garage-item-sub" style="color:#94a3b8">Solo Hero rig (no Wingmen or Drones yet)</span>'}</div>
+    `;
+    dossierBody.appendChild(squadSec);
+
+    // Active Elemental Combo Matrix
+    const matrix = computeComboMatrix(
+      weapon.element,
+      wingmen,
+      drones,
+      augmentIds.includes('chromatic_instability'),
+      relicIds.includes('prismatic_core')
+    );
+    const comboSec = document.createElement('div');
+    comboSec.className = 'dossier-section';
+    comboSec.innerHTML = `
+      <div class="dossier-section-title"><span>ELEMENTAL COMBO MATRIX</span><span>${matrix.filter((m) => m.status === 'LIVE').length}/4 LIVE</span></div>
+      <div class="combo-matrix-grid">
+        ${matrix
+          .map((m) => {
+            const elA = ELEMENT_META[m.pair[0]];
+            const elB = ELEMENT_META[m.pair[1]];
+            const cls = m.status === 'LIVE' ? 'is-live' : m.status === 'PARTIAL' ? 'is-partial' : 'is-off';
+            return `
+              <div class="combo-matrix-card">
+                <div class="combo-matrix-top">
+                  <span class="combo-matrix-name" style="color:${escapeHtml(m.color)}">${escapeHtml(m.label)}</span>
+                  <span class="combo-status-pill ${cls}">${m.status}</span>
+                </div>
+                <div class="combo-src-line">${elA.icon}: ${escapeHtml(m.sourcesA.join(', ') || '—')}</div>
+                <div class="combo-src-line">${elB.icon}: ${escapeHtml(m.sourcesB.join(', ') || '—')}</div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+    dossierBody.appendChild(comboSec);
+
+    // Relics, Glitched Augments & Standard Augments (tap-to-inspect!)
+    const inspectBox = document.createElement('div');
+    inspectBox.className = 'dossier-inspect-box hidden';
+
+    const showInspect = (title: string, badge: string, color: string, desc: string, stats: string[]) => {
+      inspectBox.classList.remove('hidden');
+      inspectBox.style.borderColor = color;
+      inspectBox.innerHTML = `
+        <strong style="color:${escapeHtml(color)}">${escapeHtml(title)} <span style="opacity:0.8">(${escapeHtml(badge)})</span></strong>
+        <span>${escapeHtml(desc)}</span>
+        <div class="dossier-pill-list">${stats.map((s) => `<span class="draft-stat-chip">${escapeHtml(s)}</span>`).join('')}</div>
+      `;
+    };
+
+    const gearSec = document.createElement('div');
+    gearSec.className = 'dossier-section';
+    gearSec.innerHTML = `<div class="dossier-section-title"><span>RELICS &amp; AUGMENTS</span><span>TAP TO INSPECT</span></div>`;
+    const pillsWrap = document.createElement('div');
+    pillsWrap.className = 'dossier-pill-list';
+
+    relicIds.forEach((id) => {
+      const r = BOSS_RELICS.find((x) => x.id === id);
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = 'dossier-inspect-pill';
+      pill.style.borderLeftColor = '#fbbf24';
+      pill.textContent = `👑 ${r ? r.title : id}`;
+      pill.addEventListener('click', () => {
+        showInspect(r?.title ?? id, 'BOSS RELIC', '#fbbf24', r?.description ?? 'Boss relic modifier.', r?.stats ?? []);
+      });
+      pillsWrap.appendChild(pill);
+    });
+
+    augmentIds.forEach((id) => {
+      const g = GLITCH_AUGMENTS.find((x) => x.id === id);
+      const p = PASSIVE_AUGMENTS.find((x) => x.id === id);
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = `dossier-inspect-pill${g ? ' is-glitched' : ''}`;
+      pill.style.borderLeftColor = g ? '#ff1e56' : p ? RARITY_TABLE[p.rarity].color : '#22d3ee';
+      pill.textContent = g ? `⚡ ${g.title}` : p ? p.title : id;
+      pill.addEventListener('click', () => {
+        if (g) showInspect(g.title, 'GLITCHED AUG', '#ff4d7a', g.description, g.stats);
+        else if (p) showInspect(p.title, `${RARITY_TABLE[p.rarity].label} AUG`, RARITY_TABLE[p.rarity].color, p.description, p.stats);
+      });
+      pillsWrap.appendChild(pill);
+    });
+
+    if (relicIds.length === 0 && augmentIds.length === 0) {
+      pillsWrap.innerHTML = '<span class="garage-item-sub" style="color:#94a3b8">No relics or passive augments installed yet.</span>';
+    }
+    gearSec.appendChild(pillsWrap);
+    gearSec.appendChild(inspectBox);
+    dossierBody.appendChild(gearSec);
+
+    // Computed Combat Stats Grid
+    const statSec = document.createElement('div');
+    statSec.className = 'dossier-section';
+    statSec.innerHTML = `
+      <div class="dossier-section-title"><span>COMBAT STATS</span><span>H${heat} ACTIVE</span></div>
+      <div class="dossier-stats-grid">
+        <div class="dossier-stat-cell"><span>TEAM DPS</span><strong>${effDps.toLocaleString()}</strong></div>
+        <div class="dossier-stat-cell"><span>CRIT CHANCE</span><strong>${Math.round(critChance * 100)}%</strong></div>
+        <div class="dossier-stat-cell"><span>DAMAGE MULT</span><strong>×${(mods?.damageMult ?? 1).toFixed(2)}</strong></div>
+        <div class="dossier-stat-cell"><span>FIRE RATE MULT</span><strong>×${(mods?.fireRateMult ?? 1).toFixed(2)}</strong></div>
+        <div class="dossier-stat-cell"><span>COMBO BONUS</span><strong>+${Math.round((mods?.comboDamageAdd ?? 0) * 100)}%</strong></div>
+        <div class="dossier-stat-cell"><span>STATUS POTENCY</span><strong>+${Math.round((mods?.statusPotencyAdd ?? 0) * 100)}%</strong></div>
+        <div class="dossier-stat-cell"><span>LOOT LUCK</span><strong>+${Math.round(((mods?.lootLuckAdd ?? 0) + weapon.lootLuckBonus) * 100)}%</strong></div>
+        <div class="dossier-stat-cell"><span>MOVE / SCRAP</span><strong>${Math.round((mods?.moveSpeedMult ?? 1) * 100)}% / ×${((mods?.scrapGainMult ?? 1) + weapon.scrapGainBonus).toFixed(2)}</strong></div>
+        <div class="dossier-stat-cell"><span>HEAT HP / DMG</span><strong>×${heatFx.enemyHpMult.toFixed(2)} / ×${heatFx.incomingDamageMult.toFixed(2)}</strong></div>
+        <div class="dossier-stat-cell"><span>HEAT CORES</span><strong>×${heatFx.coreMultiplier.toFixed(2)}</strong></div>
+      </div>
+    `;
+    dossierBody.appendChild(statSec);
+  }
+
+  function renderDossierHistoryTab(): void {
+    dossierTitle.textContent = 'RUN HISTORY';
+    dossierModePill.textContent = `${careerHistory.runs.length}/20 SAVED`;
+    dossierModePill.style.color = '#fbbf24';
+    btnDossierBackHistory.classList.add('hidden');
+
+    const renderSnapCard = (snap: RunSnapshot, tagPrefix = '') => {
+      const rName = STARTING_RUNNERS.find((r) => r.id === snap.runnerId)?.name ?? snap.runnerId;
+      const wColor = RARITY_TABLE[snap.weapon.rarity].color;
+      const outcomeColor =
+        snap.outcome === 'victory' ? '#fde047' : snap.outcome === 'extracted' ? '#22d3ee' : '#ff4d7a';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `history-run-card${snap.weapon.rarity === 'glitched' ? ' is-glitched' : ''}`;
+      btn.style.borderLeftColor = outcomeColor;
+      btn.innerHTML = `
+        <div class="history-run-top">
+          <span style="color:${outcomeColor}">${escapeHtml(tagPrefix)}${snap.outcome.toUpperCase()} · A${snap.sector} D${snap.depth} · H${snap.heatLevel}</span>
+          <span style="color:#fde047">+⚡ ${snap.synthCoresEarned}</span>
+        </div>
+        <div class="history-run-sub">${escapeHtml(rName)} · <span style="color:${escapeHtml(wColor)}">${escapeHtml(snap.weapon.shortName)}</span> (${Math.round(snap.effectiveDps)} DPS)</div>
+        <div class="history-run-sub">${snap.kills} kills · ${snap.combosTriggered} combos · ${formatTime(snap.durationSeconds)} · Best Crit ${Math.round(snap.highestCrit).toLocaleString()}</div>
+      `;
+      btn.addEventListener('click', () => {
+        dossierSnapshot = snap;
+        activeDossierTab = 'build';
+        renderDossier();
+      });
+      return btn;
+    };
+
+    const pinnedEntries: Array<[string, RunSnapshot | null]> = [
+      ['👑 BEST HEAT · ', careerHistory.pinned.highestHeatVictory],
+      ['∞ DEEPEST · ', careerHistory.pinned.deepestEndless],
+      ['💥 BEST CRIT · ', careerHistory.pinned.highestCrit],
+    ];
+    const hasPinned = pinnedEntries.some(([, s]) => Boolean(s));
+    if (hasPinned) {
+      const pSec = document.createElement('div');
+      pSec.className = 'dossier-section';
+      pSec.innerHTML = '<div class="dossier-section-title">PINNED PERSONAL BESTS</div>';
+      pinnedEntries.forEach(([prefix, s]) => {
+        if (s) pSec.appendChild(renderSnapCard(s, prefix));
+      });
+      dossierBody.appendChild(pSec);
+    }
+
+    const listSec = document.createElement('div');
+    listSec.className = 'dossier-section';
+    listSec.innerHTML = `<div class="dossier-section-title"><span>RECENT RUNS</span><span>TAP TO INSPECT</span></div>`;
+    if (careerHistory.runs.length === 0) {
+      listSec.innerHTML += '<div class="garage-item-sub" style="color:#94a3b8">No finished runs yet. Finish a run or use DEV → Seed Sample History.</div>';
+    } else {
+      careerHistory.runs.forEach((s) => listSec.appendChild(renderSnapCard(s)));
+    }
+    dossierBody.appendChild(listSec);
+  }
+
+  function renderDossierCareerTab(): void {
+    dossierTitle.textContent = 'CAREER & CODEX';
+    btnDossierBackHistory.classList.add('hidden');
+    const lt = careerHistory.lifetime;
+    const codex = careerHistory.codex;
+
+    const totalPossible =
+      Object.keys(WEAPON_ARCHETYPES).length +
+      Object.keys(MANUFACTURER_TABLE).length +
+      ELEMENT_IDS.length +
+      Object.keys(COMBO_CONFIG).length +
+      GLITCH_QUIRK_IDS.length +
+      PASSIVE_AUGMENTS.length +
+      GLITCH_AUGMENTS.length +
+      BOSS_RELICS.length +
+      3;
+    const totalFound =
+      codex.weapons.length +
+      codex.manufacturers.length +
+      codex.elements.length +
+      codex.combos.length +
+      codex.quirks.length +
+      codex.augments.length +
+      codex.glitchedAugments.length +
+      codex.relics.length +
+      codex.bosses.length;
+    const pct = Math.min(100, Math.round((totalFound / Math.max(1, totalPossible)) * 100));
+    dossierModePill.textContent = `${pct}% CODEX`;
+    dossierModePill.style.color = '#4ade80';
+
+    const ltSec = document.createElement('div');
+    ltSec.className = 'dossier-section';
+    ltSec.innerHTML = `
+      <div class="dossier-section-title">LIFETIME TOTALS</div>
+      <div class="dossier-stats-grid">
+        <div class="dossier-stat-cell"><span>TOTAL RUNS</span><strong>${lt.totalRuns}</strong></div>
+        <div class="dossier-stat-cell"><span>ACT 3 WINS</span><strong style="color:#fde047">${lt.victories}</strong></div>
+        <div class="dossier-stat-cell"><span>HIGHEST ACT</span><strong style="color:#22d3ee">ACT ${lt.highestAct}</strong></div>
+        <div class="dossier-stat-cell"><span>HIGHEST HEAT</span><strong style="color:${escapeHtml(getHeatBadgeColor(garageProfile.highestHeatCleared))}">H${garageProfile.highestHeatCleared}</strong></div>
+        <div class="dossier-stat-cell"><span>TOTAL KILLS</span><strong>${lt.totalKills.toLocaleString()}</strong></div>
+        <div class="dossier-stat-cell"><span>TOTAL COMBOS</span><strong style="color:#38e8ff">${lt.totalCombos.toLocaleString()}</strong></div>
+        <div class="dossier-stat-cell"><span>BEST CRIT</span><strong style="color:#fde047">${Math.round(lt.allTimeHighestCrit).toLocaleString()}</strong></div>
+        <div class="dossier-stat-cell"><span>CORES EARNED</span><strong>⚡ ${lt.totalSynthCores.toLocaleString()}</strong></div>
+      </div>
+    `;
+    dossierBody.appendChild(ltSec);
+
+    // 6 Runner Cards with Heat Clear Crowns
+    const runSec = document.createElement('div');
+    runSec.className = 'dossier-section';
+    runSec.innerHTML = `
+      <div class="dossier-section-title">RUNNER RECORDS</div>
+      <div class="career-runners-grid">
+        ${STARTING_RUNNERS.map((r) => {
+          const rec = careerHistory.runners[r.id];
+          const hasWin = (rec?.wins ?? 0) > 0 || garageProfile.runnerAct3Victories.includes(r.id);
+          return `
+            <div class="career-runner-mini" style="border-left-color:${escapeHtml(r.color)}">
+              <strong style="color:${escapeHtml(r.color)}">${escapeHtml(r.name)}</strong>
+              <span>${rec?.runs ?? 0} runs · ${rec?.wins ?? 0} wins</span>
+              <span style="color:${hasWin ? '#fde047' : '#94a3b8'}">${hasWin ? `👑 H${rec?.highestHeatCleared ?? 0}` : 'NO CLEAR'} · A${rec?.bestAct ?? 0}</span>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+    dossierBody.appendChild(runSec);
+
+    dossierBody.insertAdjacentHTML(
+      'beforeend',
+      renderUsageBarsHtml('FAVORITE ARCHETYPES', lt.byArchetype, (k) => k.replace(/_/g, ' ').toUpperCase())
+    );
+    dossierBody.insertAdjacentHTML(
+      'beforeend',
+      renderUsageBarsHtml('FAVORITE MAKERS', lt.byManufacturer, (k) => MANUFACTURER_TABLE[k as Weapon['manufacturer']]?.code ?? k.toUpperCase())
+    );
+    dossierBody.insertAdjacentHTML(
+      'beforeend',
+      renderUsageBarsHtml('FAVORITE ELEMENTS', lt.byElement, (k) => (k === 'kinetic' ? 'KINETIC' : ELEMENT_META[k as ElementId]?.shortLabel ?? k.toUpperCase()))
+    );
+
+    const makeCodexCat = (label: string, allItems: Array<{ id: string; name: string }>, foundIds: string[]) => {
+      const set = new Set(foundIds);
+      const count = allItems.filter((i) => set.has(i.id)).length;
+      return `
+        <div class="codex-category">
+          <div class="codex-cat-head"><span>${escapeHtml(label)}</span><span>${count}/${allItems.length}</span></div>
+          <div class="codex-grid">
+            ${allItems
+              .map((i) =>
+                set.has(i.id)
+                  ? `<span class="codex-pill">${escapeHtml(i.name)}</span>`
+                  : `<span class="codex-pill is-locked">???</span>`
+              )
+              .join('')}
+          </div>
+        </div>
+      `;
+    };
+
+    const codexSec = document.createElement('div');
+    codexSec.className = 'dossier-section';
+    codexSec.innerHTML = `
+      <div class="dossier-section-title"><span>FIELD CODEX</span><strong style="color:#4ade80">${totalFound}/${totalPossible} (${pct}%)</strong></div>
+      ${makeCodexCat('WEAPONS', Object.entries(WEAPON_ARCHETYPES).map(([id, w]) => ({ id, name: w.shortName })), codex.weapons)}
+      ${makeCodexCat('MANUFACTURERS', Object.entries(MANUFACTURER_TABLE).map(([id, m]) => ({ id, name: m.name })), codex.manufacturers)}
+      ${makeCodexCat('ELEMENTS', ELEMENT_IDS.map((id) => ({ id, name: `${ELEMENT_META[id].icon} ${ELEMENT_META[id].shortLabel}` })), codex.elements)}
+      ${makeCodexCat('COMBOS', Object.entries(COMBO_CONFIG).map(([id, c]) => ({ id, name: c.label })), codex.combos)}
+      ${makeCodexCat('GLITCH QUIRKS', GLITCH_QUIRK_IDS.map((id) => ({ id, name: GLITCH_QUIRKS[id].name })), codex.quirks)}
+      ${makeCodexCat('PASSIVE AUGMENTS', PASSIVE_AUGMENTS.map((a) => ({ id: a.id, name: a.title })), codex.augments)}
+      ${makeCodexCat('GLITCHED AUGMENTS', GLITCH_AUGMENTS.map((a) => ({ id: a.id, name: a.title })), codex.glitchedAugments)}
+      ${makeCodexCat('BOSS RELICS', BOSS_RELICS.map((r) => ({ id: r.id, name: r.title })), codex.relics)}
+      ${makeCodexCat('ACT BOSSES', [{ id: 'war_rig', name: 'War-Rig Mk-IV' }, { id: 'aegis_carrier', name: 'Aegis Carrier' }, { id: 'helios_zero', name: 'HELIOS-ZERO' }], codex.bosses)}
+    `;
+    dossierBody.appendChild(codexSec);
+  }
+
+  function renderDossier(): void {
+    Array.from(overlayDossier.querySelectorAll<HTMLButtonElement>('[data-dossier-tab]')).forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.dossierTab === activeDossierTab);
+    });
+    dossierBody.innerHTML = '';
+    if (activeDossierTab === 'build') renderDossierBuildTab();
+    else if (activeDossierTab === 'history') renderDossierHistoryTab();
+    else renderDossierCareerTab();
+  }
+
+  function openDossier(
+    tab: 'build' | 'history' | 'career',
+    returnTo: typeof dossierReturnTo,
+    snapshot: RunSnapshot | null = null
+  ): void {
+    setDebugOpen(false);
+    dossierReturnTo = returnTo;
+    activeDossierTab = tab;
+    dossierSnapshot = snapshot;
+    if (returnTo === 'live' && engine.state === 'playing') {
+      engine.setPaused(true);
+      dossierPausedByOpen = true;
+    } else {
+      dossierPausedByOpen = false;
+    }
+    hideAllOverlays();
+    renderDossier();
+    overlayDossier.classList.remove('hidden');
+  }
+
+  function closeDossier(): void {
+    overlayDossier.classList.add('hidden');
+    dossierSnapshot = null;
+    if (dossierReturnTo === 'title') {
+      overlayStart.classList.remove('hidden');
+    } else if (dossierReturnTo === 'map') {
+      overlayMap.classList.remove('hidden');
+    } else if (dossierReturnTo === 'pause') {
+      overlayPause.classList.remove('hidden');
+    } else if (dossierReturnTo === 'summary') {
+      overlaySummary.classList.remove('hidden');
+    } else if (dossierReturnTo === 'garage') {
+      renderGarage();
+      overlayGarage.classList.remove('hidden');
+    } else if (dossierReturnTo === 'live') {
+      if (dossierPausedByOpen && engine.state === 'paused') {
+        engine.setPaused(false);
+      }
+      dossierPausedByOpen = false;
+    }
   }
 
   function refreshResumeButton(): void {
@@ -1111,6 +1969,7 @@ function boot(): void {
     overlayDraft.classList.add('hidden');
     overlayPause.classList.add('hidden');
     overlayGarage.classList.add('hidden');
+    overlayDossier.classList.add('hidden');
     overlaySummary.classList.add('hidden');
   }
 
@@ -1407,6 +2266,10 @@ function boot(): void {
     hideAllOverlays();
     hudTop.classList.add('hidden');
     hudBottom.classList.add('hidden');
+    const heat = activeCampaign.heatLevel ?? 0;
+    mapHeatBadge.textContent = `H${heat}`;
+    mapHeatBadge.style.color = getHeatBadgeColor(heat);
+    mapHeatBadge.classList.toggle('hidden', heat <= 0);
     engine.returnToMenu('map');
     overlayMap.classList.remove('hidden');
     renderRouteMap();
@@ -1465,11 +2328,12 @@ function boot(): void {
   function renderChopShop(): void {
     const campaign = activeCampaign;
     if (!campaign) return;
+    const heat = campaign.heatLevel ?? 0;
     shopScrapVal.textContent = Math.floor(campaign.runScrap).toLocaleString();
     shopLoadoutMini.textContent = `HP ${Math.ceil(campaign.heroHp)}/${Math.round(campaign.heroMaxHp)} · BASE x${campaign.baseStartingTroopers} · ${campaign.weapon.shortName} ${Math.round(campaign.weapon.dps)} DPS`;
 
     const hasChip = campaign.rerollCharges > 0;
-    const rerollCost = hasChip ? 0 : SHOP_CONFIG.shopRerollScrapCost;
+    const rerollCost = hasChip ? 0 : getShopPrice(SHOP_CONFIG.shopRerollScrapCost, heat);
     btnShopReroll.textContent = hasChip
       ? `REROLL (CHIP ×${campaign.rerollCharges})`
       : `REROLL (⚙ ${rerollCost})`;
@@ -1481,10 +2345,10 @@ function boot(): void {
       const affordable = campaign.runScrap >= offer.cost;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `shop-item-card${offer.sold ? ' is-sold' : ''}`;
+      btn.className = `shop-item-card${offer.sold ? ' is-sold' : ''}${offer.isBlackMarket ? ' is-black-market' : offer.rarity === 'glitched' ? ' is-glitched' : ''}`;
       btn.disabled = offer.sold || !affordable;
-      btn.style.borderLeftColor = meta.color;
-      btn.style.borderColor = offer.sold ? 'rgba(148,163,255,0.2)' : meta.bgTint;
+      btn.style.borderLeftColor = offer.isBlackMarket ? '#ff1e56' : meta.color;
+      btn.style.borderColor = offer.sold ? 'rgba(148,163,255,0.2)' : offer.isBlackMarket ? '#ff1e56' : meta.bgTint;
       const tagsHtml = buildOptionMetaTagsHtml(
         offer.kind,
         offer.weapon,
@@ -1495,13 +2359,18 @@ function boot(): void {
       const statsHtml = offer.stats
         .map((s) => `<span class="draft-stat-chip">${escapeHtml(s)}</span>`)
         .join('');
+      const costLabel = offer.sold
+        ? 'SOLD'
+        : offer.cost === 0
+          ? 'FREE (CROWN)'
+          : `⚙ ${offer.cost}`;
       btn.innerHTML = `
         <div class="shop-item-top">
           <div class="draft-opt-head-left">
             <span class="draft-opt-badge" style="color:${escapeHtml(meta.color)};background:${escapeHtml(meta.bgTint)}">${escapeHtml(offer.badge)}</span>
             ${tagsHtml}
           </div>
-          <span class="shop-item-cost">${offer.sold ? 'SOLD' : `⚙ ${offer.cost}`}</span>
+          <span class="shop-item-cost">${escapeHtml(costLabel)}</span>
         </div>
         <div class="draft-opt-title" style="color:${escapeHtml(meta.color)}">${escapeHtml(offer.title)}</div>
         <div class="draft-opt-sub">${escapeHtml(offer.subtitle)}</div>
@@ -1510,6 +2379,8 @@ function boot(): void {
       btn.addEventListener('click', () => {
         if (!activeCampaign || offer.sold || activeCampaign.runScrap < offer.cost) return;
         activeCampaign.runScrap -= offer.cost;
+        activeCampaign.totals.scrapSpentAtShop =
+          (activeCampaign.totals.scrapSpentAtShop ?? 0) + offer.cost;
         offer.sold = true;
         if (offer.kind === 'weapon' && offer.weapon) {
           applyDraftOptionToCampaign(activeCampaign, {
@@ -1556,7 +2427,9 @@ function boot(): void {
             augmentId: offer.augmentId,
           });
         }
+        syncCodexSafe(activeCampaign);
         saveCampaignRun(activeCampaign);
+        runContractCheck(activeCampaign);
         engine.audio.playLootPickup(offer.rarity);
         showToast(`BOUGHT: ${offer.title.toUpperCase()}`, meta.color);
         renderChopShop();
@@ -1564,13 +2437,15 @@ function boot(): void {
       shopItems.appendChild(btn);
     }
 
-    // Fixed utility services
+    // Fixed utility services (Heat H2 scaled!)
     const baseCost = getBaseTrooperShopCost(campaign);
-    const rerollAffixCost = SHOP_CONFIG.affixRerollCost;
-    const repairCost = SHOP_CONFIG.emergencyRepairCost;
+    const rerollAffixCost = getShopPrice(SHOP_CONFIG.affixRerollCost, heat);
+    const repairCost = getShopPrice(SHOP_CONFIG.emergencyRepairCost, heat);
+    const infusionCost = getShopPrice(SHOP_CONFIG.elementInfusionCost, heat);
     const healAmt = Math.round(campaign.heroMaxHp * SHOP_CONFIG.emergencyRepairPct);
     const canRerollAffix = campaign.weapon.affixes.length > 0 && campaign.runScrap >= rerollAffixCost;
     const canRepair = campaign.heroHp < campaign.heroMaxHp && campaign.runScrap >= repairCost;
+    const infuserUnlocked = (garageProfile.upgrades.elemental_infuser ?? 0) > 0 || devUnlockAllGear;
 
     shopUtils.innerHTML = '';
     const utils: Array<{ label: string; costText: string; disabled: boolean; onClick: () => void }> = [
@@ -1581,8 +2456,11 @@ function boot(): void {
         onClick: () => {
           if (!activeCampaign || activeCampaign.runScrap < rerollAffixCost) return;
           activeCampaign.runScrap -= rerollAffixCost;
+          activeCampaign.totals.scrapSpentAtShop =
+            (activeCampaign.totals.scrapSpentAtShop ?? 0) + rerollAffixCost;
           activeCampaign.weapon = rerollWeaponAffixes(activeCampaign.weapon);
           saveCampaignRun(activeCampaign);
+          runContractCheck(activeCampaign);
           engine.audio.playLootPickup(activeCampaign.weapon.rarity);
           showToast(`REROLLED: ${activeCampaign.weapon.dps} DPS`, RARITY_TABLE[activeCampaign.weapon.rarity].color);
           renderChopShop();
@@ -1595,8 +2473,11 @@ function boot(): void {
         onClick: () => {
           if (!activeCampaign || activeCampaign.runScrap < baseCost) return;
           activeCampaign.runScrap -= baseCost;
+          activeCampaign.totals.scrapSpentAtShop =
+            (activeCampaign.totals.scrapSpentAtShop ?? 0) + baseCost;
           activeCampaign.baseStartingTroopers += 1;
           saveCampaignRun(activeCampaign);
+          runContractCheck(activeCampaign);
           engine.audio.playLootPickup('rare');
           showToast(`BASE PACK → x${activeCampaign.baseStartingTroopers}`, '#22d3ee');
           renderChopShop();
@@ -1609,8 +2490,11 @@ function boot(): void {
         onClick: () => {
           if (!activeCampaign || activeCampaign.runScrap < repairCost) return;
           activeCampaign.runScrap -= repairCost;
+          activeCampaign.totals.scrapSpentAtShop =
+            (activeCampaign.totals.scrapSpentAtShop ?? 0) + repairCost;
           activeCampaign.heroHp = Math.min(activeCampaign.heroMaxHp, activeCampaign.heroHp + healAmt);
           saveCampaignRun(activeCampaign);
+          runContractCheck(activeCampaign);
           engine.audio.playLootPickup('uncommon');
           showToast(`REPAIRED +${healAmt} HERO HP`, '#22c55e');
           renderChopShop();
@@ -1626,13 +2510,53 @@ function boot(): void {
       btn.addEventListener('click', u.onClick);
       shopUtils.appendChild(btn);
     }
+
+    if (infuserUnlocked) {
+      const infBox = document.createElement('div');
+      infBox.className = 'shop-infusion-box';
+      infBox.innerHTML = `
+        <div class="elem-picker-head">
+          <span>ELEMENTAL INFUSION</span>
+          <span style="color:#fb923c">⚙ ${infusionCost}</span>
+        </div>
+        <div class="elem-picker-row">
+          ${ELEMENT_IDS.map((el) => {
+            const em = ELEMENT_META[el];
+            const isCurr = campaign.weapon.element === el;
+            const dis = campaign.runScrap < infusionCost || isCurr;
+            return `<button type="button" class="elem-pick-btn" data-shop-infuse="${el}" style="border-color:${escapeHtml(em.color)}88;color:${escapeHtml(em.color)}"${dis ? ' disabled' : ''}>${em.icon} ${escapeHtml(em.shortLabel)}</button>`;
+          }).join('')}
+        </div>
+      `;
+      Array.from(infBox.querySelectorAll<HTMLButtonElement>('[data-shop-infuse]')).forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const el = btn.dataset.shopInfuse as ElementId | undefined;
+          if (!el || !activeCampaign || activeCampaign.runScrap < infusionCost) return;
+          activeCampaign.runScrap -= infusionCost;
+          activeCampaign.totals.scrapSpentAtShop =
+            (activeCampaign.totals.scrapSpentAtShop ?? 0) + infusionCost;
+          activeCampaign.weapon = infuseWeaponElement(activeCampaign.weapon, el);
+          syncCodexSafe(activeCampaign);
+          saveCampaignRun(activeCampaign);
+          runContractCheck(activeCampaign);
+          engine.audio.playLootPickup('rare');
+          showToast(`INFUSED: ${ELEMENT_META[el].icon} ${ELEMENT_META[el].label}`, ELEMENT_META[el].color);
+          renderChopShop();
+        });
+      });
+      shopUtils.appendChild(infBox);
+    }
   }
 
   function openChopShop(): void {
     if (!activeCampaign) return;
     currentShopOffers = generateChopShopInventory(
       activeCampaign,
-      garageProfile.upgrades.shop_extra_slot ?? 0
+      garageProfile.upgrades.shop_extra_slot ?? 0,
+      {
+        blackMarketUnlocked:
+          (garageProfile.upgrades.black_market_pass ?? 0) > 0 || devUnlockAllGear,
+      }
     );
     hideAllOverlays();
     renderChopShop();
@@ -1646,7 +2570,8 @@ function boot(): void {
     bayKicker.textContent = `DEPTH ${depthRow}/${campaign.map?.totalRows ?? 8} · SERVICE BAY`;
     bayChoices.innerHTML = '';
 
-    const heal = Math.round(campaign.heroMaxHp * 0.4);
+    const repairPct = getHeatEffects(campaign.heatLevel ?? 0).serviceBayRepairPct;
+    const heal = Math.round(campaign.heroMaxHp * repairPct);
     const makeBtn = (
       title: string,
       tag: string,
@@ -1674,7 +2599,7 @@ function boot(): void {
       'Repair Rig',
       `+${heal} HP`,
       'safe',
-      `Restore 40% Max Hero HP (${Math.ceil(campaign.heroHp)}/${Math.round(campaign.heroMaxHp)} → ${Math.min(campaign.heroMaxHp, Math.ceil(campaign.heroHp) + heal)}).`,
+      `Restore ${Math.round(repairPct * 100)}% Max Hero HP (${Math.ceil(campaign.heroHp)}/${Math.round(campaign.heroMaxHp)} → ${Math.min(campaign.heroMaxHp, Math.ceil(campaign.heroHp) + heal)}).`,
       '#22c55e',
       () => {
         if (!activeCampaign) return;
@@ -1700,11 +2625,42 @@ function boot(): void {
         if (!activeCampaign) return;
         const { weapon, summary } = tuneUpWeapon(activeCampaign.weapon);
         activeCampaign.weapon = weapon;
+        syncCodexSafe(activeCampaign);
         engine.audio.playLootPickup(weapon.rarity);
         showToast(`TUNE-UP: ${summary}`, RARITY_TABLE[weapon.rarity].color);
         completeNonCombatStop();
       }
     );
+
+    if ((garageProfile.upgrades.elemental_infuser ?? 0) > 0 || devUnlockAllGear) {
+      const infBox = document.createElement('div');
+      infBox.className = 'bay-infusion-box';
+      infBox.innerHTML = `
+        <div class="elem-picker-head">
+          <span>ELEMENTAL TUNE-UP (INFUSER)</span>
+          <span style="color:#4ade80">FREE</span>
+        </div>
+        <div class="elem-picker-row">
+          ${ELEMENT_IDS.map((el) => {
+            const em = ELEMENT_META[el];
+            const isCurr = campaign.weapon.element === el;
+            return `<button type="button" class="elem-pick-btn" data-bay-infuse="${el}" style="border-color:${escapeHtml(em.color)}88;color:${escapeHtml(em.color)}"${isCurr ? ' disabled' : ''}>${em.icon} ${escapeHtml(em.shortLabel)}</button>`;
+          }).join('')}
+        </div>
+      `;
+      Array.from(infBox.querySelectorAll<HTMLButtonElement>('[data-bay-infuse]')).forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const el = btn.dataset.bayInfuse as ElementId | undefined;
+          if (!el || !activeCampaign) return;
+          activeCampaign.weapon = infuseWeaponElement(activeCampaign.weapon, el);
+          syncCodexSafe(activeCampaign);
+          engine.audio.playLootPickup('rare');
+          showToast(`TUNE-UP: ${ELEMENT_META[el].icon} ${ELEMENT_META[el].label}`, ELEMENT_META[el].color);
+          completeNonCombatStop();
+        });
+      });
+      bayChoices.appendChild(infBox);
+    }
 
     for (const wm of campaign.wingmen) {
       if (wm.level >= 3) continue;
@@ -1765,10 +2721,11 @@ function boot(): void {
     if (!campaign) return;
     hideAllOverlays();
 
-    const ev = pickGlitchEvent(campaign.seenEventIds);
+    const ev = pickGlitchEvent(campaign.seenEventIds, campaign.heatLevel ?? 0);
     campaign.seenEventIds = [...(campaign.seenEventIds ?? []), ev.id];
     saveCampaignRun(campaign);
 
+    glitchCard.classList.toggle('is-glitched', Boolean(ev.isGlitchedEvent));
     glitchCard.style.setProperty('--event-accent', ev.accentColor);
     glitchCard.style.borderColor = ev.accentColor;
     glitchEmblem.textContent = ev.icon;
@@ -1819,7 +2776,9 @@ function boot(): void {
       btn.addEventListener('click', () => {
         if (!activeCampaign) return;
         const res = resolveGlitchChoice(activeCampaign, ev.id, idx);
+        syncCodexSafe(activeCampaign);
         saveCampaignRun(activeCampaign);
+        runContractCheck(activeCampaign);
         refreshResumeButton();
         glitchChoices.classList.add('hidden');
         glitchOutcome.classList.remove('hidden');
@@ -1831,7 +2790,7 @@ function boot(): void {
           .map((chip) => `<span class="glitch-stat-chip">${escapeHtml(chip)}</span>`)
           .join('');
         btnGlitchContinue.textContent = 'RETURN TO HIGHWAY MAP';
-        engine.audio.playLootPickup('rare');
+        engine.audio.playLootPickup(ev.isGlitchedEvent ? 'glitched' : 'rare');
       });
       glitchChoices.appendChild(btn);
     });
@@ -1890,9 +2849,16 @@ function boot(): void {
     if (result.nodeKind === 'elite_convoy' && campaign) {
       ncEliteDraft.classList.remove('hidden');
       btnNcMap.disabled = true;
-      ncEliteChoices.innerHTML = '';
+      let elitePicked = false;
 
-      const options = generateSynthTerminalDraft({
+      const cardCount =
+        (garageProfile.upgrades.draft_extra_card ?? 0) > 0 ||
+        devUnlockAllGear ||
+        campaign.relicIds.includes('high_roller_beacon')
+          ? 4
+          : 3;
+
+      const draftCtx = {
         powerLevel: (result.depth - 1) * 0.25 + (result.sector - 1) * 2.0,
         lootLuckBonus: campaign.mods.lootLuckAdd + campaign.weapon.lootLuckBonus,
         currentWeapon: campaign.weapon,
@@ -1909,55 +2875,116 @@ function boot(): void {
         })),
         depth: result.depth,
         sector: result.sector,
-        source: 'elite',
+        source: 'elite' as DropSource,
         lootGuard: campaign.lootGuard,
         ownedAugmentIds: campaign.augmentIds,
-      });
+        cardCount,
+        banishedKeys: campaign.banishedKeys ?? [],
+      };
 
-      options.forEach((opt) => {
-        const meta = RARITY_TABLE[opt.rarity];
-        const card = document.createElement('button');
-        card.type = 'button';
-        card.className = 'draft-option';
-        card.style.borderColor = meta.color;
-        card.style.borderLeftColor = meta.color;
-        card.style.boxShadow = `0 0 14px ${meta.bgTint}`;
-        const tagsHtml = buildOptionMetaTagsHtml(
-          opt.kind,
-          opt.weapon,
-          opt.wingmanId,
-          opt.droneId,
-          campaign.weapon.element
-        );
-        const statsHtml = opt.stats
-          .map((s) => `<span class="draft-stat-chip">${escapeHtml(s)}</span>`)
-          .join('');
-        card.innerHTML = `
-          <div class="draft-opt-head">
-            <div class="draft-opt-head-left">
-              <span class="draft-opt-badge" style="color:${escapeHtml(meta.color)};background:${escapeHtml(meta.bgTint)}">${escapeHtml(opt.badge)}</span>
-              ${tagsHtml}
+      let eliteOptions = generateSynthTerminalDraft(draftCtx);
+
+      const renderEliteDraft = () => {
+        const banishLeft = campaign.banishCharges ?? 0;
+        ncEliteBanishPill.textContent = `BANISH ×${banishLeft}`;
+        ncEliteBanishPill.classList.toggle('hidden', banishLeft <= 0 || elitePicked);
+        ncEliteChoices.classList.toggle('is-four-cards', eliteOptions.length >= 4);
+        ncEliteChoices.innerHTML = '';
+
+        eliteOptions.forEach((opt, idx) => {
+          const meta = RARITY_TABLE[opt.rarity];
+          const wrap = document.createElement('div');
+          wrap.className = 'draft-option-wrap';
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.className = `draft-option${opt.rarity === 'glitched' ? ' is-glitched' : ''}`;
+          card.disabled = elitePicked;
+          card.style.borderColor = meta.color;
+          card.style.borderLeftColor = meta.color;
+          card.style.boxShadow = `0 0 14px ${meta.bgTint}`;
+          const tagsHtml = buildOptionMetaTagsHtml(
+            opt.kind,
+            opt.weapon,
+            opt.wingmanId,
+            opt.droneId,
+            campaign.weapon.element
+          );
+          const statsHtml = opt.stats
+            .map((s) => `<span class="draft-stat-chip">${escapeHtml(s)}</span>`)
+            .join('');
+          card.innerHTML = `
+            <div class="draft-opt-head">
+              <div class="draft-opt-head-left">
+                <span class="draft-opt-badge" style="color:${escapeHtml(meta.color)};background:${escapeHtml(meta.bgTint)}">${escapeHtml(opt.badge)}</span>
+                ${tagsHtml}
+              </div>
+              <span class="draft-opt-rarity" style="color:${escapeHtml(meta.color)}">${escapeHtml(meta.label)}</span>
             </div>
-            <span class="draft-opt-rarity" style="color:${escapeHtml(meta.color)}">${escapeHtml(meta.label)}</span>
-          </div>
-          <div class="draft-opt-title" style="color:${escapeHtml(meta.color)}">${escapeHtml(opt.title)}</div>
-          <div class="draft-opt-sub">${escapeHtml(opt.subtitle)}</div>
-          <div class="draft-opt-stats">${statsHtml}</div>
-        `;
-        card.addEventListener('click', () => {
-          if (!activeCampaign) return;
-          applyDraftOptionToCampaign(activeCampaign, opt);
-          saveCampaignRun(activeCampaign);
-          engine.audio.playLootPickup(opt.rarity);
-          showToast(`ELITE REWARD: ${opt.title.toUpperCase()}`, meta.color);
-          Array.from(ncEliteChoices.querySelectorAll('button')).forEach((b) => {
-            (b as HTMLButtonElement).disabled = true;
-            b.style.opacity = b === card ? '1' : '0.35';
+            <div class="draft-opt-title" style="color:${escapeHtml(meta.color)}">${escapeHtml(opt.title)}</div>
+            <div class="draft-opt-sub">${escapeHtml(opt.subtitle)}</div>
+            <div class="draft-opt-stats">${statsHtml}</div>
+          `;
+          card.addEventListener('click', () => {
+            if (!activeCampaign || elitePicked) return;
+            elitePicked = true;
+            applyDraftOptionToCampaign(activeCampaign, opt);
+            syncCodexSafe(activeCampaign);
+            saveCampaignRun(activeCampaign);
+            runContractCheck(activeCampaign);
+            engine.audio.playLootPickup(opt.rarity);
+            showToast(`ELITE REWARD: ${opt.title.toUpperCase()}`, meta.color);
+            ncEliteBanishPill.classList.add('hidden');
+            Array.from(ncEliteChoices.querySelectorAll('button')).forEach((b) => {
+              (b as HTMLButtonElement).disabled = true;
+              b.style.opacity = b === card ? '1' : '0.35';
+            });
+            btnNcMap.disabled = false;
           });
-          btnNcMap.disabled = false;
+          wrap.appendChild(card);
+
+          if (!elitePicked && banishLeft > 0) {
+            wrap.classList.add('has-banish');
+            const bBtn = document.createElement('button');
+            bBtn.type = 'button';
+            bBtn.className = 'draft-banish-btn';
+            bBtn.textContent = '×';
+            bBtn.title = 'Banish & reroll card';
+            bBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              if (!activeCampaign || (activeCampaign.banishCharges ?? 0) <= 0) return;
+              activeCampaign.banishCharges = (activeCampaign.banishCharges ?? 1) - 1;
+              const key =
+                opt.banishKey ??
+                (opt.augmentId
+                  ? `augment:${opt.augmentId}`
+                  : opt.wingmanId
+                    ? `wingman:${opt.wingmanId}`
+                    : opt.droneId
+                      ? `drone:${opt.droneId}`
+                      : `weapon:${opt.weapon?.archetype ?? opt.id}`);
+              activeCampaign.banishedKeys = Array.from(
+                new Set([...(activeCampaign.banishedKeys ?? []), key])
+              );
+              const replacement = generateReplacementDraftOption(
+                { ...draftCtx, banishedKeys: activeCampaign.banishedKeys },
+                eliteOptions.filter((_, i) => i !== idx),
+                activeCampaign.banishedKeys
+              );
+              if (replacement) {
+                eliteOptions = eliteOptions.map((o, i) => (i === idx ? replacement : o));
+              }
+              saveCampaignRun(activeCampaign);
+              engine.audio.playGateBump(false);
+              renderEliteDraft();
+            });
+            wrap.appendChild(bBtn);
+          }
+
+          ncEliteChoices.appendChild(wrap);
         });
-        ncEliteChoices.appendChild(card);
-      });
+      };
+
+      renderEliteDraft();
     } else {
       ncEliteDraft.classList.add('hidden');
       btnNcMap.disabled = false;
@@ -2017,7 +3044,9 @@ function boot(): void {
       card.addEventListener('click', () => {
         if (!activeCampaign) return;
         applyBossRelicToCampaign(activeCampaign, relic.id);
+        syncCodexSafe(activeCampaign);
         saveCampaignRun(activeCampaign);
+        runContractCheck(activeCampaign);
         engine.audio.playLootPickup('legendary');
         showToast(`RELIC INSTALLED: ${relic.title.toUpperCase()}`, '#ff7b00');
         const targetAct = activeCampaign.sector + 1;
@@ -2109,6 +3138,7 @@ function boot(): void {
         score: 0,
         combosTriggered: campaign.totals.combosTriggered,
         combosByType: { ...createEmptyComboCounts(), ...campaign.totals.combosByType },
+        speedersKilled: campaign.totals.speedersKilled ?? 0,
       }
     );
   }
@@ -2118,6 +3148,19 @@ function boot(): void {
       activeCampaign = createCampaignRun();
     }
     applyCombatNodeResult(activeCampaign, result);
+
+    if (result.lowHpEliteClear) {
+      careerHistory.lifetime.hasLowHpEliteClear = true;
+    }
+    if (result.bossDefeated) {
+      const bossKind = getActConfig(result.sector).config.bossKind;
+      discoverCodexEntry(careerHistory, 'bosses', bossKind);
+      if (result.weapon.rarity === 'glitched') {
+        careerHistory.lifetime.hasGlitchedActWin = true;
+      }
+    }
+    syncCodexSafe(activeCampaign);
+    runContractCheck(activeCampaign);
 
     if (!result.victory) {
       clearCampaignRun();
@@ -2219,14 +3262,17 @@ function boot(): void {
 
   function beginNewCampaign(): void {
     engine.audio.unlock();
+    syncEngineGarageFlags();
     activeCampaign = createCampaignRun(buildCampaignOptionsFromGarage(garageProfile));
     pendingNodeId = null;
     selectedMapNodeId = null;
     inspectedMapNodeId = null;
     lastCoreBreakdown = null;
+    lastRecordedRunId = '';
     lastBossResult = null;
     lastBossStats = null;
     summaryCard.classList.remove('is-campaign-victory');
+    syncCodexSafe(activeCampaign);
     saveCampaignRun(activeCampaign);
     refreshResumeButton();
     const entry = activeCampaign.map?.nodes.find((n) => n.row === 1);
@@ -2331,18 +3377,27 @@ function boot(): void {
 
   btnShopReroll.addEventListener('click', () => {
     if (!activeCampaign) return;
+    const heat = activeCampaign.heatLevel ?? 0;
+    const rerollCost = getShopPrice(SHOP_CONFIG.shopRerollScrapCost, heat);
     if (activeCampaign.rerollCharges > 0) {
       activeCampaign.rerollCharges -= 1;
-    } else if (activeCampaign.runScrap >= SHOP_CONFIG.shopRerollScrapCost) {
-      activeCampaign.runScrap -= SHOP_CONFIG.shopRerollScrapCost;
+    } else if (activeCampaign.runScrap >= rerollCost) {
+      activeCampaign.runScrap -= rerollCost;
+      activeCampaign.totals.scrapSpentAtShop =
+        (activeCampaign.totals.scrapSpentAtShop ?? 0) + rerollCost;
     } else {
       return;
     }
     currentShopOffers = generateChopShopInventory(
       activeCampaign,
-      garageProfile.upgrades.shop_extra_slot ?? 0
+      garageProfile.upgrades.shop_extra_slot ?? 0,
+      {
+        blackMarketUnlocked:
+          (garageProfile.upgrades.black_market_pass ?? 0) > 0 || devUnlockAllGear,
+      }
     );
     saveCampaignRun(activeCampaign);
+    runContractCheck(activeCampaign);
     engine.audio.playLootPickup('uncommon');
     showToast('CHOP SHOP RESTOCKED', '#fb923c');
     renderChopShop();
@@ -2356,8 +3411,43 @@ function boot(): void {
     openGarage('title');
   });
 
+  btnOpenDossierStart.addEventListener('click', () => {
+    openDossier('career', 'title');
+  });
+
   btnOpenGarageSummary.addEventListener('click', () => {
     openGarage('summary');
+  });
+
+  btnSummaryBuild.addEventListener('click', () => {
+    const lastSnap = careerHistory.runs[0] ?? null;
+    openDossier('build', 'summary', lastSnap);
+  });
+
+  btnMapBuild.addEventListener('click', () => {
+    openDossier('build', 'map');
+  });
+
+  btnPauseBuild.addEventListener('click', () => {
+    openDossier('build', 'pause');
+  });
+
+  btnDossierClose.addEventListener('click', closeDossier);
+
+  btnDossierBackHistory.addEventListener('click', () => {
+    dossierSnapshot = null;
+    activeDossierTab = 'history';
+    renderDossier();
+  });
+
+  Array.from(overlayDossier.querySelectorAll<HTMLButtonElement>('[data-dossier-tab]')).forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.dossierTab as 'build' | 'history' | 'career' | undefined;
+      if (!tab) return;
+      if (tab !== 'build') dossierSnapshot = null;
+      activeDossierTab = tab;
+      renderDossier();
+    });
   });
 
   btnGarageClose.addEventListener('click', () => {
@@ -2372,8 +3462,12 @@ function boot(): void {
 
   Array.from(overlayGarage.querySelectorAll<HTMLButtonElement>('[data-garage-tab]')).forEach((btn) => {
     btn.addEventListener('click', () => {
-      const tab = btn.dataset.garageTab as 'armory' | 'runners' | 'upgrades' | undefined;
+      const tab = btn.dataset.garageTab as 'runners' | 'armory' | 'upgrades' | 'contracts' | 'dossier' | undefined;
       if (!tab) return;
+      if (tab === 'dossier') {
+        openDossier('career', 'garage');
+        return;
+      }
       activeGarageTab = tab;
       renderGarage();
     });
@@ -2462,6 +3556,10 @@ function boot(): void {
     return selectedDebugElement === 'auto' ? undefined : selectedDebugElement;
   }
 
+  function getForcedDebugQuirk(): GlitchQuirkId | undefined {
+    return selectQuirk.value === 'auto' ? undefined : (selectQuirk.value as GlitchQuirkId);
+  }
+
   // Debug element selector
   const elementPills = Array.from(
     debugElementBar.querySelectorAll<HTMLButtonElement>('[data-element]')
@@ -2486,23 +3584,51 @@ function boot(): void {
       const archetype = btn.dataset.spawnWeapon as WeaponArchetypeId | undefined;
       if (!archetype) return;
       ensureCombatVisibleForDev();
-      engine.debugSpawnWeapon(archetype, selectedDebugRarity, getForcedDebugElement());
+      engine.debugSpawnWeapon(
+        archetype,
+        selectedDebugRarity,
+        getForcedDebugElement(),
+        getForcedDebugQuirk()
+      );
+      if (activeCampaign) {
+        activeCampaign.weapon = engine.getHudSnapshot().weapon;
+        syncCodexSafe(activeCampaign);
+      }
     });
   });
 
   btnDbgDropWeapon.addEventListener('click', () => {
     ensureCombatVisibleForDev();
-    const dropped = engine.debugDropWeapon(selectedDebugRarity, undefined, getForcedDebugElement());
+    const dropped = engine.debugDropWeapon(
+      selectedDebugRarity,
+      undefined,
+      getForcedDebugElement(),
+      getForcedDebugQuirk()
+    );
     if (!dropped) return;
-    const isScrap = isAutoScrapWeapon(dropped.dps, lastEquippedWeaponDps);
+    const isScrap = isAutoScrapWeapon(dropped.dps, lastEquippedWeaponDps, dropped.rarity);
     const meta = RARITY_TABLE[dropped.rarity];
     const elTag = dropped.element
       ? `${ELEMENT_META[dropped.element].icon} ${ELEMENT_META[dropped.element].shortLabel}`
       : 'KIN';
     showToast(
-      `DROPPED [${meta.label}] ${elTag} ${dropped.name} · ${dropped.dps} DPS (${isScrap ? 'AUTO-SCRAP' : 'SWAPPABLE'})`,
+      `DROP [${meta.label.slice(0, 4)}] ${elTag} ${dropped.shortName} · ${dropped.dps} DPS (${isScrap ? 'SCRAP' : 'SWAPPABLE'})`,
       isScrap ? '#fde047' : meta.color
     );
+  });
+
+  btnDbgGrantGlitchAug.addEventListener('click', () => {
+    ensureCombatVisibleForDev();
+    const augId = selectGlitchAug.value;
+    if (!augId) return;
+    engine.debugGrantAugment(augId);
+    if (activeCampaign && !activeCampaign.augmentIds.includes(augId)) {
+      activeCampaign.augmentIds.push(augId);
+      syncCodexSafe(activeCampaign);
+      saveCampaignRun(activeCampaign);
+    }
+    const g = GLITCH_AUGMENTS.find((a) => a.id === augId);
+    showToast(`GRANTED: ${g?.title.toUpperCase() ?? augId}`, '#ff1e56');
   });
 
   btnDbgInfuseGun.addEventListener('click', () => {
@@ -2595,6 +3721,11 @@ function boot(): void {
       elitesDefeated: 0,
       bossDefeated: true,
       lootGuard: campaign.lootGuard,
+      banishCharges: campaign.banishCharges ?? 0,
+      banishedKeys: [...(campaign.banishedKeys ?? [])],
+      bountyCritStacks: campaign.bountyCritStacks ?? 0,
+      speedersKilled: campaign.totals.speedersKilled ?? 0,
+      lowHpEliteClear: false,
       stats: buildBossFallbackStats(campaign),
     };
     showCampaignVictoryModal(previewResult);
@@ -2670,6 +3801,8 @@ function boot(): void {
 
   checkUnlockWeapons.addEventListener('change', () => {
     devUnlockAllGear = checkUnlockWeapons.checked;
+    syncEngineGarageFlags();
+    refreshTitleGarageStrip();
     showToast(
       devUnlockAllGear ? 'DEV: All Expansion Gear Unlocked' : 'Pool: Garage Unlocks Only',
       devUnlockAllGear ? '#c084fc' : '#22d3ee'
@@ -2873,11 +4006,52 @@ function boot(): void {
       `RARE: ${res.pct.rare.toFixed(1).padStart(5)}% (${res.counts.rare})`,
       `EPIC: ${res.pct.epic.toFixed(1).padStart(5)}% (${res.counts.epic})`,
       `LEG:  ${res.pct.legendary.toFixed(1).padStart(5)}% (${res.counts.legendary})`,
+      `GLIT wildcard: ${(res.glitchedWildcardPct ?? 0).toFixed(1)}%`,
       `--- ELEMENTS ---`,
       `KIN: ${res.elementPct.kinetic.toFixed(1).padStart(4)}%  ❄ ${res.elementPct.cryo.toFixed(1).padStart(4)}%  ⚡ ${res.elementPct.shock.toFixed(1).padStart(4)}%`,
       `🔥 ${res.elementPct.plasma.toFixed(1).padStart(4)}%   ☣ ${res.elementPct.corrosive.toFixed(1).padStart(4)}%`,
       `maxCommonStreak: ${res.maxCommonStreak}`,
     ].join('\n');
+  });
+
+  sliderHeat.addEventListener('input', () => {
+    const h = Number(sliderHeat.value) || 0;
+    valHeat.textContent = `H${h}`;
+    setSelectedHeat(garageProfile, h);
+    engine.debugSetHeatLevel(h);
+    if (activeCampaign) {
+      activeCampaign.heatLevel = h;
+      saveCampaignRun(activeCampaign);
+      mapHeatBadge.textContent = `H${h}`;
+      mapHeatBadge.style.color = getHeatBadgeColor(h);
+      mapHeatBadge.classList.toggle('hidden', h <= 0);
+    }
+    refreshTitleGarageStrip();
+    if (!overlayGarage.classList.contains('hidden')) renderGarage();
+  });
+
+  btnDbgDossier.addEventListener('click', () => {
+    const src: typeof dossierReturnTo =
+      engine.state === 'playing' || engine.state === 'paused'
+        ? 'live'
+        : !overlayMap.classList.contains('hidden')
+          ? 'map'
+          : !overlaySummary.classList.contains('hidden')
+            ? 'summary'
+            : !overlayGarage.classList.contains('hidden')
+              ? 'garage'
+              : 'title';
+    openDossier('build', src);
+  });
+
+  btnDbgSeedHistory.addEventListener('click', () => {
+    const sample = createSampleRunSnapshot();
+    recordRunSnapshot(careerHistory, sample);
+    saveCareerHistory(careerHistory);
+    showToast('SEEDED SAMPLE RUN SNAPSHOT', '#fde047');
+    const src: typeof dossierReturnTo =
+      engine.state === 'playing' || engine.state === 'paused' ? 'live' : 'title';
+    openDossier('history', src);
   });
 
   btnDbgGrantScrap.addEventListener('click', () => {
@@ -2915,6 +4089,7 @@ function boot(): void {
 
   btnDbgUnlockGarage.addEventListener('click', () => {
     unlockAllGarageItems(garageProfile);
+    syncEngineGarageFlags();
     refreshTitleGarageStrip();
     if (!overlayGarage.classList.contains('hidden')) renderGarage();
     showToast('ALL GARAGE ITEMS UNLOCKED', '#ff7b00');
@@ -2927,11 +4102,16 @@ function boot(): void {
     lastBossResult = null;
     lastBossStats = null;
     lastAwardedRunId = '';
+    lastRecordedRunId = '';
     lastCoreBreakdown = null;
     summaryCard.classList.remove('is-campaign-victory');
     garageProfile = resetGarageProfile();
+    careerHistory = resetCareerHistory();
     devUnlockAllGear = false;
     checkUnlockWeapons.checked = false;
+    sliderHeat.value = '0';
+    valHeat.textContent = 'H0';
+    syncEngineGarageFlags();
     refreshTitleGarageStrip();
     refreshResumeButton();
     setDebugOpen(false);
@@ -3030,6 +4210,8 @@ function boot(): void {
     } else if (e.key === 'Escape') {
       if (debugOpen) {
         setDebugOpen(false);
+      } else if (!overlayDossier.classList.contains('hidden')) {
+        closeDossier();
       } else if (engine.state === 'playing') {
         openPauseModal();
       } else if (engine.state === 'paused') {
@@ -3038,11 +4220,31 @@ function boot(): void {
     }
   });
 
+  // Populate Phase 3 DEV selects
+  GLITCH_QUIRK_IDS.forEach((qid) => {
+    const opt = document.createElement('option');
+    opt.value = qid;
+    opt.textContent = GLITCH_QUIRKS[qid].name;
+    selectQuirk.appendChild(opt);
+  });
+  GLITCH_AUGMENTS.forEach((aug) => {
+    const opt = document.createElement('option');
+    opt.value = aug.id;
+    opt.textContent = aug.title;
+    selectGlitchAug.appendChild(opt);
+  });
+
   // Boot loop & initial UI sync
   setWeaponPoolResolver(() => getUnlockedWeaponArchetypes(garageProfile, devUnlockAllGear));
   setBonusAugmentsUnlockedResolver(
     () => devUnlockAllGear || garageProfile.unlockedArmory.includes('relic_bonus_pack')
   );
+  setUnlockedArmoryResolver(() => garageProfile.unlockedArmory);
+  setUnlockedContractsResolver(() => garageProfile.completedContracts);
+  setDevUnlockAllResolver(() => devUnlockAllGear);
+  syncEngineGarageFlags();
+  sliderHeat.value = String(garageProfile.selectedHeat ?? 0);
+  valHeat.textContent = `H${garageProfile.selectedHeat ?? 0}`;
   refreshTitleGarageStrip();
   refreshBestStrip();
   refreshResumeButton();

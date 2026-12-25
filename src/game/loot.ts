@@ -7,6 +7,7 @@ import type {
   DroneId,
   DroneSlot,
   ElementId,
+  GlitchQuirkId,
   LegendaryHookId,
   LootDroughtState,
   PassiveAugment,
@@ -46,6 +47,12 @@ import {
   WEAPON_ELEMENT_ROLL_ODDS,
 } from './config/elements';
 import {
+  GLITCH_AUGMENTS,
+  GLITCH_DROP_ODDS,
+  GLITCH_QUIRKS,
+  GLITCH_QUIRK_IDS,
+} from './config/glitch';
+import {
   BOSS_RELICS,
   DRONE_CONFIGS,
   DRONE_IDS,
@@ -54,10 +61,13 @@ import {
   WINGMAN_IDS,
 } from './config/classes';
 
-export { AUTO_SCRAP_DPS_DROP_THRESHOLD, RARITY_ORDER, RARITY_TABLE } from './config/weapons';
+export { ALL_RARITIES, AUTO_SCRAP_DPS_DROP_THRESHOLD, RARITY_ORDER, RARITY_TABLE } from './config/weapons';
 
 let weaponPoolResolver: () => WeaponArchetypeId[] = () => CORE_WEAPON_ARCHETYPES;
 let bonusAugmentsUnlockedResolver: () => boolean = () => false;
+let unlockedArmoryResolver: () => string[] = () => [];
+let unlockedContractsResolver: () => string[] = () => [];
+let devUnlockAllResolver: () => boolean = () => false;
 
 /** Configures the active weapon drop pool (driven by Neon Garage unlocks / DEV override). */
 export function setWeaponPoolResolver(fn: () => WeaponArchetypeId[]): void {
@@ -68,9 +78,44 @@ export function setBonusAugmentsUnlockedResolver(fn: () => boolean): void {
   bonusAugmentsUnlockedResolver = fn;
 }
 
+export function setUnlockedArmoryResolver(fn: () => string[]): void {
+  unlockedArmoryResolver = fn;
+}
+
+export function setUnlockedContractsResolver(fn: () => string[]): void {
+  unlockedContractsResolver = fn;
+}
+
+export function setDevUnlockAllResolver(fn: () => boolean): void {
+  devUnlockAllResolver = fn;
+}
+
+function isPoolEntryUnlocked(entry: {
+  garageUnlock?: boolean;
+  armoryUnlockId?: string;
+  contractUnlockId?: string;
+}): boolean {
+  if (devUnlockAllResolver()) return true;
+  if (entry.garageUnlock && !bonusAugmentsUnlockedResolver()) return false;
+  if (entry.armoryUnlockId && !unlockedArmoryResolver().includes(entry.armoryUnlockId)) {
+    return false;
+  }
+  if (entry.contractUnlockId && !unlockedContractsResolver().includes(entry.contractUnlockId)) {
+    return false;
+  }
+  return true;
+}
+
 export function getActiveAugmentPool(): PassiveAugment[] {
-  const unlocked = bonusAugmentsUnlockedResolver();
-  return PASSIVE_AUGMENTS.filter((a) => !a.garageUnlock || unlocked);
+  return PASSIVE_AUGMENTS.filter((a) => isPoolEntryUnlocked(a));
+}
+
+export function getActiveGlitchedAugmentPool(): PassiveAugment[] {
+  return GLITCH_AUGMENTS.filter((a) => isPoolEntryUnlocked(a));
+}
+
+export function getActiveBossRelicPool(): BossRelic[] {
+  return BOSS_RELICS.filter((r) => isPoolEntryUnlocked(r));
 }
 
 export function getActiveWeaponPool(): WeaponArchetypeId[] {
@@ -84,6 +129,7 @@ export interface GenerateWeaponOptions {
   forcedRarity?: Rarity;
   forcedArchetype?: WeaponArchetypeId;
   forcedElement?: ElementId | 'none';
+  forcedGlitchQuirk?: GlitchQuirkId;
   allowedArchetypes?: WeaponArchetypeId[];
   minRarity?: Rarity;
   lootLuckBonus?: number;
@@ -105,6 +151,8 @@ export interface SynthDraftContext {
   source?: DropSource; // what opened the terminal (vault / elite / standard)
   lootGuard?: LootDroughtState | null;
   ownedAugmentIds?: string[];
+  cardCount?: number;
+  banishedKeys?: string[];
 }
 
 const ARCHETYPE_BASE_BADGES: Record<WeaponArchetypeId, [string, string]> = {
@@ -236,7 +284,7 @@ export function computeRarityWeights(ctx: RarityRollContext): Record<Rarity, num
 export function getRarityOdds(ctx: RarityRollContext): Record<Rarity, number> {
   const w = computeRarityWeights(ctx);
   const total = RARITY_ORDER.reduce((s, r) => s + w[r], 0);
-  const odds = { common: 0, uncommon: 0, rare: 0, epic: 0, legendary: 0 } as Record<Rarity, number>;
+  const odds = { common: 0, uncommon: 0, rare: 0, epic: 0, legendary: 0, glitched: 0 } as Record<Rarity, number>;
   if (total <= 0) return odds;
   for (const r of RARITY_ORDER) odds[r] = w[r] / total;
   return odds;
@@ -254,6 +302,11 @@ function getAntiDroughtFloor(ctx: RarityRollContext, guard: LootDroughtState | n
 
 /** Records a visible drop outcome into the anti-drought tracker. */
 export function recordLootDrop(guard: LootDroughtState, rarity: Rarity): void {
+  if (rarity === 'glitched') {
+    guard.consecutiveCommons = 0;
+    guard.sinceRarePlus = 0;
+    return;
+  }
   const idx = rarityIndex(rarity);
   guard.consecutiveCommons = idx === 0 ? guard.consecutiveCommons + 1 : 0;
   guard.sinceRarePlus = idx >= rarityIndex('rare') ? 0 : guard.sinceRarePlus + 1;
@@ -292,6 +345,14 @@ export function rollRarity(ctx: RarityRollContext, guard?: LootDroughtState | nu
   return result;
 }
 
+/** Wildcard Glitched drop chance for Act 2–3+ Elite / Vault / Boss drops (0% in Act 1). */
+export function rollGlitchedWildcard(sector: number, source: DropSource): boolean {
+  if (sector < 2) return false;
+  if (source !== 'elite' && source !== 'vault' && source !== 'boss') return false;
+  const chance = sector >= 3 ? GLITCH_DROP_ODDS.act3PlusWildcard : GLITCH_DROP_ODDS.act2Wildcard;
+  return Math.random() < chance;
+}
+
 /** Curated Synth-Terminal weapon card floor: Act 1 D1–2 `uncommon`, Act 1 D3–8 `rare`, Act 2 `rare`, Act 3+ `epic`. */
 export function getCuratedCardFloor(depth: number, sector = 1): Rarity {
   if (sector >= 3) return 'epic';
@@ -318,13 +379,14 @@ export interface RaritySimulationResult {
   n: number;
   counts: Record<Rarity, number>;
   pct: Record<Rarity, number>; // 0..100
+  glitchedWildcardPct: number;
   elementCounts: Record<ElementId | 'kinetic', number>;
   elementPct: Record<ElementId | 'kinetic', number>; // 0..100
   maxCommonStreak: number;
 }
 
 /**
- * Pure Monte-Carlo helper for the DEV drawer "Simulate 1000 Rolls" readout (P2-8) and tuning.
+ * Pure Monte-Carlo helper for the DEV drawer "Simulate 1000 Rolls" readout (P2-8 / P3-12) and tuning.
  * Uses a private anti-drought tracker (when `withGuard`) so it never touches live run state.
  */
 export function simulateRarityRolls(
@@ -335,7 +397,7 @@ export function simulateRarityRolls(
   n = 1000,
   withGuard = true
 ): RaritySimulationResult {
-  const counts = { common: 0, uncommon: 0, rare: 0, epic: 0, legendary: 0 } as Record<Rarity, number>;
+  const counts = { common: 0, uncommon: 0, rare: 0, epic: 0, legendary: 0, glitched: 0 } as Record<Rarity, number>;
   const elementCounts: Record<ElementId | 'kinetic', number> = {
     cryo: 0,
     shock: 0,
@@ -347,8 +409,17 @@ export function simulateRarityRolls(
   const ctx: RarityRollContext = { depth, sector, source, lootLuck: luck };
   let streak = 0;
   let maxCommonStreak = 0;
+  let glitchWildcards = 0;
   const total = Math.max(1, Math.floor(n));
   for (let i = 0; i < total; i++) {
+    if (rollGlitchedWildcard(sector, source)) {
+      glitchWildcards++;
+      counts.glitched++;
+      const elem = pick(ELEMENT_IDS);
+      elementCounts[elem]++;
+      streak = 0;
+      continue;
+    }
     const r = rollRarity(ctx, guard);
     counts[r]++;
     const elem = Math.random() < WEAPON_ELEMENT_ROLL_ODDS[r] ? pick(ELEMENT_IDS) : null;
@@ -356,8 +427,10 @@ export function simulateRarityRolls(
     streak = r === 'common' ? streak + 1 : 0;
     if (streak > maxCommonStreak) maxCommonStreak = streak;
   }
-  const pct = { common: 0, uncommon: 0, rare: 0, epic: 0, legendary: 0 } as Record<Rarity, number>;
-  for (const r of RARITY_ORDER) pct[r] = Math.round((counts[r] / total) * 1000) / 10;
+  const pct = { common: 0, uncommon: 0, rare: 0, epic: 0, legendary: 0, glitched: 0 } as Record<Rarity, number>;
+  for (const r of [...RARITY_ORDER, 'glitched'] as Rarity[]) {
+    pct[r] = Math.round((counts[r] / total) * 1000) / 10;
+  }
   const elementPct: Record<ElementId | 'kinetic', number> = {
     cryo: 0,
     shock: 0,
@@ -377,6 +450,7 @@ export function simulateRarityRolls(
     n: total,
     counts,
     pct,
+    glitchedWildcardPct: Math.round((glitchWildcards / total) * 1000) / 10,
     elementCounts,
     elementPct,
     maxCommonStreak,
@@ -402,7 +476,7 @@ export function computeWeaponDps(w: Weapon): number {
   const vaultBonus = Math.max(0, w.vaultBreakerMult - 1) * 0.18;
   const gateBonus = Math.max(0, w.gateFlipMult - 1) * 0.14;
   const squadBonus = Math.max(0, w.squadFireRateBonus) * 0.22;
-  const legendaryBonus = w.legendaryHook ? 0.28 : 0;
+  const legendaryBonus = w.legendaryHook ? 0.28 : w.glitchQuirk ? 0.2 : 0;
 
   const utilityBonus =
     1 + pierceBonus + blastBonus + archetypeBonus + vaultBonus + gateBonus + squadBonus + legendaryBonus;
@@ -412,9 +486,14 @@ export function computeWeaponDps(w: Weapon): number {
 
 /**
  * Returns true when a dropped weapon's DPS is more than 20% lower than the currently equipped
- * weapon's DPS (with 1e-9 float tolerance so exact -20% remains swappable).
+ * weapon's DPS (with 1e-9 float tolerance). Glitched weapons are strictly immune to Auto-Scrap.
  */
-export function isAutoScrapWeapon(dropDps: number, equippedDps: number): boolean {
+export function isAutoScrapWeapon(
+  dropDps: number,
+  equippedDps: number,
+  dropRarity?: Rarity
+): boolean {
+  if (dropRarity === 'glitched') return false;
   if (equippedDps <= 0) return false;
   return (equippedDps - dropDps) / equippedDps > AUTO_SCRAP_DPS_DROP_THRESHOLD + 1e-9;
 }
@@ -529,8 +608,58 @@ function applyAffixToWeapon(weapon: Weapon, affixCfg: AffixConfig, value: number
   }
 }
 
+function applyGlitchQuirkToWeapon(weapon: Weapon, quirkId: GlitchQuirkId): void {
+  const meta = GLITCH_QUIRKS[quirkId];
+  weapon.glitchQuirk = quirkId;
+  weapon.glitchQuirkName = meta.name;
+  weapon.glitchQuirkLabel = meta.label;
+  weapon.glitchUpside = meta.upside;
+  weapon.glitchCurse = meta.curse;
+
+  switch (quirkId) {
+    case 'sine_wave_overdrive':
+      weapon.pellets += 2;
+      weapon.fireRate = round2(weapon.fireRate * 1.25);
+      weapon.spreadRad = Math.max(weapon.spreadRad, 0.08);
+      break;
+    case 'glass_overclock':
+      weapon.damage = round1(weapon.damage * 1.65);
+      weapon.critChance = round3(weapon.critChance + 0.2);
+      break;
+    case 'blood_siphon_cap':
+      weapon.critMult = round2(weapon.critMult + 0.45);
+      break;
+    case 'volatile_chamber':
+      weapon.blastRadius = Math.max(48, Math.round(Math.max(32, weapon.blastRadius) * 1.5));
+      weapon.spreadRad = Math.max(weapon.spreadRad, 0.16);
+      break;
+    case 'ricochet_virus':
+      weapon.damage = round1(weapon.damage * 0.9);
+      break;
+    case 'scrap_fueled_core':
+      // Dynamic DMG boost & auto-scrap penalty applied inside engine
+      break;
+    case 'hyper_recoil_loop':
+      weapon.fireRate = round2(weapon.fireRate * 1.55);
+      weapon.gateFlipMult = round2(weapon.gateFlipMult + 0.2);
+      break;
+    case 'trooper_overfeed':
+      weapon.squadFireRateBonus = round3(weapon.squadFireRateBonus + 0.4);
+      weapon.damage = round1(weapon.damage * 0.85);
+      break;
+  }
+}
+
 function buildTagBadges(weapon: Weapon): string[] {
   const badges: string[] = [];
+
+  if (weapon.glitchQuirk) {
+    badges.push(GLITCH_QUIRKS[weapon.glitchQuirk].shortBadge);
+    if (weapon.affixes.length > 0) {
+      badges.push(weapon.affixes[0].badge);
+    }
+    return badges;
+  }
 
   if (weapon.legendaryHook) {
     badges.push(LEGENDARY_HOOK_BADGES[weapon.legendaryHook]);
@@ -561,8 +690,9 @@ function buildTagBadges(weapon: Weapon): string[] {
   return badges;
 }
 
-/** Steps a rarity up (or down if negative) within RARITY_ORDER, clamped at common..legendary. */
+/** Steps a rarity up (or down if negative) within RARITY_ORDER, preserving glitched as-is. */
 export function bumpRarity(rarity: Rarity, steps = 1): Rarity {
+  if (rarity === 'glitched') return 'glitched';
   const idx = rarityIndex(rarity);
   const next = Math.max(0, Math.min(RARITY_ORDER.length - 1, idx + Math.round(steps)));
   return RARITY_ORDER[next];
@@ -577,9 +707,61 @@ export function cloneWeapon(w: Weapon): Weapon {
   };
 }
 
+/** Infuses or swaps a weapon's element directly (Service Bay / Chop Shop / Starter Capacitor). */
+export function infuseWeaponElement(weapon: Weapon, element: ElementId): Weapon {
+  const next = cloneWeapon(weapon);
+  if (next.element === null) {
+    // Strip the +8% Kinetic bonus when infusing an element onto a Kinetic weapon
+    next.damage = Math.max(4, round1(next.damage / (1 + KINETIC_DAMAGE_BONUS)));
+  }
+  next.element = element;
+  next.dps = computeWeaponDps(next);
+  return next;
+}
+
+/** Corrupts an existing weapon into Glitch Crimson rarity while keeping its archetype & element. */
+export function corruptWeaponToGlitched(
+  weapon: Weapon,
+  forcedQuirk?: GlitchQuirkId
+): Weapon {
+  const next = cloneWeapon(weapon);
+  next.rarity = 'glitched';
+  if (next.element === null) {
+    next.element = WEAPON_ARCHETYPES[next.archetype].innateElement ?? pick(ELEMENT_IDS);
+  }
+  next.legendaryHook = null;
+  next.legendaryLabel = null;
+  next.name = `GLITCHED ${WEAPON_ARCHETYPES[next.archetype].shortName}`;
+  if (next.affixes.length < 2) {
+    const existingIds = new Set(next.affixes.map((a) => a.id));
+    const candidates = AFFIX_POOL.filter((a) => !existingIds.has(a.id));
+    while (next.affixes.length < 2 && candidates.length > 0) {
+      const idx = Math.floor(Math.random() * candidates.length);
+      const affixCfg = candidates.splice(idx, 1)[0];
+      const val = rollInt(affixCfg.minByRarity.glitched, affixCfg.maxByRarity.glitched);
+      if (val > 0) {
+        applyAffixToWeapon(next, affixCfg, val);
+        next.affixes.push({
+          id: affixCfg.id,
+          badge: affixCfg.badge,
+          label: affixCfg.formatLabel(val),
+          value: val,
+        });
+      }
+    }
+  }
+  const quirk = forcedQuirk ?? pick(GLITCH_QUIRK_IDS);
+  applyGlitchQuirkToWeapon(next, quirk);
+  next.damage = round1(next.damage * 1.15);
+  next.tagBadges = buildTagBadges(next);
+  next.salvageValue = Math.max(next.salvageValue, RARITY_TABLE.glitched.salvageScrap);
+  next.dps = computeWeaponDps(next);
+  return next;
+}
+
 /**
  * Generates a rolled RPG weapon across the active archetypes with rarity-scaled
- * stats, distinct affixes, Legendary archetype hooks, readable drop badges, and salvage scrap.
+ * stats, distinct affixes, Legendary archetype hooks or Glitched Quirks, readable drop badges, and salvage scrap.
  */
 export function generateWeapon(options?: GenerateWeaponOptions): Weapon {
   const depth = clampDepth(options?.depth ?? 1);
@@ -590,18 +772,21 @@ export function generateWeapon(options?: GenerateWeaponOptions): Weapon {
       ? Math.max(0, options.powerLevel)
       : Math.max(0, (depth - 1) * 0.2 + (sector - 1) * 1.8);
   const lootLuckBonus = options?.lootLuckBonus ?? 0;
-  const rarity =
+  const rarity: Rarity =
     options?.forcedRarity ??
-    rollRarity(
-      { depth, sector, source, lootLuck: lootLuckBonus, minRarity: options?.minRarity },
-      options?.lootGuard
-    );
+    (rollGlitchedWildcard(sector, source)
+      ? 'glitched'
+      : rollRarity(
+          { depth, sector, source, lootLuck: lootLuckBonus, minRarity: options?.minRarity },
+          options?.lootGuard
+        ));
   const pool = options?.allowedArchetypes ?? getActiveWeaponPool();
   const archetypeId = options?.forcedArchetype ?? pick(pool);
 
   const cfg = WEAPON_ARCHETYPES[archetypeId];
   const meta = RARITY_TABLE[rarity];
-  const rarityIdx = RARITY_ORDER.indexOf(rarity);
+  const isGlitched = rarity === 'glitched';
+  const rarityIdx = isGlitched ? 3 : RARITY_ORDER.indexOf(rarity);
 
   const level = Math.max(1, Math.round(powerLevel) + 1);
   const powerScale = 1 + powerLevel * 0.16;
@@ -617,8 +802,13 @@ export function generateWeapon(options?: GenerateWeaponOptions): Weapon {
 
   const model = pick(cfg.models);
   const prefix = pick(cfg.prefixes);
-  const generatedName =
-    rarity === 'legendary' ? cfg.legendaryName : rarityIdx >= 1 ? `${prefix} ${model}` : model;
+  const generatedName = isGlitched
+    ? `ERR//${cfg.shortName} ${Math.floor(10 + Math.random() * 89)}`
+    : rarity === 'legendary'
+      ? cfg.legendaryName
+      : rarityIdx >= 1
+        ? `${prefix} ${model}`
+        : model;
 
   const weapon: Weapon = {
     id: `w-${weaponUid++}`,
@@ -664,6 +854,11 @@ export function generateWeapon(options?: GenerateWeaponOptions): Weapon {
       label: affixCfg.formatLabel(val),
       value: val,
     });
+  }
+
+  if (isGlitched) {
+    const quirk = options?.forcedGlitchQuirk ?? pick(GLITCH_QUIRK_IDS);
+    applyGlitchQuirkToWeapon(weapon, quirk);
   }
 
   // Ensure Rail-Lance or high-pierce weapons always punch through shields
@@ -809,9 +1004,16 @@ function makeAugmentCard(aug: PassiveAugment): DraftOption {
     title: aug.title,
     subtitle: aug.description,
     rarity: aug.rarity,
-    badge: aug.rarity === 'legendary' ? 'LEGENDARY AUGMENT' : 'PASSIVE AUGMENT',
+    badge: aug.isGlitched
+      ? 'GLITCHED AUGMENT'
+      : aug.rarity === 'legendary'
+        ? 'LEGENDARY AUGMENT'
+        : aug.reactive
+          ? 'REACTIVE AUGMENT'
+          : 'PASSIVE AUGMENT',
     stats: [...aug.stats],
     augmentId: aug.id,
+    banishKey: `augment:${aug.id}`,
   };
 }
 
@@ -826,7 +1028,9 @@ function makeWeaponCard(weapon: Weapon, currentWeapon: Weapon): DraftOption {
   const dpsLine = `${weapon.dps} DPS (${sign}${delta} / ${sign}${deltaPct}%)`;
 
   const stats: string[] = [dpsLine];
-  if (weapon.legendaryLabel) {
+  if (weapon.glitchQuirkLabel) {
+    stats.push(weapon.glitchQuirkLabel);
+  } else if (weapon.legendaryLabel) {
     stats.push(weapon.legendaryLabel);
   }
   for (const affix of weapon.affixes) {
@@ -841,11 +1045,14 @@ function makeWeaponCard(weapon: Weapon, currentWeapon: Weapon): DraftOption {
     id: `draft-${draftUid++}`,
     kind: 'weapon',
     title: weapon.name,
-    subtitle: `${maker.name} · ${maker.traitName} · ${elemLabel}`,
+    subtitle: weapon.glitchQuirkName
+      ? `${maker.name} · ${weapon.glitchQuirkName} · ${elemLabel}`
+      : `${maker.name} · ${maker.traitName} · ${elemLabel}`,
     rarity: weapon.rarity,
     badge: `${RARITY_TABLE[weapon.rarity].label} ${weapon.shortName}`,
     stats,
     weapon,
+    banishKey: `weapon:${weapon.archetype}`,
   };
 }
 
@@ -868,11 +1075,15 @@ function pickWingmanOption(
 
   if (pickUpgrade) {
     const slot = pick(upgradeable);
-    return { option: makeWingmanCard(slot.id, slot), key: `wingman:${slot.id}` };
+    const option = makeWingmanCard(slot.id, slot);
+    option.banishKey = `wingman:${slot.id}`;
+    return { option, key: `wingman:${slot.id}` };
   }
 
   const recruitId = pick(recruitable);
-  return { option: makeWingmanCard(recruitId), key: `wingman:${recruitId}` };
+  const option = makeWingmanCard(recruitId);
+  option.banishKey = `wingman:${recruitId}`;
+  return { option, key: `wingman:${recruitId}` };
 }
 
 function pickDroneOption(
@@ -893,11 +1104,15 @@ function pickDroneOption(
 
   if (pickUpgrade) {
     const slot = pick(upgradeable);
-    return { option: makeDroneCard(slot.id, slot), key: `drone:${slot.id}` };
+    const option = makeDroneCard(slot.id, slot);
+    option.banishKey = `drone:${slot.id}`;
+    return { option, key: `drone:${slot.id}` };
   }
 
   const recruitId = pick(recruitable);
-  return { option: makeDroneCard(recruitId), key: `drone:${recruitId}` };
+  const option = makeDroneCard(recruitId);
+  option.banishKey = `drone:${recruitId}`;
+  return { option, key: `drone:${recruitId}` };
 }
 
 function pickAugmentOption(
@@ -930,19 +1145,26 @@ function pickAugmentOption(
   return { option: makeAugmentCard(chosen), key: `augment:${chosen.id}` };
 }
 
-function generateCuratedWeaponCard(ctx: SynthDraftContext): DraftOption {
+function generateCuratedWeaponCard(ctx: SynthDraftContext, excludedKeys?: Set<string>): DraftOption {
   const depth = clampDepth(ctx.depth ?? 1);
   const sector = Math.max(1, ctx.sector ?? 1);
   const band = getDepthBand(depth, sector);
   const source: DropSource = ctx.source ?? 'standard';
-  const otherArchetypes = getActiveWeaponPool().filter((a) => a !== ctx.currentWeapon.archetype);
-  const currentRarityIdx = RARITY_ORDER.indexOf(ctx.currentWeapon.rarity);
+  const activePool = getActiveWeaponPool().filter((a) => !excludedKeys?.has(`weapon:${a}`));
+  const poolToUse = activePool.length > 0 ? activePool : getActiveWeaponPool();
+  const otherArchetypes = poolToUse.filter((a) => a !== ctx.currentWeapon.archetype);
+  const currentRarityIdx =
+    ctx.currentWeapon.rarity === 'glitched'
+      ? 3
+      : RARITY_ORDER.indexOf(ctx.currentWeapon.rarity);
 
   // Prefer a fresh archetype (~80%) or push rarity higher on same archetype
   const pickDifferentArchetype = otherArchetypes.length > 0 && Math.random() < 0.8;
   const forcedArchetype = pickDifferentArchetype
     ? pick(otherArchetypes)
-    : ctx.currentWeapon.archetype;
+    : poolToUse.includes(ctx.currentWeapon.archetype)
+      ? ctx.currentWeapon.archetype
+      : pick(poolToUse);
 
   const baseFloor = getCuratedCardFloor(depth, sector);
   let minRarity: Rarity = baseFloor;
@@ -967,20 +1189,23 @@ function generateCuratedWeaponCard(ctx: SynthDraftContext): DraftOption {
 }
 
 /**
- * Generates exactly 3 distinct Synth-Terminal Draft cards (P1-5 / P2-1):
- * - Card 1: Wingman or Drone slot (strongly favors Lv.1→2 / Lv.2→3 OVERDRIVE upgrades or empty-slot recruits; falls back to Legendary Augment if all 4 slots are Lv.3).
- * - Card 2: Opposite-category Class Slot if available, OR Passive Augment (scaled by depth band).
- * - Card 3: Curated depth-scaled Weapon (with DPS delta readout) OR Passive Augment.
+ * Generates 3 (or 4 with Expanded Synth-Terminal / High-Roller Beacon) distinct Synth-Terminal Draft cards.
  */
 export function generateSynthTerminalDraft(ctx: SynthDraftContext): DraftOption[] {
   const depth = clampDepth(ctx.depth ?? 1);
   const sector = Math.max(1, ctx.sector ?? 1);
+  const targetCount = Math.max(3, Math.min(4, Math.round(ctx.cardCount ?? 3)));
   const preferHighTier = getDepthBand(depth, sector) !== 'act1_early';
   const cards: DraftOption[] = [];
   const usedKeys = new Set<string>();
   if (ctx.ownedAugmentIds) {
     for (const id of ctx.ownedAugmentIds) {
       usedKeys.add(`augment:${id}`);
+    }
+  }
+  if (ctx.banishedKeys) {
+    for (const key of ctx.banishedKeys) {
+      usedKeys.add(key);
     }
   }
 
@@ -999,7 +1224,6 @@ export function generateSynthTerminalDraft(ctx: SynthDraftContext): DraftOption[
 
   let card1Category: 'wingman' | 'drone' | null = null;
   if (wingmanAvailable && droneAvailable) {
-    // Slightly lean toward whichever category has fewer total slots so early builds round out
     if (ctx.wingmen.length < ctx.drones.length) {
       card1Category = Math.random() < 0.65 ? 'wingman' : 'drone';
     } else if (ctx.drones.length < ctx.wingmen.length) {
@@ -1018,7 +1242,6 @@ export function generateSynthTerminalDraft(ctx: SynthDraftContext): DraftOption[
   } else if (card1Category === 'drone') {
     pushEntry(pickDroneOption(ctx.drones, usedKeys));
   } else {
-    // All 4 slots are Lv.3 OVERDRIVE -> offer a Legendary Passive Augment
     pushEntry(pickAugmentOption(usedKeys, true, true));
   }
 
@@ -1055,32 +1278,71 @@ export function generateSynthTerminalDraft(ctx: SynthDraftContext): DraftOption[
   const offerCuratedWeapon = card2WasAugment || Math.random() < 0.76;
 
   if (offerCuratedWeapon) {
-    const weaponCard = generateCuratedWeaponCard(ctx);
+    const weaponCard = generateCuratedWeaponCard(ctx, usedKeys);
     usedKeys.add(`weapon:${weaponCard.weapon?.id ?? weaponCard.id}`);
     cards.push(weaponCard);
   } else {
     const augEntry = pickAugmentOption(usedKeys, preferHighTier, false);
     if (!pushEntry(augEntry)) {
-      const weaponCard = generateCuratedWeaponCard(ctx);
+      const weaponCard = generateCuratedWeaponCard(ctx, usedKeys);
       cards.push(weaponCard);
     }
   }
 
-  // Safety guarantee: always return exactly 3 distinct cards
-  while (cards.length < 3) {
+  // --- Card 4 (optional): Extra Augment / Class / Weapon card ---
+  while (cards.length < targetCount) {
+    const roll = Math.random();
+    if (roll < 0.5) {
+      const augEntry = pickAugmentOption(usedKeys, preferHighTier, false);
+      if (pushEntry(augEntry)) continue;
+    } else if (roll < 0.78) {
+      const slotEntry =
+        pickWingmanOption(ctx.wingmen, usedKeys) ?? pickDroneOption(ctx.drones, usedKeys);
+      if (pushEntry(slotEntry)) continue;
+    }
     const fallbackAug = pickAugmentOption(usedKeys, false, false);
     if (pushEntry(fallbackAug)) continue;
-    const fallbackWeapon = generateCuratedWeaponCard(ctx);
+    const fallbackWeapon = generateCuratedWeaponCard(ctx, usedKeys);
     cards.push(fallbackWeapon);
   }
 
-  return cards.slice(0, 3);
+  return cards.slice(0, targetCount);
 }
 
-/** Picks distinct Boss Relic choices, prioritizing unowned relics (P2-3). */
+/** Generates a single distinct replacement DraftOption after Banishing one card. */
+export function generateReplacementDraftOption(
+  ctx: SynthDraftContext,
+  existingCards: DraftOption[],
+  banishedKeys: string[]
+): DraftOption {
+  const depth = clampDepth(ctx.depth ?? 1);
+  const sector = Math.max(1, ctx.sector ?? 1);
+  const preferHighTier = getDepthBand(depth, sector) !== 'act1_early';
+  const usedKeys = new Set<string>(banishedKeys);
+  if (ctx.ownedAugmentIds) {
+    for (const id of ctx.ownedAugmentIds) usedKeys.add(`augment:${id}`);
+  }
+  for (const c of existingCards) {
+    if (c.banishKey) usedKeys.add(c.banishKey);
+    if (c.augmentId) usedKeys.add(`augment:${c.augmentId}`);
+    if (c.wingmanId) usedKeys.add(`wingman:${c.wingmanId}`);
+    if (c.droneId) usedKeys.add(`drone:${c.droneId}`);
+  }
+
+  const aug = pickAugmentOption(usedKeys, preferHighTier, false);
+  if (aug && Math.random() < 0.55) return aug.option;
+  const slot = pickWingmanOption(ctx.wingmen, usedKeys) ?? pickDroneOption(ctx.drones, usedKeys);
+  if (slot && Math.random() < 0.65) return slot.option;
+  if (aug) return aug.option;
+  return generateCuratedWeaponCard(ctx, usedKeys);
+}
+
+/** Picks distinct Boss Relic choices from the unlocked Boss Relic pool (P2-3 / P3-5). */
 export function pickBossRelicChoices(ownedRelicIds: string[], count = 3): BossRelic[] {
-  const unowned = BOSS_RELICS.filter((r) => !ownedRelicIds.includes(r.id));
-  const pool = [...(unowned.length >= count ? unowned : BOSS_RELICS)];
+  const unlocked = getActiveBossRelicPool();
+  const basePool = unlocked.length >= count ? unlocked : BOSS_RELICS;
+  const unowned = basePool.filter((r) => !ownedRelicIds.includes(r.id));
+  const pool = [...(unowned.length >= count ? unowned : basePool)];
   const chosen: BossRelic[] = [];
   while (chosen.length < count && pool.length > 0) {
     const idx = Math.floor(Math.random() * pool.length);
@@ -1094,7 +1356,8 @@ export function pickBossRelicChoices(ownedRelicIds: string[], count = 3): BossRe
 export function rerollWeaponAffixes(weapon: Weapon): Weapon {
   const cfg = WEAPON_ARCHETYPES[weapon.archetype];
   const meta = RARITY_TABLE[weapon.rarity];
-  const rarityIdx = RARITY_ORDER.indexOf(weapon.rarity);
+  const isGlitched = weapon.rarity === 'glitched';
+  const rarityIdx = isGlitched ? 3 : RARITY_ORDER.indexOf(weapon.rarity);
   const powerLevel = Math.max(0, weapon.level - 1);
   const powerScale = 1 + powerLevel * 0.16;
   const element = weapon.element ?? null;
@@ -1139,6 +1402,9 @@ export function rerollWeaponAffixes(weapon: Weapon): Weapon {
       value: val,
     });
   }
+  if (isGlitched && weapon.glitchQuirk) {
+    applyGlitchQuirkToWeapon(next, weapon.glitchQuirk);
+  }
   if (next.pierce >= 2 || next.archetype === 'volt_rail_lance') {
     next.piercesShields = true;
   }
@@ -1149,11 +1415,17 @@ export function rerollWeaponAffixes(weapon: Weapon): Weapon {
 }
 
 /**
- * Upgrades a weapon's rarity by +1 tier (capped at Legendary), re-rolling stats/affixes/hook
- * while preserving manufacturer and any existing element (or allowing a new element roll if kinetic)
- * and guaranteeing DPS never regresses below the previous weapon.
+ * Upgrades a weapon's rarity by +1 tier (capped at Legendary; Glitched levels +1 +15% DMG),
+ * preserving manufacturer and any existing element and guaranteeing DPS never regresses.
  */
 export function upgradeWeaponRarity(weapon: Weapon): Weapon {
+  if (weapon.rarity === 'glitched' || weapon.rarity === 'legendary') {
+    const tuned = cloneWeapon(weapon);
+    tuned.level += 1;
+    tuned.damage = round1(tuned.damage * 1.15);
+    tuned.dps = computeWeaponDps(tuned);
+    return tuned;
+  }
   const nextRarity = bumpRarity(weapon.rarity, 1);
   if (nextRarity === weapon.rarity) {
     const tuned = cloneWeapon(weapon);
