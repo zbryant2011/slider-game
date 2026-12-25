@@ -6,15 +6,15 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#161311" />
+    <meta name="theme-color" content="#080614" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Loot Lane" />
     <meta
       name="description"
-      content="Loot Lane: an arcade highway slider shooter with RPG loot tiers, random weapon affixes, and tactical upgrade gates."
+      content="Loot Lane: Borderlands Sci-Fi x Synthwave Outrun 1-thumb slider looter-shooter with hybrid squads, 4 class slots, and >100% Overcrits."
     />
-    <title>Loot Lane — Tactical Slider Looter-Shooter</title>
+    <title>Loot Lane — Synthwave Slider Looter-Shooter</title>
     <link rel="manifest" href="./manifest.json" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
     <link rel="apple-touch-icon" href="./icons/icon-192.png" />
@@ -26,103 +26,306 @@
 
         <!-- Top Tactical HUD -->
         <header class="hud-top hidden" id="hud-top">
-          <div class="hud-pill hud-wave">
-            <span class="hud-label">WAVE</span>
-            <span class="hud-val" id="hud-wave-val">1</span>
-          </div>
-          <div class="hud-progress-wrap">
-            <div class="hud-progress-meta">
-              <span id="hud-phase-label">HIGHWAY ASSAULT</span>
-              <span id="hud-score-val">0</span>
+          <div class="hud-top-row">
+            <div class="hud-progress-wrap" id="hud-progress-wrap">
+              <div class="hud-progress-meta">
+                <span class="hud-phase-label" id="hud-phase-label">BEAT 1 · NEON ON-RAMP</span>
+                <span class="hud-timer" id="hud-timer-val">00:00</span>
+              </div>
+              <div class="hud-progress-track">
+                <div class="hud-progress-fill" id="hud-progress-fill"></div>
+              </div>
             </div>
-            <div class="hud-progress-track">
-              <div class="hud-progress-fill" id="hud-progress-fill"></div>
+
+            <div class="hud-scrap-pill" title="Run Scrap">
+              <span class="scrap-icon" aria-hidden="true">⚙</span>
+              <span class="scrap-val" id="hud-scrap-val">0</span>
+            </div>
+
+            <div class="hud-actions">
+              <button
+                id="btn-mute"
+                class="icon-btn"
+                type="button"
+                aria-label="Toggle sound"
+                title="Toggle Sound"
+              >
+                🔊
+              </button>
+              <button
+                id="btn-debug"
+                class="icon-btn dev-btn"
+                type="button"
+                aria-label="Toggle playtest panel"
+                title="Playtest Panel (F9 / `)"
+              >
+                DEV
+              </button>
+              <button
+                id="btn-pause"
+                class="icon-btn"
+                type="button"
+                aria-label="Pause game"
+                title="Pause"
+              >
+                ❚❚
+              </button>
             </div>
           </div>
-          <div class="hud-actions">
-            <button id="btn-mute" class="icon-btn" type="button" aria-label="Toggle sound" title="Toggle Sound">
-              🔊
-            </button>
-            <button id="btn-pause" class="icon-btn" type="button" aria-label="Pause game" title="Pause">
-              ❚❚
-            </button>
+
+          <!-- Dual Hero Shield + Hero HP Bar -->
+          <div class="hud-vitals-row">
+            <div class="vital-bar vital-shield">
+              <span class="vital-tag">SHD</span>
+              <div class="vital-track">
+                <div class="vital-fill vital-fill-shield" id="hud-shield-fill"></div>
+              </div>
+              <span class="vital-num" id="hud-shield-val">60/60</span>
+            </div>
+            <div class="vital-bar vital-hp">
+              <span class="vital-tag">HP</span>
+              <div class="vital-track">
+                <div class="vital-fill vital-fill-hp" id="hud-hp-fill"></div>
+              </div>
+              <span class="vital-num" id="hud-hp-val">100/100</span>
+            </div>
           </div>
         </header>
 
-        <!-- Compact Bottom Equipped Weapon & Squad Strip -->
+        <!-- Bottom HUD: 4 Class Slots Strip + Equipped Weapon Badge + Trooper Pack Chip -->
         <footer class="hud-bottom hidden" id="hud-bottom">
-          <div class="weapon-badge" id="weapon-badge" data-rarity="common">
-            <div class="weapon-rarity-bar" id="weapon-rarity-bar"></div>
-            <div class="weapon-info">
-              <div class="weapon-top-row">
-                <span class="weapon-name" id="weapon-name">Rusty Pulse Carbine</span>
-                <span class="weapon-dps" id="weapon-dps">28 DPS</span>
-              </div>
-              <div class="weapon-sub-row">
-                <span class="weapon-tier" id="weapon-tier">COMMON</span>
-                <span class="weapon-affix" id="weapon-affix">Standard Issue</span>
-              </div>
+          <div class="class-slots-strip" id="class-slots-strip" aria-label="Active Wingmen and Orbital Drones">
+            <div class="class-slot is-empty" id="slot-wingman-0">
+              <span class="slot-kind">WM-L</span>
+              <span class="slot-name">EMPTY</span>
+            </div>
+            <div class="class-slot is-empty" id="slot-wingman-1">
+              <span class="slot-kind">WM-R</span>
+              <span class="slot-name">EMPTY</span>
+            </div>
+            <div class="class-slot is-empty" id="slot-drone-0">
+              <span class="slot-kind">DRN-1</span>
+              <span class="slot-name">EMPTY</span>
+            </div>
+            <div class="class-slot is-empty" id="slot-drone-1">
+              <span class="slot-kind">DRN-2</span>
+              <span class="slot-name">EMPTY</span>
             </div>
           </div>
-          <div class="squad-chip" id="squad-chip">
-            <span class="squad-chip-label">SQUAD</span>
-            <span class="squad-chip-val" id="squad-val">1</span>
+
+          <div class="hud-bottom-main">
+            <div class="weapon-badge" id="weapon-badge" data-rarity="common">
+              <div class="weapon-rarity-bar" id="weapon-rarity-bar"></div>
+              <div class="weapon-info">
+                <div class="weapon-top-row">
+                  <span class="weapon-name" id="weapon-name">Pulse Repeater</span>
+                  <div class="weapon-metrics">
+                    <span class="weapon-dps" id="weapon-dps">113 DPS</span>
+                    <span class="weapon-crit" id="weapon-crit">16% CRIT</span>
+                  </div>
+                </div>
+                <div class="weapon-sub-row">
+                  <span class="weapon-tier" id="weapon-tier">COMMON</span>
+                  <div class="weapon-affixes" id="weapon-affixes">
+                    <span class="affix-chip">STD ISSUE</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="squad-chip" id="squad-chip">
+              <div class="squad-chip-top">
+                <span class="squad-chip-label">PACK</span>
+                <span class="veteran-badge hidden" id="veteran-badge">★0</span>
+              </div>
+              <span class="squad-chip-val" id="squad-val">x2</span>
+            </div>
           </div>
         </footer>
 
         <!-- Floating Loot Notification Toast -->
         <div class="loot-toast hidden" id="loot-toast"></div>
 
+        <!-- Toggleable Playtest Tuning & Debug Drawer (P1-7) -->
+        <aside class="debug-panel hidden" id="debug-panel" aria-label="Playtest Tuning Panel">
+          <div class="debug-header">
+            <span class="debug-title">PLAYTEST TUNING // DEV</span>
+            <button id="btn-debug-close" class="debug-close-btn" type="button" aria-label="Close playtest panel">
+              ✕
+            </button>
+          </div>
+
+          <div class="debug-body">
+            <div class="debug-section">
+              <div class="debug-section-label">SPAWN &amp; EQUIP WEAPON</div>
+              <div class="debug-rarity-bar" id="debug-rarity-bar" role="radiogroup" aria-label="Weapon rarity">
+                <button type="button" class="rarity-pill" data-rarity="common">COM</button>
+                <button type="button" class="rarity-pill" data-rarity="uncommon">UNC</button>
+                <button type="button" class="rarity-pill is-active" data-rarity="rare">RARE</button>
+                <button type="button" class="rarity-pill" data-rarity="epic">EPIC</button>
+                <button type="button" class="rarity-pill" data-rarity="legendary">LEG</button>
+              </div>
+              <div class="debug-btn-grid debug-grid-2">
+                <button type="button" class="debug-btn" data-spawn-weapon="pulse_repeater">Pulse</button>
+                <button type="button" class="debug-btn" data-spawn-weapon="prism_scattergun">Scatter</button>
+                <button type="button" class="debug-btn" data-spawn-weapon="volt_rail_lance">Rail-Lance</button>
+                <button type="button" class="debug-btn" data-spawn-weapon="gyro_rocket_pod">Rocket Pod</button>
+              </div>
+            </div>
+
+            <div class="debug-section">
+              <div class="debug-section-label">ENCOUNTER &amp; DRAFT TRIGGERS</div>
+              <div class="debug-btn-grid debug-grid-3">
+                <button type="button" class="debug-btn debug-btn-cyan" id="btn-dbg-draft">Synth Draft</button>
+                <button type="button" class="debug-btn debug-btn-orange" id="btn-dbg-speeder">Loot-Speeder</button>
+                <button type="button" class="debug-btn debug-btn-magenta" id="btn-dbg-boss">Jump Boss</button>
+              </div>
+            </div>
+
+            <div class="debug-section">
+              <div class="debug-section-label">TROOPER PACK</div>
+              <div class="debug-btn-grid debug-grid-3">
+                <button type="button" class="debug-btn" id="btn-dbg-troop-5">+5 Troopers</button>
+                <button type="button" class="debug-btn" id="btn-dbg-troop-15">+15 Troopers</button>
+                <button type="button" class="debug-btn debug-btn-cyan" id="btn-dbg-troop-x2">x2 Troopers</button>
+              </div>
+            </div>
+
+            <div class="debug-section">
+              <div class="debug-section-label">LIVE BALANCE CONFIG</div>
+
+              <label class="debug-slider-row">
+                <div class="debug-slider-meta">
+                  <span>Condensation Ratio</span>
+                  <strong id="dbg-val-condensation">10</strong>
+                </div>
+                <input
+                  type="range"
+                  id="dbg-slider-condensation"
+                  min="5"
+                  max="20"
+                  step="1"
+                  value="10"
+                />
+              </label>
+
+              <label class="debug-slider-row">
+                <div class="debug-slider-meta">
+                  <span>Trooper Soft Cap</span>
+                  <strong id="dbg-val-softcap">40</strong>
+                </div>
+                <input
+                  type="range"
+                  id="dbg-slider-softcap"
+                  min="10"
+                  max="80"
+                  step="2"
+                  value="40"
+                />
+              </label>
+
+              <label class="debug-slider-row">
+                <div class="debug-slider-meta">
+                  <span>Formation Spread</span>
+                  <strong id="dbg-val-spread">1.00x</strong>
+                </div>
+                <input
+                  type="range"
+                  id="dbg-slider-spread"
+                  min="0.6"
+                  max="1.6"
+                  step="0.05"
+                  value="1.0"
+                />
+              </label>
+
+              <label class="debug-slider-row">
+                <div class="debug-slider-meta">
+                  <span>Trooper Damage Mult</span>
+                  <strong id="dbg-val-dmgmult">0.34x</strong>
+                </div>
+                <input
+                  type="range"
+                  id="dbg-slider-dmgmult"
+                  min="0.15"
+                  max="0.8"
+                  step="0.02"
+                  value="0.34"
+                />
+              </label>
+
+              <label class="debug-check-row">
+                <input type="checkbox" id="dbg-check-aggregate" checked />
+                <span>Aggregate Trooper Dmg Numbers</span>
+              </label>
+
+              <button type="button" class="debug-reset-btn" id="btn-dbg-reset">
+                Reset Defaults
+              </button>
+            </div>
+          </div>
+        </aside>
+
         <!-- Title / Start Overlay -->
         <section class="overlay" id="overlay-start">
           <div class="overlay-card start-card">
             <div class="brand-emblem">
-              <span class="emblem-tag">HIGHWAY 09 // NO MICROTRANSACTIONS</span>
-              <h1>LOOT LANE</h1>
-              <p class="subtitle">Slide. Shoot Gates. Crack Crates. Roll Legendaries.</p>
+              <span class="emblem-tag">LOOT LANE // PHASE 1 VERTICAL SLICE</span>
+              <h1 class="brand-title">LOOT LANE</h1>
+              <p class="subtitle">Synthwave Outrun Tactical Slider Looter-Shooter</p>
             </div>
 
             <div class="how-to-grid">
               <div class="how-item">
-                <span class="how-icon">👆</span>
-                <div>
-                  <strong>Slide to Steer</strong>
-                  <span>Drag anywhere left or right. Squad auto-fires ahead.</span>
-                </div>
-              </div>
-              <div class="how-item">
                 <span class="how-icon">⚡</span>
                 <div>
-                  <strong>Shoot Gates to Flip</strong>
-                  <span>Pump red gates green, or choose between upgrades &amp; enemies.</span>
+                  <strong>1-Thumb Slide &amp; DPS Triage</strong>
+                  <span>Drag left/right to aim auto-fire. Flip red gates green, crack vaults, and dodge telegraphs.</span>
                 </div>
               </div>
               <div class="how-item">
-                <span class="how-icon">📦</span>
+                <span class="how-icon">🛰</span>
                 <div>
-                  <strong>Crack Crates for Loot</strong>
-                  <span>Roll weapons across 5 RPG tiers with random affixes &amp; crits.</span>
+                  <strong>Hybrid Squad + 4 Class Slots</strong>
+                  <span>Stack Troopers (10 condense into ★ Veterans) alongside 2 Wingmen &amp; 2 Orbital Drones.</span>
+                </div>
+              </div>
+              <div class="how-item">
+                <span class="how-icon">💥</span>
+                <div>
+                  <strong>4 Sci-Fi Weapons &amp; Overcrits</strong>
+                  <span>Pulse, Scatter, Shield-Piercing Rail-Lance &amp; Rockets across 5 RPG tiers and &gt;100% Overcrits.</span>
                 </div>
               </div>
             </div>
 
             <div class="best-strip" id="start-best-strip">
-              <span>BEST WAVE <strong id="best-wave-val">0</strong></span>
-              <span>HIGH SCORE <strong id="best-score-val">0</strong></span>
+              <div class="best-cell">
+                <span>BEST SCRAP</span>
+                <strong id="best-scrap-val">0</strong>
+              </div>
+              <div class="best-cell">
+                <span>BEST CRIT</span>
+                <strong id="best-crit-val">0</strong>
+              </div>
+              <div class="best-cell">
+                <span>CLEARS</span>
+                <strong id="best-clears-val">0</strong>
+              </div>
             </div>
 
             <button id="btn-start" class="primary-btn" type="button">
-              DEPLOY SQUAD
+              LAUNCH RUN
             </button>
           </div>
         </section>
 
-        <!-- Boss Loot Cache Draft Overlay (Pick 1 of 3 RPG Drops) -->
+        <!-- Synth-Terminal 3-Card Draft Overlay (P1-5) -->
         <section class="overlay hidden" id="overlay-draft">
           <div class="overlay-card draft-card">
-            <span class="draft-kicker" id="draft-kicker">BOSS DEFEATED // WAVE 1 CLEAR</span>
-            <h2>CHOOSE LOOT CACHE</h2>
-            <p class="draft-sub">Pick 1 upgrade to carry into the next wave</p>
+            <span class="draft-kicker" id="draft-kicker">VAULT CRATE CRACKED // SYNTH-TERMINAL</span>
+            <h2>SYNTH-TERMINAL</h2>
+            <p class="draft-sub">Select 1 module to deploy — run resumes immediately</p>
             <div class="draft-choices" id="draft-choices"></div>
           </div>
         </section>
@@ -130,23 +333,31 @@
         <!-- Pause Overlay -->
         <section class="overlay hidden" id="overlay-pause">
           <div class="overlay-card compact-card">
+            <span class="emblem-tag">SIGNAL PAUSED</span>
             <h2>PAUSED</h2>
             <div class="pause-stats" id="pause-stats"></div>
             <div class="btn-stack">
               <button id="btn-resume" class="primary-btn" type="button">RESUME RUN</button>
-              <button id="btn-restart-pause" class="secondary-btn" type="button">RESTART</button>
+              <button id="btn-restart-pause" class="secondary-btn" type="button">RESTART RUN</button>
             </div>
           </div>
         </section>
 
-        <!-- Game Over Overlay -->
-        <section class="overlay hidden" id="overlay-gameover">
-          <div class="overlay-card gameover-card">
-            <span class="gameover-kicker">SQUAD OVERRUN</span>
-            <h2>RUN COMPLETE</h2>
-            <div class="stats-grid" id="gameover-stats"></div>
-            <div class="final-weapon-box" id="gameover-weapon"></div>
-            <button id="btn-retry" class="primary-btn" type="button">DROP BACK IN</button>
+        <!-- End-of-Run Summary Overlay (Victory & Defeat, P1-7) -->
+        <section class="overlay hidden" id="overlay-summary">
+          <div class="overlay-card summary-card" id="summary-card">
+            <div class="summary-header">
+              <span class="summary-kicker" id="summary-kicker">SIGNAL LOST // RUN OVER</span>
+              <h2 id="summary-title">RUN OVER</h2>
+            </div>
+
+            <div class="stats-grid" id="summary-stats"></div>
+
+            <div class="final-weapon-box" id="summary-weapon"></div>
+
+            <div class="summary-squad-box" id="summary-squad"></div>
+
+            <button id="btn-retry" class="primary-btn" type="button">RUN AGAIN</button>
           </div>
         </section>
       </div>

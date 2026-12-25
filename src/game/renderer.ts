@@ -1,0 +1,3471 @@
+import {
+  PLAYER_Y,
+  ROAD_CENTER,
+  ROAD_LEFT,
+  ROAD_RIGHT,
+  ROAD_W,
+  WORLD_H,
+  WORLD_W,
+} from './config/balance';
+import { DRONE_CONFIGS, WINGMAN_CONFIGS } from './config/classes';
+import { ENEMY_CONFIGS } from './config/encounters';
+import { RARITY_TABLE, WEAPON_ARCHETYPES } from './config/weapons';
+import type {
+  BossPart,
+  Bullet,
+  DamageNumber,
+  DroneSlot,
+  EffectRing,
+  Enemy,
+  ExplosiveBarrel,
+  FlipGate,
+  GateKind,
+  LaserZap,
+  LootCrate,
+  LootDrop,
+  Particle,
+  RenderState,
+  SectorBoss,
+  ShieldBarrier,
+  SniperBeam,
+  SquadDisplayUnit,
+  WeaponArchetypeId,
+  WingmanSlot,
+} from './types';
+
+const FONT_DISPLAY = '"Chakra Petch", system-ui, sans-serif';
+const FONT_MONO = '"JetBrains Mono", ui-monospace, monospace';
+const INK_DARK = '#070512';
+const SLIDER_Y = 662;
+const DEFENSE_LINE_Y = PLAYER_Y + 34;
+
+export class SynthwaveRenderer {
+  public render(ctx: CanvasRenderingContext2D, cw: number, ch: number, state: RenderState): void {
+    if (cw <= 0 || ch <= 0) return;
+
+    ctx.save();
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.scale(cw / WORLD_W, ch / WORLD_H);
+
+    // World space pass (with camera shake)
+    ctx.save();
+    ctx.translate(state.shakeOffsetX, state.shakeOffsetY);
+
+    this.drawBackdrop(ctx, state);
+    this.drawLaneTelegraphs(ctx, state);
+    this.drawGatesAndForks(ctx, state);
+    this.drawBarriers(ctx, state);
+    this.drawBarrels(ctx, state);
+    this.drawCrates(ctx, state);
+    this.drawDrops(ctx, state);
+    this.drawEnemies(ctx, state);
+    if (state.boss) {
+      this.drawBoss(ctx, state.boss, state.time);
+    }
+    this.drawSquad(ctx, state);
+    this.drawBullets(ctx, state.bullets, state.time);
+    this.drawActiveBeams(ctx, state);
+    this.drawEffects(ctx, state.rings, state.zaps, state.particles);
+    this.drawDamageNumbers(ctx, state.dmgNumbers);
+
+    ctx.restore();
+
+    // Screen-space UI/feedback pass (unshaken)
+    this.drawOverlays(ctx, state);
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 1. SYNTHWAVE SKYWAY BACKDROP (P1-1)
+  // =========================================================================
+
+  private drawBackdrop(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    const pad = 16;
+
+    // Deep midnight indigo -> twilight violet outer space backdrop
+    const bgGrad = ctx.createLinearGradient(0, -pad, 0, WORLD_H + pad);
+    bgGrad.addColorStop(0, '#09071a');
+    bgGrad.addColorStop(0.28, '#100926');
+    bgGrad.addColorStop(0.75, '#150b2e');
+    bgGrad.addColorStop(1, '#0c061d');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(-pad, -pad, WORLD_W + pad * 2, WORLD_H + pad * 2);
+
+    // Subtle dark retrowave sunset horizon glow band (y: 0..95), kept low-contrast
+    const pulse = 0.88 + 0.12 * Math.sin(state.horizonPulse * 1.4 + state.time * 1.1);
+    const horizonGrad = ctx.createLinearGradient(0, 0, 0, 96);
+    horizonGrad.addColorStop(0, `rgba(255, 43, 214, ${0.14 * pulse})`);
+    horizonGrad.addColorStop(0.45, `rgba(124, 58, 237, ${0.15 * pulse})`);
+    horizonGrad.addColorStop(0.85, `rgba(255, 123, 0, ${0.07 * pulse})`);
+    horizonGrad.addColorStop(1, 'rgba(9, 7, 26, 0)');
+    ctx.fillStyle = horizonGrad;
+    ctx.fillRect(-pad, 0, WORLD_W + pad * 2, 96);
+
+    // Low-contrast sliced retrowave sun & distant synth mountain silhouette
+    this.drawHorizonSunAndMountains(ctx, pulse);
+
+    // Flank scrolling perspective neon grids (0..ROAD_LEFT and ROAD_RIGHT..WORLD_W)
+    this.drawFlankGrids(ctx, state.roadScroll);
+
+    // Dark carbon-indigo highway deck (ROAD_LEFT..ROAD_RIGHT)
+    const deckGrad = ctx.createLinearGradient(0, 0, 0, WORLD_H);
+    deckGrad.addColorStop(0, '#0c091e');
+    deckGrad.addColorStop(0.18, '#100c26');
+    deckGrad.addColorStop(0.85, '#0d0a20');
+    deckGrad.addColorStop(1, '#080615');
+    ctx.fillStyle = deckGrad;
+    ctx.fillRect(ROAD_LEFT, -pad, ROAD_W, WORLD_H + pad * 2);
+
+    // Faint perspective lane grid lines on road deck
+    ctx.save();
+    ctx.strokeStyle = 'rgba(139, 92, 246, 0.09)';
+    ctx.lineWidth = 1;
+    const subLane1 = ROAD_LEFT + ROAD_W * 0.25;
+    const subLane3 = ROAD_LEFT + ROAD_W * 0.75;
+    ctx.beginPath();
+    ctx.moveTo(subLane1, 0);
+    ctx.lineTo(subLane1, WORLD_H);
+    ctx.moveTo(subLane3, 0);
+    ctx.lineTo(subLane3, WORLD_H);
+    ctx.stroke();
+
+    // Subtle horizontal road deck seams
+    const seamStep = 64;
+    const seamOffset = ((state.roadScroll % seamStep) + seamStep) % seamStep;
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.06)';
+    ctx.beginPath();
+    for (let y = seamOffset - seamStep; y < WORLD_H + seamStep; y += seamStep) {
+      ctx.moveTo(ROAD_LEFT + 2, y);
+      ctx.lineTo(ROAD_RIGHT - 2, y);
+    }
+    ctx.stroke();
+
+    // Scrolling speed chevrons in left & right lanes
+    const chevStep = 128;
+    const chevOffset = ((state.roadScroll % chevStep) + chevStep) % chevStep;
+    const leftCenter = ROAD_LEFT + ROAD_W * 0.25;
+    const rightCenter = ROAD_LEFT + ROAD_W * 0.75;
+    ctx.strokeStyle = 'rgba(0, 240, 255, 0.065)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let y = chevOffset - chevStep; y < WORLD_H + chevStep; y += chevStep) {
+      ctx.moveTo(leftCenter - 26, y - 10);
+      ctx.lineTo(leftCenter, y + 6);
+      ctx.lineTo(leftCenter + 26, y - 10);
+
+      ctx.moveTo(rightCenter - 26, y - 10);
+      ctx.lineTo(rightCenter, y + 6);
+      ctx.lineTo(rightCenter + 26, y - 10);
+    }
+    ctx.stroke();
+
+    // Crisp dashed center divider line
+    ctx.strokeStyle = 'rgba(244, 114, 182, 0.34)';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([18, 22]);
+    ctx.lineDashOffset = -(state.roadScroll % 40);
+    ctx.beginPath();
+    ctx.moveTo(ROAD_CENTER, 0);
+    ctx.lineTo(ROAD_CENTER, WORLD_H);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Glowing cyan/magenta highway guardrails + animated neon pylons
+    this.drawGuardrails(ctx, state.roadScroll, state.time);
+
+    // Subtle neon defense / danger line near PLAYER_Y + 34
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 46, 99, 0.26)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([8, 8]);
+    ctx.beginPath();
+    ctx.moveTo(ROAD_LEFT + 6, DEFENSE_LINE_Y);
+    ctx.lineTo(ROAD_RIGHT - 6, DEFENSE_LINE_Y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = 'rgba(255, 46, 99, 0.32)';
+    ctx.font = `700 8px ${FONT_MONO}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText('DEFENSE LINE', ROAD_LEFT + 8, DEFENSE_LINE_Y - 3);
+    ctx.textAlign = 'right';
+    ctx.fillText('DEFENSE LINE', ROAD_RIGHT - 8, DEFENSE_LINE_Y - 3);
+    ctx.restore();
+
+    // Tactile neon thumb slider rail near y = 700
+    this.drawThumbSlider(ctx, state.playerX, state.dragging, state.time);
+  }
+
+  private drawHorizonSunAndMountains(ctx: CanvasRenderingContext2D, pulse: number): void {
+    ctx.save();
+    const sunX = ROAD_CENTER;
+    const sunY = 52;
+    const sunR = 38;
+
+    // Subtle sun glow halo
+    const halo = ctx.createRadialGradient(sunX, sunY, 6, sunX, sunY, sunR * 2.1);
+    halo.addColorStop(0, `rgba(255, 100, 180, ${0.18 * pulse})`);
+    halo.addColorStop(0.5, `rgba(168, 85, 247, ${0.1 * pulse})`);
+    halo.addColorStop(1, 'rgba(9, 7, 26, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, sunR * 2.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sliced outrun sun disc
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
+    ctx.clip();
+
+    const sunGrad = ctx.createLinearGradient(sunX, sunY - sunR, sunX, sunY + sunR);
+    sunGrad.addColorStop(0, `rgba(251, 191, 36, ${0.22 * pulse})`);
+    sunGrad.addColorStop(0.55, `rgba(255, 43, 214, ${0.2 * pulse})`);
+    sunGrad.addColorStop(1, `rgba(124, 58, 237, ${0.14 * pulse})`);
+    ctx.fillStyle = sunGrad;
+    ctx.fillRect(sunX - sunR, sunY - sunR, sunR * 2, sunR * 2);
+
+    // Horizontal scanline cutouts in lower half of sun
+    ctx.fillStyle = '#0c0820';
+    for (let i = 0; i < 5; i++) {
+      const sliceY = sunY + 4 + i * 7;
+      const sliceH = 1.5 + i * 0.7;
+      ctx.fillRect(sunX - sunR, sliceY, sunR * 2, sliceH);
+    }
+    ctx.restore();
+
+    // Muted geometric horizon ridge silhouette (y: 66..95)
+    ctx.fillStyle = 'rgba(13, 8, 32, 0.78)';
+    ctx.beginPath();
+    ctx.moveTo(-10, 96);
+    ctx.lineTo(-10, 74);
+    ctx.lineTo(42, 60);
+    ctx.lineTo(86, 78);
+    ctx.lineTo(138, 66);
+    ctx.lineTo(188, 82);
+    ctx.lineTo(234, 82);
+    ctx.lineTo(285, 64);
+    ctx.lineTo(334, 79);
+    ctx.lineTo(382, 58);
+    ctx.lineTo(WORLD_W + 10, 76);
+    ctx.lineTo(WORLD_W + 10, 96);
+    ctx.closePath();
+    ctx.fill();
+
+    // Faint horizon magenta neon line
+    ctx.strokeStyle = 'rgba(255, 43, 214, 0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, 95);
+    ctx.lineTo(WORLD_W, 95);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  private drawFlankGrids(ctx: CanvasRenderingContext2D, roadScroll: number): void {
+    ctx.save();
+    const step = 44;
+    const offset = ((roadScroll % step) + step) % step;
+
+    // Left flank (0..ROAD_LEFT) & Right flank (ROAD_RIGHT..WORLD_W)
+    ctx.strokeStyle = 'rgba(192, 132, 252, 0.17)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    // Vertical perspective lines on flanks
+    ctx.moveTo(ROAD_LEFT * 0.45, 0);
+    ctx.lineTo(ROAD_LEFT * 0.18, WORLD_H);
+    ctx.moveTo(ROAD_RIGHT + (WORLD_W - ROAD_RIGHT) * 0.55, 0);
+    ctx.lineTo(ROAD_RIGHT + (WORLD_W - ROAD_RIGHT) * 0.82, WORLD_H);
+
+    // Scrolling angled crossbars
+    for (let y = offset - step; y < WORLD_H + step; y += step) {
+      ctx.moveTo(0, y + 10);
+      ctx.lineTo(ROAD_LEFT, y);
+      ctx.moveTo(ROAD_RIGHT, y);
+      ctx.lineTo(WORLD_W, y + 10);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawGuardrails(ctx: CanvasRenderingContext2D, roadScroll: number, time: number): void {
+    ctx.save();
+    const pad = 16;
+
+    // Dark metallic guardrail shoulder strips
+    ctx.fillStyle = '#181136';
+    ctx.fillRect(ROAD_LEFT - 7, -pad, 7, WORLD_H + pad * 2);
+    ctx.fillRect(ROAD_RIGHT, -pad, 7, WORLD_H + pad * 2);
+
+    // Left rail: electric cyan neon strip; Right rail: synthwave magenta neon strip
+    ctx.fillStyle = 'rgba(0, 240, 255, 0.18)';
+    ctx.fillRect(ROAD_LEFT - 3, -pad, 6, WORLD_H + pad * 2);
+    ctx.fillStyle = '#00f0ff';
+    ctx.fillRect(ROAD_LEFT - 1.5, -pad, 2.5, WORLD_H + pad * 2);
+
+    ctx.fillStyle = 'rgba(255, 43, 214, 0.18)';
+    ctx.fillRect(ROAD_RIGHT - 3, -pad, 6, WORLD_H + pad * 2);
+    ctx.fillStyle = '#ff2bd6';
+    ctx.fillRect(ROAD_RIGHT - 1, -pad, 2.5, WORLD_H + pad * 2);
+
+    // Scrolling neon highway pylons
+    const pylonStep = 96;
+    const pylonOffset = ((roadScroll % pylonStep) + pylonStep) % pylonStep;
+    const glowPulse = 0.72 + 0.28 * Math.sin(time * 5);
+
+    for (let y = pylonOffset - pylonStep; y < WORLD_H + pylonStep; y += pylonStep) {
+      // Left cyan pylon + road glow pool
+      ctx.fillStyle = `rgba(0, 240, 255, ${0.14 * glowPulse})`;
+      ctx.beginPath();
+      ctx.ellipse(ROAD_LEFT + 7, y, 12, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(ROAD_LEFT - 10, y - 5, 10, 10);
+      ctx.fillStyle = '#67e8f9';
+      ctx.fillRect(ROAD_LEFT - 7, y - 3, 5, 6);
+
+      // Right magenta pylon + road glow pool
+      ctx.fillStyle = `rgba(255, 43, 214, ${0.14 * glowPulse})`;
+      ctx.beginPath();
+      ctx.ellipse(ROAD_RIGHT - 7, y, 12, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#1e1035';
+      ctx.fillRect(ROAD_RIGHT, y - 5, 10, 10);
+      ctx.fillStyle = '#f472b6';
+      ctx.fillRect(ROAD_RIGHT + 2, y - 3, 5, 6);
+    }
+    ctx.restore();
+  }
+
+  private drawThumbSlider(
+    ctx: CanvasRenderingContext2D,
+    playerX: number,
+    dragging: boolean,
+    time: number,
+  ): void {
+    ctx.save();
+    const railLeft = ROAD_LEFT + 18;
+    const railRight = ROAD_RIGHT - 18;
+    const railW = railRight - railLeft;
+    const puckX = Math.max(railLeft + 14, Math.min(railRight - 14, playerX));
+
+    // Recessed track
+    ctx.fillStyle = dragging ? 'rgba(15, 23, 42, 0.88)' : 'rgba(15, 23, 42, 0.65)';
+    this.roundRect(ctx, railLeft, SLIDER_Y - 7, railW, 14, 7);
+    ctx.fill();
+
+    ctx.strokeStyle = dragging ? 'rgba(0, 240, 255, 0.72)' : 'rgba(139, 92, 246, 0.36)';
+    ctx.lineWidth = dragging ? 1.8 : 1.2;
+    ctx.stroke();
+
+    // Subtle calibration ticks along rail
+    ctx.strokeStyle = dragging ? 'rgba(0, 240, 255, 0.25)' : 'rgba(148, 163, 184, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = railLeft + 24; x < railRight - 16; x += 24) {
+      ctx.moveTo(x, SLIDER_Y - 3);
+      ctx.lineTo(x, SLIDER_Y + 3);
+    }
+    ctx.stroke();
+
+    // Active glow bar spanning from center to puck
+    const beamGrad = ctx.createLinearGradient(ROAD_CENTER, SLIDER_Y, puckX, SLIDER_Y);
+    beamGrad.addColorStop(0, 'rgba(255, 43, 214, 0.2)');
+    beamGrad.addColorStop(1, dragging ? 'rgba(0, 240, 255, 0.65)' : 'rgba(0, 240, 255, 0.3)');
+    ctx.fillStyle = beamGrad;
+    const minX = Math.min(ROAD_CENTER, puckX);
+    const spanW = Math.abs(puckX - ROAD_CENTER);
+    ctx.fillRect(minX, SLIDER_Y - 3, spanW, 6);
+
+    // Thumb puck halo
+    const pulse = 0.85 + 0.15 * Math.sin(time * 8);
+    ctx.fillStyle = dragging
+      ? `rgba(0, 240, 255, ${0.34 * pulse})`
+      : 'rgba(0, 240, 255, 0.16)';
+    ctx.beginPath();
+    ctx.ellipse(puckX, SLIDER_Y, dragging ? 34 : 26, dragging ? 16 : 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Futuristic thumb puck capsule
+    ctx.fillStyle = '#0b1026';
+    this.roundRect(ctx, puckX - 22, SLIDER_Y - 10, 44, 20, 10);
+    ctx.fill();
+
+    ctx.strokeStyle = dragging ? '#67e8f9' : '#00f0ff';
+    ctx.lineWidth = dragging ? 2.4 : 1.7;
+    ctx.stroke();
+
+    // Inner bright grip chevrons
+    ctx.fillStyle = dragging ? '#ffffff' : '#67e8f9';
+    ctx.font = `800 10px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('◄ • ►', puckX, SLIDER_Y + 0.5);
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 2. LANE TELEGRAPHS (UNDER ENTITIES)
+  // =========================================================================
+
+  private drawLaneTelegraphs(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    // Lane Sniper telegraphs
+    for (const beam of state.sniperBeams) {
+      if (beam.phase !== 'telegraph') continue;
+      this.drawSniperTelegraph(ctx, beam, state.time);
+    }
+
+    // Sector Boss sweeping laser telegraph
+    if (state.boss && state.boss.laser.active && state.boss.laser.phase === 'telegraph') {
+      this.drawBossLaserTelegraph(ctx, state.boss, state.time);
+    }
+  }
+
+  private drawSniperTelegraph(ctx: CanvasRenderingContext2D, beam: SniperBeam, time: number): void {
+    ctx.save();
+    const halfW = beam.width / 2;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 26);
+    const urgency = Math.min(1, beam.progress);
+
+    // Translucent magenta/red warning corridor down the lane
+    const grad = ctx.createLinearGradient(beam.x - halfW, 0, beam.x + halfW, 0);
+    grad.addColorStop(0, 'rgba(255, 43, 214, 0.05)');
+    grad.addColorStop(0.5, `rgba(255, 43, 214, ${0.18 + urgency * 0.22 + pulse * 0.08})`);
+    grad.addColorStop(1, 'rgba(255, 43, 214, 0.05)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(beam.x - halfW, beam.y, beam.width, WORLD_H - beam.y);
+
+    // Outer dashed boundary rails
+    ctx.strokeStyle = `rgba(255, 46, 99, ${0.55 + pulse * 0.4})`;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 8]);
+    ctx.beginPath();
+    ctx.moveTo(beam.x - halfW, beam.y);
+    ctx.lineTo(beam.x - halfW, WORLD_H);
+    ctx.moveTo(beam.x + halfW, beam.y);
+    ctx.lineTo(beam.x + halfW, WORLD_H);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Converging inner lock-on rails closing toward center as progress -> 1
+    const converge = halfW * (1 - urgency * 0.85);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(beam.x - converge, beam.y);
+    ctx.lineTo(beam.x - converge, WORLD_H);
+    ctx.moveTo(beam.x + converge, beam.y);
+    ctx.lineTo(beam.x + converge, WORLD_H);
+    ctx.stroke();
+
+    // ⚠ LOCK warning badge near player line
+    const markerY = Math.max(beam.y + 40, PLAYER_Y - 58);
+    ctx.fillStyle = 'rgba(18, 6, 26, 0.9)';
+    this.roundRect(ctx, beam.x - 32, markerY - 11, 64, 22, 5);
+    ctx.fill();
+    ctx.strokeStyle = pulse > 0.5 ? '#ffffff' : '#ff2bd6';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    ctx.fillStyle = pulse > 0.5 ? '#fde047' : '#ff2bd6';
+    ctx.font = `900 10px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('⚠ LOCK', beam.x, markerY + 0.5);
+
+    ctx.restore();
+  }
+
+  private drawBossLaserTelegraph(ctx: CanvasRenderingContext2D, boss: SectorBoss, time: number): void {
+    const laser = boss.laser;
+    ctx.save();
+    const startY = boss.y + boss.h * 0.35;
+    const halfW = laser.width / 2;
+    const progress = laser.duration > 0 ? Math.min(1, laser.timer / laser.duration) : 0.5;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 24);
+
+    // Sweeping corridor preview zone (subtle tint between startX and endX)
+    const sweepMin = Math.min(laser.startX, laser.endX) - halfW * 0.6;
+    const sweepMax = Math.max(laser.startX, laser.endX) + halfW * 0.6;
+    if (sweepMax - sweepMin > laser.width + 6) {
+      ctx.fillStyle = 'rgba(255, 46, 99, 0.08)';
+      ctx.fillRect(sweepMin, startY, sweepMax - sweepMin, WORLD_H - startY);
+    }
+
+    // Active origin lane telegraph corridor
+    const grad = ctx.createLinearGradient(laser.laneX - halfW, 0, laser.laneX + halfW, 0);
+    grad.addColorStop(0, 'rgba(255, 46, 99, 0.08)');
+    grad.addColorStop(0.5, `rgba(255, 46, 99, ${0.24 + progress * 0.25 + pulse * 0.1})`);
+    grad.addColorStop(1, 'rgba(255, 46, 99, 0.08)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(laser.laneX - halfW, startY, laser.width, WORLD_H - startY);
+
+    // Outer hazard rails
+    ctx.strokeStyle = pulse > 0.5 ? '#fde047' : '#ff2e63';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([12, 8]);
+    ctx.beginPath();
+    ctx.moveTo(laser.laneX - halfW, startY);
+    ctx.lineTo(laser.laneX - halfW, WORLD_H);
+    ctx.moveTo(laser.laneX + halfW, startY);
+    ctx.lineTo(laser.laneX + halfW, WORLD_H);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Sweep direction arrow indicator
+    const dir = Math.sign(laser.endX - laser.startX);
+    const arrowY = PLAYER_Y - 76;
+    ctx.fillStyle = 'rgba(20, 6, 22, 0.92)';
+    this.roundRect(ctx, laser.laneX - 54, arrowY - 12, 108, 24, 6);
+    ctx.fill();
+    ctx.strokeStyle = '#ff2e63';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    const sweepLabel = dir > 0 ? '⚠ LASER SWEEP ►' : dir < 0 ? '◄ LASER SWEEP ⚠' : '⚠ BOSS BEAM ⚠';
+    ctx.fillStyle = pulse > 0.5 ? '#ffffff' : '#fde047';
+    ctx.font = `900 10px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(sweepLabel, laser.laneX, arrowY + 0.5);
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 3. FLIP-GATES & SPLIT-LANE FORKS (P1-2)
+  // =========================================================================
+
+  private drawGatesAndForks(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    // Track fork positions across active gates & crates sharing a forkId
+    const forkYs = new Map<number, { sumY: number; count: number; hasLeft: boolean; hasRight: boolean }>();
+
+    for (const gate of state.gates) {
+      if (gate.consumed) continue;
+      const bounds = this.getGateRect(gate);
+      this.drawFlipGate(ctx, gate, bounds.x, bounds.y, state.time);
+
+      if (gate.forkId !== null && !gate.lockedOut) {
+        const cy = bounds.y + gate.h / 2;
+        const entry = forkYs.get(gate.forkId) ?? { sumY: 0, count: 0, hasLeft: false, hasRight: false };
+        entry.sumY += cy;
+        entry.count += 1;
+        if (gate.lane === 'left') entry.hasLeft = true;
+        else entry.hasRight = true;
+        forkYs.set(gate.forkId, entry);
+      }
+    }
+
+    // Also include forked crates so Gate-vs-Crate forks display the central OR badge
+    for (const crate of state.crates) {
+      if (crate.forkId === null) continue;
+      const entry = forkYs.get(crate.forkId) ?? { sumY: 0, count: 0, hasLeft: false, hasRight: false };
+      entry.sumY += crate.y;
+      entry.count += 1;
+      if (crate.x < ROAD_CENTER) entry.hasLeft = true;
+      else entry.hasRight = true;
+      forkYs.set(crate.forkId, entry);
+    }
+
+    // Draw split-lane OR badges
+    for (const [, info] of forkYs) {
+      if (info.count >= 2 && info.hasLeft && info.hasRight) {
+        this.drawForkDividerBadge(ctx, ROAD_CENTER, info.sumY / info.count, state.time);
+      }
+    }
+  }
+
+  private getGateRect(gate: FlipGate): { x: number; y: number } {
+    // Auto-handle both top-left and center-anchored gate coordinates cleanly
+    const isCenter =
+      gate.lane === 'left' ? gate.x > ROAD_LEFT + 45 : gate.x > ROAD_CENTER + 45;
+    return {
+      x: isCenter ? gate.x - gate.w / 2 : gate.x,
+      y: isCenter ? gate.y - gate.h / 2 : gate.y,
+    };
+  }
+
+  private drawFlipGate(
+    ctx: CanvasRenderingContext2D,
+    gate: FlipGate,
+    gx: number,
+    gy: number,
+    time: number,
+  ): void {
+    ctx.save();
+
+    const locked = gate.lockedOut;
+    const isStatGate =
+      gate.kind === 'fire_rate' || gate.kind === 'damage' || gate.kind === 'crit_chance';
+    const isMultMax = gate.kind === 'troopers_mult' && gate.value >= 2;
+
+    let primary = '#22c55e';
+    let secondary = '#4ade80';
+    let glassBg = 'rgba(20, 83, 45, 0.36)';
+
+    if (locked) {
+      primary = '#64748b';
+      secondary = '#94a3b8';
+      glassBg = 'rgba(15, 23, 42, 0.45)';
+    } else if (gate.value < 0) {
+      primary = '#ff2e63';
+      secondary = '#fb7185';
+      glassBg = 'rgba(127, 29, 29, 0.42)';
+    } else if (gate.value === 0) {
+      primary = '#f59e0b';
+      secondary = '#cbd5e1';
+      glassBg = 'rgba(71, 85, 105, 0.38)';
+    } else if (isMultMax) {
+      primary = '#fbbf24';
+      secondary = '#00f0ff';
+      glassBg = 'rgba(146, 64, 14, 0.42)';
+    } else if (isStatGate) {
+      primary = gate.kind === 'fire_rate' ? '#00f0ff' : gate.kind === 'damage' ? '#fbbf24' : '#e879f9';
+      secondary = '#ffffff';
+      glassBg =
+        gate.kind === 'fire_rate'
+          ? 'rgba(8, 145, 178, 0.38)'
+          : gate.kind === 'damage'
+            ? 'rgba(180, 83, 9, 0.38)'
+            : 'rgba(134, 25, 143, 0.38)';
+    }
+
+    if (locked) {
+      ctx.globalAlpha = 0.45;
+    }
+
+    // Flip celebration glow halo
+    if (gate.flipFlash > 0 && !locked) {
+      const f = Math.min(1, gate.flipFlash * 3);
+      ctx.fillStyle = this.hexToRgba(primary, 0.45 * f);
+      this.roundRect(ctx, gx - 6 * f, gy - 6 * f, gate.w + 12 * f, gate.h + 12 * f, 12);
+      ctx.fill();
+    }
+
+    // Holographic glass energy panel
+    ctx.fillStyle = glassBg;
+    this.roundRect(ctx, gx, gy, gate.w, gate.h, 9);
+    ctx.fill();
+
+    // Subtle animated scanlines clipped to panel
+    ctx.save();
+    this.roundRect(ctx, gx, gy, gate.w, gate.h, 9);
+    ctx.clip();
+    ctx.fillStyle = this.hexToRgba(primary, 0.13);
+    const scanOff = (time * 36) % 8;
+    for (let sy = gy + scanOff; sy < gy + gate.h; sy += 8) {
+      ctx.fillRect(gx, sy, gate.w, 2);
+    }
+    // Diagonal hologram gloss sheen
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.beginPath();
+    ctx.moveTo(gx + 10, gy);
+    ctx.lineTo(gx + 48, gy);
+    ctx.lineTo(gx + 22, gy + gate.h);
+    ctx.lineTo(gx - 16, gy + gate.h);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Hit / flip white flash wash
+    if (gate.hitFlash > 0 || gate.flipFlash > 0) {
+      const flashAlpha = Math.min(0.65, gate.hitFlash * 2.4 + gate.flipFlash * 1.8);
+      ctx.fillStyle =
+        gate.flipFlash > 0
+          ? `rgba(187, 247, 208, ${flashAlpha})`
+          : `rgba(255, 255, 255, ${flashAlpha})`;
+      this.roundRect(ctx, gx, gy, gate.w, gate.h, 9);
+      ctx.fill();
+    }
+
+    // Cel-shaded dark outer border + neon inner frame
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 4.5;
+    this.roundRect(ctx, gx, gy, gate.w, gate.h, 9);
+    ctx.stroke();
+
+    ctx.strokeStyle = gate.hitFlash > 0 ? '#ffffff' : primary;
+    ctx.lineWidth = 2.4;
+    this.roundRect(ctx, gx, gy, gate.w, gate.h, 9);
+    ctx.stroke();
+
+    // Side metallic laser emitter pylons
+    ctx.fillStyle = '#181430';
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 2;
+    this.roundRect(ctx, gx - 4, gy + 4, 8, gate.h - 8, 3);
+    ctx.fill();
+    ctx.stroke();
+    this.roundRect(ctx, gx + gate.w - 4, gy + 4, 8, gate.h - 8, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    // Emitter glowing nodes
+    ctx.fillStyle = secondary;
+    ctx.fillRect(gx - 2, gy + gate.h * 0.35, 4, gate.h * 0.3);
+    ctx.fillRect(gx + gate.w - 2, gy + gate.h * 0.35, 4, gate.h * 0.3);
+
+    // Value & sub-label text
+    const cx = gx + gate.w / 2;
+    const { mainText, subText } = this.formatGateLabels(gate);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    const valueY = gy + gate.h * 0.38;
+    ctx.font = `900 ${isMultMax ? 28 : 25}px ${FONT_DISPLAY}`;
+    ctx.lineWidth = 4.5;
+    ctx.strokeStyle = INK_DARK;
+    ctx.strokeText(locked ? 'LOCKED' : mainText, cx, valueY);
+    ctx.fillStyle = locked ? '#94a3b8' : isMultMax ? '#fef08a' : '#ffffff';
+    ctx.fillText(locked ? 'LOCKED' : mainText, cx, valueY);
+
+    ctx.font = `800 9.5px ${FONT_MONO}`;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = INK_DARK;
+    ctx.strokeText(subText, cx, gy + gate.h * 0.7);
+    ctx.fillStyle = locked ? '#64748b' : primary;
+    ctx.fillText(subText, cx, gy + gate.h * 0.7);
+
+    // Bottom charge progress bar (or MAXED stamp)
+    if (!locked) {
+      const barPad = 12;
+      const barW = gate.w - barPad * 2;
+      const barY = gy + gate.h - 9;
+
+      if (gate.value < gate.maxValue) {
+        const pct = Math.max(0, Math.min(1, gate.charge / Math.max(0.001, gate.chargeNeeded)));
+        ctx.fillStyle = 'rgba(7, 5, 18, 0.75)';
+        this.roundRect(ctx, gx + barPad, barY, barW, 4.5, 2);
+        ctx.fill();
+
+        if (pct > 0) {
+          ctx.fillStyle = gate.value < 0 ? '#fde047' : '#ffffff';
+          this.roundRect(ctx, gx + barPad, barY, Math.max(3, barW * pct), 4.5, 2);
+          ctx.fill();
+        }
+      } else {
+        ctx.fillStyle = '#070512';
+        this.roundRect(ctx, gx + gate.w - 40, gy + 4, 34, 13, 3);
+        ctx.fill();
+        ctx.fillStyle = '#fde047';
+        ctx.font = `900 8px ${FONT_MONO}`;
+        ctx.fillText('MAX', gx + gate.w - 23, gy + 11);
+      }
+    }
+
+    ctx.restore();
+  }
+
+  private formatGateLabels(gate: FlipGate): { mainText: string; subText: string } {
+    const v = gate.value;
+    const sign = v > 0 ? '+' : '';
+    const subMap: Record<GateKind, string> = {
+      troopers: 'TROOPERS',
+      troopers_mult: 'TROOPER MULT',
+      fire_rate: 'FIRE RATE',
+      damage: 'DAMAGE',
+      crit_chance: 'CRIT CHANCE',
+    };
+
+    if (gate.kind === 'troopers_mult') {
+      if (v >= 2) return { mainText: 'x2', subText: subMap[gate.kind] };
+      if (v === 1) return { mainText: '+2', subText: subMap[gate.kind] };
+      return { mainText: `${v}`, subText: subMap[gate.kind] };
+    }
+
+    if (gate.kind === 'troopers') {
+      return { mainText: `${sign}${v}`, subText: subMap[gate.kind] };
+    }
+
+    return { mainText: `${sign}${v}%`, subText: subMap[gate.kind] };
+  }
+
+  private drawForkDividerBadge(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    time: number,
+  ): void {
+    ctx.save();
+    const pulse = 0.8 + 0.2 * Math.sin(time * 7);
+
+    // Vertical split-fork neon rail accent
+    ctx.strokeStyle = `rgba(251, 191, 36, ${0.45 * pulse})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 28);
+    ctx.lineTo(x, y + 28);
+    ctx.stroke();
+
+    // Diamond/hex badge
+    ctx.fillStyle = '#0c0820';
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 15);
+    ctx.lineTo(x + 20, y);
+    ctx.lineTo(x, y + 15);
+    ctx.lineTo(x - 20, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#fef08a';
+    ctx.font = `900 9.5px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('OR', x, y + 0.5);
+
+    // Tiny split chevrons pointing left & right
+    ctx.fillStyle = '#00f0ff';
+    ctx.font = `900 9px ${FONT_MONO}`;
+    ctx.fillText('◄', x - 25, y + 0.5);
+    ctx.fillText('►', x + 25, y + 0.5);
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 4. SHIELD BARRIERS, EXPLOSIVE BARRELS, ARMORED & VAULT CRATES (P1-2)
+  // =========================================================================
+
+  private drawBarriers(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    for (const b of state.barriers) {
+      if (b.broken) continue;
+      this.drawShieldBarrier(ctx, b, state.time);
+    }
+  }
+
+  private drawShieldBarrier(ctx: CanvasRenderingContext2D, b: ShieldBarrier, time: number): void {
+    ctx.save();
+    const left = b.x - b.w / 2;
+    const top = b.y - b.h / 2;
+    const pulse = 0.8 + 0.2 * Math.sin(time * 9);
+
+    // Outer cyan glow aura
+    ctx.fillStyle = `rgba(0, 240, 255, ${0.18 * pulse})`;
+    this.roundRect(ctx, left - 4, top - 4, b.w + 8, b.h + 8, 6);
+    ctx.fill();
+
+    // Translucent cyan energy wall body
+    ctx.fillStyle = b.hitFlash > 0 ? 'rgba(255, 255, 255, 0.72)' : 'rgba(6, 182, 212, 0.34)';
+    this.roundRect(ctx, left, top, b.w, b.h, 4);
+    ctx.fill();
+
+    // Hexagonal lattice pattern inside barrier
+    ctx.save();
+    this.roundRect(ctx, left, top, b.w, b.h, 4);
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(103, 232, 249, 0.55)';
+    ctx.lineWidth = 1;
+    const hexR = 7;
+    const stepX = hexR * 2.1;
+    for (let hx = left + hexR; hx < left + b.w + hexR; hx += stepX) {
+      this.strokeHexagon(ctx, hx, b.y, hexR);
+    }
+    ctx.restore();
+
+    // Top & bottom bright plasma edges
+    ctx.strokeStyle = b.hitFlash > 0 ? '#ffffff' : '#67e8f9';
+    ctx.lineWidth = 2.2;
+    this.roundRect(ctx, left, top, b.w, b.h, 4);
+    ctx.stroke();
+
+    // Heavy metallic emitter posts on left & right ends
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 2;
+    this.roundRect(ctx, left - 6, top - 3, 10, b.h + 6, 3);
+    ctx.fill();
+    ctx.stroke();
+    this.roundRect(ctx, left + b.w - 4, top - 3, 10, b.h + 6, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    // Emitter cores
+    ctx.fillStyle = '#00f0ff';
+    ctx.fillRect(left - 3, b.y - 3, 4, 6);
+    ctx.fillRect(left + b.w - 1, b.y - 3, 4, 6);
+
+    // SHIELD label + HP bar
+    const hpPct = Math.max(0, Math.min(1, b.hp / Math.max(1, b.maxHp)));
+    const barW = Math.min(b.w - 12, 86);
+    const barY = top - 11;
+
+    ctx.fillStyle = 'rgba(7, 5, 18, 0.85)';
+    ctx.fillRect(b.x - barW / 2, barY, barW, 5);
+    ctx.fillStyle = '#00f0ff';
+    ctx.fillRect(b.x - barW / 2 + 1, barY + 1, (barW - 2) * hpPct, 3);
+
+    ctx.font = `800 8.5px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.lineWidth = 2.8;
+    ctx.strokeStyle = INK_DARK;
+    ctx.strokeText('SHIELD · PIERCE', b.x, barY - 1);
+    ctx.fillStyle = '#67e8f9';
+    ctx.fillText('SHIELD · PIERCE', b.x, barY - 1);
+
+    ctx.restore();
+  }
+
+  private drawBarrels(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    for (const barrel of state.barrels) {
+      if (barrel.detonated) continue;
+      this.drawExplosiveBarrel(ctx, barrel, state.time);
+    }
+  }
+
+  private drawExplosiveBarrel(
+    ctx: CanvasRenderingContext2D,
+    barrel: ExplosiveBarrel,
+    time: number,
+  ): void {
+    ctx.save();
+    const damaged = barrel.hp < barrel.maxHp;
+    const dmgRatio = 1 - Math.max(0, barrel.hp / Math.max(1, barrel.maxHp));
+    const pulse = 0.5 + 0.5 * Math.sin(time * (damaged ? 16 : 6));
+
+    // Blast radius preview shimmer when damaged
+    if (damaged) {
+      ctx.save();
+      ctx.fillStyle = `rgba(249, 115, 22, ${0.06 + dmgRatio * 0.08 + pulse * 0.04})`;
+      ctx.beginPath();
+      ctx.arc(barrel.x, barrel.y, barrel.blastRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = `rgba(255, 69, 0, ${0.38 + pulse * 0.35})`;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([7, 6]);
+      ctx.lineDashOffset = -time * 32;
+      ctx.beginPath();
+      ctx.arc(barrel.x, barrel.y, barrel.blastRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    const r = barrel.radius;
+    const w = r * 1.55;
+    const h = r * 2.05;
+
+    // Ground glow
+    ctx.fillStyle = `rgba(255, 69, 0, ${0.22 + pulse * 0.14})`;
+    ctx.beginPath();
+    ctx.ellipse(barrel.x, barrel.y + h * 0.35, w * 0.72, r * 0.55, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Canister body (cel-shaded hazard orange/crimson)
+    const bodyGrad = ctx.createLinearGradient(barrel.x - w / 2, barrel.y, barrel.x + w / 2, barrel.y);
+    bodyGrad.addColorStop(0, '#9a3412');
+    bodyGrad.addColorStop(0.35, '#f97316');
+    bodyGrad.addColorStop(0.7, '#ef4444');
+    bodyGrad.addColorStop(1, '#7f1d1d');
+    ctx.fillStyle = barrel.hitFlash > 0 ? '#ffffff' : bodyGrad;
+    this.roundRect(ctx, barrel.x - w / 2, barrel.y - h / 2, w, h, 7);
+    ctx.fill();
+
+    // Warning stripe band across middle
+    ctx.save();
+    this.roundRect(ctx, barrel.x - w / 2, barrel.y - h / 2, w, h, 7);
+    ctx.clip();
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(barrel.x - w / 2, barrel.y - 6, w, 12);
+    ctx.fillStyle = '#09071a';
+    for (let sx = -w; sx < w; sx += 9) {
+      ctx.beginPath();
+      ctx.moveTo(barrel.x + sx, barrel.y - 6);
+      ctx.lineTo(barrel.x + sx + 4.5, barrel.y - 6);
+      ctx.lineTo(barrel.x + sx - 1, barrel.y + 6);
+      ctx.lineTo(barrel.x + sx - 5.5, barrel.y + 6);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // Metallic caps
+    ctx.fillStyle = '#27272a';
+    ctx.fillRect(barrel.x - w / 2, barrel.y - h / 2, w, 6);
+    ctx.fillRect(barrel.x - w / 2, barrel.y + h / 2 - 6, w, 6);
+    ctx.restore();
+
+    // Bold Borderlands ink outline
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 3;
+    this.roundRect(ctx, barrel.x - w / 2, barrel.y - h / 2, w, h, 7);
+    ctx.stroke();
+
+    // Pulsing warning icon dot on top cap
+    ctx.fillStyle = pulse > 0.4 ? '#fde047' : '#ff2e63';
+    ctx.beginPath();
+    ctx.arc(barrel.x, barrel.y - h / 2 + 3, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Compact HP bar if damaged
+    if (damaged) {
+      const pct = Math.max(0, barrel.hp / Math.max(1, barrel.maxHp));
+      const bw = w + 6;
+      ctx.fillStyle = 'rgba(7, 5, 18, 0.85)';
+      ctx.fillRect(barrel.x - bw / 2, barrel.y - h / 2 - 9, bw, 5);
+      ctx.fillStyle = '#fb923c';
+      ctx.fillRect(barrel.x - bw / 2 + 1, barrel.y - h / 2 - 8, (bw - 2) * pct, 3);
+    }
+
+    ctx.restore();
+  }
+
+  private drawCrates(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    for (const crate of state.crates) {
+      if (crate.kind === 'vault') {
+        this.drawVaultCrate(ctx, crate, state.time);
+      } else {
+        this.drawArmoredCrate(ctx, crate, state.time);
+      }
+    }
+  }
+
+  private drawArmoredCrate(ctx: CanvasRenderingContext2D, crate: LootCrate, time: number): void {
+    ctx.save();
+    const meta = RARITY_TABLE[crate.rarity];
+    const left = crate.x - crate.w / 2;
+    const top = crate.y - crate.h / 2;
+    const pulse = 0.8 + 0.2 * Math.sin(time * 5 + crate.id);
+
+    // Rarity-colored underglow on road
+    ctx.fillStyle = this.hexToRgba(meta.color, 0.28 * pulse);
+    ctx.beginPath();
+    ctx.ellipse(crate.x, crate.y + 5, crate.w * 0.62, crate.h * 0.62, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cel-shaded chamfered supply chest body
+    this.chamferRect(ctx, left, top, crate.w, crate.h, 8);
+    ctx.fillStyle = crate.hitFlash > 0 ? '#ffffff' : '#18142e';
+    ctx.fill();
+
+    // Inner armored lid highlight & dark recess
+    if (crate.hitFlash <= 0) {
+      ctx.fillStyle = '#241e42';
+      this.roundRect(ctx, left + 5, top + 5, crate.w - 10, crate.h * 0.44, 4);
+      ctx.fill();
+
+      // Rarity glowing horizontal energy seam
+      ctx.fillStyle = meta.color;
+      ctx.fillRect(left + 6, crate.y - 2, crate.w - 12, 4);
+
+      // Center metallic latch clasp
+      ctx.fillStyle = '#0f0c20';
+      ctx.strokeStyle = meta.color;
+      ctx.lineWidth = 2;
+      this.roundRect(ctx, crate.x - 10, crate.y - 7, 20, 14, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = meta.glowColor;
+      ctx.fillRect(crate.x - 4, crate.y - 2, 8, 4);
+    }
+
+    // Thick Borderlands ink outline + neon trim
+    this.chamferRect(ctx, left, top, crate.w, crate.h, 8);
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.strokeStyle = crate.hitFlash > 0 ? '#ffffff' : meta.color;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Corner bracket highlights
+    ctx.fillStyle = meta.color;
+    ctx.fillRect(left + 3, top + 3, 7, 2.5);
+    ctx.fillRect(left + crate.w - 10, top + 3, 7, 2.5);
+    ctx.fillRect(left + 3, top + crate.h - 5.5, 7, 2.5);
+    ctx.fillRect(left + crate.w - 10, top + crate.h - 5.5, 7, 2.5);
+
+    // Crisp HP bar & rarity label above chest
+    const hpPct = Math.max(0, Math.min(1, crate.hp / Math.max(1, crate.maxHp)));
+    const barW = crate.w + 8;
+    const barY = top - 13;
+
+    ctx.fillStyle = 'rgba(7, 5, 18, 0.88)';
+    this.roundRect(ctx, crate.x - barW / 2, barY, barW, 8, 3);
+    ctx.fill();
+
+    ctx.fillStyle = meta.color;
+    this.roundRect(ctx, crate.x - barW / 2 + 1.5, barY + 1.5, Math.max(0, (barW - 3) * hpPct), 5, 2);
+    ctx.fill();
+
+    ctx.font = `800 9.5px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = INK_DARK;
+    const label = `${meta.label} · ${Math.max(1, Math.ceil(crate.hp))}`;
+    ctx.strokeText(label, crate.x, barY - 2);
+    ctx.fillStyle = meta.color;
+    ctx.fillText(label, crate.x, barY - 2);
+
+    ctx.restore();
+  }
+
+  private drawVaultCrate(ctx: CanvasRenderingContext2D, crate: LootCrate, time: number): void {
+    ctx.save();
+    const left = crate.x - crate.w / 2;
+    const top = crate.y - crate.h / 2;
+    const pulse = 0.72 + 0.28 * Math.sin(time * 7);
+
+    // Prestige golden-holographic + cyan underglow aura
+    const aura = ctx.createRadialGradient(
+      crate.x,
+      crate.y,
+      crate.w * 0.15,
+      crate.x,
+      crate.y,
+      crate.w * 0.9,
+    );
+    aura.addColorStop(0, `rgba(251, 191, 36, ${0.42 * pulse})`);
+    aura.addColorStop(0.55, `rgba(0, 240, 255, ${0.24 * pulse})`);
+    aura.addColorStop(1, 'rgba(0, 240, 255, 0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.ellipse(crate.x, crate.y, crate.w * 0.92, crate.h * 0.95, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Heavy titanium/gold beveled VAULT chassis
+    this.chamferRect(ctx, left, top, crate.w, crate.h, 11);
+    const bodyGrad = ctx.createLinearGradient(left, top, left, top + crate.h);
+    bodyGrad.addColorStop(0, '#2a1f44');
+    bodyGrad.addColorStop(0.5, '#191430');
+    bodyGrad.addColorStop(1, '#261a38');
+    ctx.fillStyle = crate.hitFlash > 0 ? '#ffffff' : bodyGrad;
+    ctx.fill();
+
+    if (crate.hitFlash <= 0) {
+      // Gold armored shoulder trim bars
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(left + 10, top + 3, crate.w - 20, 4);
+      ctx.fillRect(left + 10, top + crate.h - 7, crate.w - 20, 4);
+
+      // Cyan side holo-latches
+      ctx.fillStyle = '#00f0ff';
+      ctx.fillRect(left + 4, crate.y - 10, 4, 20);
+      ctx.fillRect(left + crate.w - 8, crate.y - 10, 4, 20);
+
+      // Pulsing central hexagonal energy lock
+      ctx.save();
+      ctx.translate(crate.x, crate.y);
+      ctx.fillStyle = 'rgba(0, 240, 255, 0.2)';
+      this.fillHexagon(ctx, 0, 0, 16 + pulse * 2);
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.2;
+      this.strokeHexagon(ctx, 0, 0, 14);
+
+      ctx.rotate(time * 1.4);
+      ctx.strokeStyle = '#00f0ff';
+      ctx.lineWidth = 1.6;
+      this.strokeHexagon(ctx, 0, 0, 9);
+
+      // Bright core keyhole diamond
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Thick Borderlands outline + gold/cyan double border
+    this.chamferRect(ctx, left, top, crate.w, crate.h, 11);
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.strokeStyle = crate.hitFlash > 0 ? '#ffffff' : '#fbbf24';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    // Segmented 4-bar armor meter above Vault
+    const hpPct = Math.max(0, Math.min(1, crate.hp / Math.max(1, crate.maxHp)));
+    const barW = crate.w + 14;
+    const barY = top - 15;
+    const segments = 4;
+    const gap = 2.5;
+    const segW = (barW - gap * (segments - 1)) / segments;
+
+    ctx.fillStyle = 'rgba(7, 5, 18, 0.9)';
+    this.roundRect(ctx, crate.x - barW / 2 - 2, barY - 2, barW + 4, 11, 4);
+    ctx.fill();
+
+    for (let i = 0; i < segments; i++) {
+      const sx = crate.x - barW / 2 + i * (segW + gap);
+      const segStart = i / segments;
+      const segEnd = (i + 1) / segments;
+      const fillRatio = Math.max(0, Math.min(1, (hpPct - segStart) / (segEnd - segStart)));
+
+      ctx.fillStyle = 'rgba(51, 65, 85, 0.6)';
+      ctx.fillRect(sx, barY, segW, 7);
+      if (fillRatio > 0) {
+        ctx.fillStyle = i % 2 === 0 ? '#fbbf24' : '#00f0ff';
+        ctx.fillRect(sx, barY, segW * fillRatio, 7);
+      }
+    }
+
+    // Floating VAULT · DRAFT header pill badge
+    const pillW = 94;
+    const pillH = 16;
+    const pillY = barY - pillH - 4;
+    ctx.fillStyle = 'rgba(12, 8, 28, 0.94)';
+    this.roundRect(ctx, crate.x - pillW / 2, pillY, pillW, pillH, 5);
+    ctx.fill();
+    ctx.strokeStyle = pulse > 0.85 ? '#00f0ff' : '#fbbf24';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    ctx.fillStyle = '#fef08a';
+    ctx.font = `900 9px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('VAULT · DRAFT', crate.x, pillY + pillH / 2 + 0.5);
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 5. INSTANT LANE DROPS & BORDERLANDS RARITY BEAMS (P1-4)
+  // =========================================================================
+
+  private drawDrops(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    for (const drop of state.drops) {
+      if (drop.collected) continue;
+      if (drop.kind === 'scrap') {
+        this.drawScrapDrop(ctx, drop, state.time);
+      } else {
+        this.drawWeaponDrop(ctx, drop, state.weapon.dps, state.time);
+      }
+    }
+  }
+
+  private drawScrapDrop(ctx: CanvasRenderingContext2D, drop: LootDrop, time: number): void {
+    ctx.save();
+
+    // Magnet zip trail when pulling toward Hero
+    if (drop.magnetized) {
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(drop.x, drop.y);
+      ctx.lineTo(drop.x - drop.vx * 0.045, drop.y - drop.vy * 0.045);
+      ctx.stroke();
+    }
+
+    ctx.translate(drop.x, drop.y);
+    ctx.rotate(time * 3.5 + drop.id);
+
+    // Glow halo
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.28)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 11, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Hexagonal amber scrap shard
+    ctx.fillStyle = '#f59e0b';
+    this.fillHexagon(ctx, 0, 0, 6.8);
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 1.8;
+    this.strokeHexagon(ctx, 0, 0, 6.8);
+
+    // Bright pale-gold center facet
+    ctx.fillStyle = '#fef08a';
+    this.fillHexagon(ctx, 0, 0, 3.2);
+
+    ctx.restore();
+  }
+
+  private drawWeaponDrop(
+    ctx: CanvasRenderingContext2D,
+    drop: LootDrop,
+    equippedDps: number,
+    time: number,
+  ): void {
+    const weapon = drop.weapon;
+    if (!weapon) return;
+
+    const meta = RARITY_TABLE[drop.rarity];
+    const pulse = 0.78 + 0.22 * Math.sin(time * 6 + drop.pulse);
+    const isHighTier = drop.rarity === 'epic' || drop.rarity === 'legendary';
+    const beamH = isHighTier ? 185 : drop.rarity === 'rare' ? 150 : 125;
+    const beamW = isHighTier ? 26 : 18;
+
+    ctx.save();
+
+    // Dramatic Borderlands vertical glowing rarity beam shooting upward
+    const beamGrad = ctx.createLinearGradient(drop.x, drop.y, drop.x, drop.y - beamH);
+    beamGrad.addColorStop(0, meta.beamColor);
+    beamGrad.addColorStop(0.55, this.hexToRgba(meta.color, isHighTier ? 0.42 : 0.26));
+    beamGrad.addColorStop(1, this.hexToRgba(meta.color, 0));
+
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.moveTo(drop.x - beamW * 0.55, drop.y);
+    ctx.lineTo(drop.x - beamW * 0.22, drop.y - beamH);
+    ctx.lineTo(drop.x + beamW * 0.22, drop.y - beamH);
+    ctx.lineTo(drop.x + beamW * 0.55, drop.y);
+    ctx.closePath();
+    ctx.fill();
+
+    // White-hot narrow central light pillar
+    const coreGrad = ctx.createLinearGradient(drop.x, drop.y, drop.x, drop.y - beamH * 0.82);
+    coreGrad.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
+    coreGrad.addColorStop(0.4, this.hexToRgba(meta.glowColor, 0.55));
+    coreGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = coreGrad;
+    ctx.fillRect(drop.x - 2.2, drop.y - beamH * 0.82, 4.4, beamH * 0.82);
+
+    // Pulsing ground pad ring
+    ctx.fillStyle = this.hexToRgba(meta.color, 0.26 * pulse);
+    ctx.beginPath();
+    ctx.ellipse(drop.x, drop.y + 4, 22 * pulse, 10 * pulse, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Pulsing weapon core medallion
+    ctx.fillStyle = '#0c0820';
+    ctx.strokeStyle = meta.color;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(drop.x, drop.y, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Distinct stylized mini-silhouette for each of the 4 weapon archetypes
+    this.drawWeaponMiniSilhouette(ctx, weapon.archetype, drop.x, drop.y, meta.color);
+
+    // Compact dark floating loot info card clamped neatly inside highway
+    const cardW = 128;
+    const hasTags = weapon.tagBadges.length > 0;
+    const cardH = hasTags ? 56 : 44;
+    const cardX = Math.max(
+      ROAD_LEFT + 6,
+      Math.min(ROAD_RIGHT - cardW - 6, drop.x - cardW / 2),
+    );
+    const cardY = drop.y - cardH - 22;
+
+    // Card background
+    ctx.fillStyle = 'rgba(9, 7, 24, 0.92)';
+    this.roundRect(ctx, cardX, cardY, cardW, cardH, 6);
+    ctx.fill();
+
+    // Rarity left/top accent border
+    ctx.strokeStyle = meta.color;
+    ctx.lineWidth = isHighTier ? 2 : 1.5;
+    ctx.stroke();
+
+    ctx.fillStyle = meta.color;
+    ctx.fillRect(cardX + 1, cardY + 1, 4, cardH - 2);
+
+    // Line 1: [RARITY] SHORTNAME
+    const rarityShort = meta.label.slice(0, 4);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = `900 9.5px ${FONT_MONO}`;
+    ctx.fillStyle = meta.color;
+    ctx.fillText(`[${rarityShort}]`, cardX + 9, cardY + 5);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = `800 10px ${FONT_DISPLAY}`;
+    ctx.fillText(weapon.shortName, cardX + 49, cardY + 4.5);
+
+    // Line 2: 1-2 concise tagBadges (e.g. "+CRIT · PIERCE")
+    let nextY = cardY + 18;
+    if (hasTags) {
+      const badgeLine = weapon.tagBadges.slice(0, 2).join(' · ');
+      ctx.font = `800 8.5px ${FONT_MONO}`;
+      ctx.fillStyle = '#67e8f9';
+      ctx.fillText(badgeLine, cardX + 9, nextY);
+      nextY += 12;
+    }
+
+    // Line 3: DPS comparison arrow
+    const diff = Math.round(weapon.dps - equippedDps);
+    const isUpgrade = diff >= 0;
+    const diffStr = isUpgrade ? `▲ +${diff} DPS` : `▼ ${diff} DPS`;
+    ctx.font = `900 9.5px ${FONT_MONO}`;
+    ctx.fillStyle = isUpgrade ? '#4ade80' : '#fb7185';
+    ctx.fillText(diffStr, cardX + 9, nextY);
+
+    // Line 4: subtle MISS = +XX SCRAP hint
+    ctx.font = `700 8px ${FONT_MONO}`;
+    ctx.fillStyle = 'rgba(252, 211, 77, 0.85)';
+    ctx.fillText(`MISS = +${drop.scrapAmount} SCRAP`, cardX + 9, nextY + 12);
+
+    ctx.restore();
+  }
+
+  private drawWeaponMiniSilhouette(
+    ctx: CanvasRenderingContext2D,
+    archetype: WeaponArchetypeId,
+    cx: number,
+    cy: number,
+    accentColor: string,
+  ): void {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = '#f8fafc';
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 1.4;
+
+    switch (archetype) {
+      case 'pulse_repeater': {
+        // Twin-barrel cyber-carbine
+        ctx.fillRect(-9, -4, 15, 3);
+        ctx.fillRect(-9, 1, 15, 3);
+        ctx.fillStyle = accentColor;
+        ctx.fillRect(5, -4, 5, 2.5);
+        ctx.fillRect(5, 1.5, 5, 2.5);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(-7, 3, 4, 5);
+        break;
+      }
+      case 'prism_scattergun': {
+        // Wide flared triple-emitter sci-fi shotgun
+        ctx.beginPath();
+        ctx.moveTo(-10, -2);
+        ctx.lineTo(2, -5);
+        ctx.lineTo(10, -8);
+        ctx.lineTo(10, 8);
+        ctx.lineTo(2, 5);
+        ctx.lineTo(-10, 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = accentColor;
+        ctx.fillRect(6, -6, 3, 12);
+        break;
+      }
+      case 'volt_rail_lance': {
+        // Long needle-thin twin-rail lance
+        ctx.fillRect(-11, -2.5, 9, 5);
+        ctx.fillStyle = accentColor;
+        ctx.fillRect(-2, -3.5, 13, 2);
+        ctx.fillRect(-2, 1.5, 13, 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, -1, 11, 2);
+        break;
+      }
+      case 'gyro_rocket_pod': {
+        // Boxy multi-tube shoulder rocket pod
+        this.roundRect(ctx, -9, -7, 18, 14, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = accentColor;
+        ctx.beginPath();
+        ctx.arc(-3, -2.5, 2.2, 0, Math.PI * 2);
+        ctx.arc(3.5, -2.5, 2.2, 0, Math.PI * 2);
+        ctx.arc(-3, 2.8, 2.2, 0, Math.PI * 2);
+        ctx.arc(3.5, 2.8, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+    }
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 6. ALL 5 ENEMY SILHOUETTES + MINI-BOSS + MULTI-PART SECTOR BOSS (P1-6)
+  // =========================================================================
+
+  private drawEnemies(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    for (const enemy of state.enemies) {
+      if (enemy.dead) continue;
+      this.drawEnemy(ctx, enemy, state.time);
+    }
+  }
+
+  private drawEnemy(ctx: CanvasRenderingContext2D, e: Enemy, time: number): void {
+    ctx.save();
+    const cfg = ENEMY_CONFIGS[e.kind];
+    const flash = e.hitFlash > 0;
+
+    // Ground drop shadow
+    ctx.fillStyle = 'rgba(4, 2, 12, 0.52)';
+    ctx.beginPath();
+    ctx.ellipse(e.x, e.y + e.radius * 0.58, e.radius * 0.85, e.radius * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    switch (e.kind) {
+      case 'swarm_runner':
+        this.drawSwarmRunner(ctx, e, cfg.primaryColor, cfg.accentColor, flash, time);
+        break;
+      case 'barrier_bruiser':
+        this.drawBarrierBruiser(ctx, e, cfg.primaryColor, cfg.accentColor, flash, time);
+        break;
+      case 'bomb_bot':
+        this.drawBombBot(ctx, e, cfg.primaryColor, cfg.accentColor, flash, time);
+        break;
+      case 'lane_sniper':
+        this.drawLaneSniper(ctx, e, cfg.primaryColor, cfg.accentColor, flash, time);
+        break;
+      case 'loot_speeder':
+        this.drawLootSpeeder(ctx, e, flash, time);
+        break;
+      case 'mini_boss':
+        this.drawMiniBoss(ctx, e, cfg.primaryColor, cfg.accentColor, flash, time);
+        break;
+    }
+
+    // Enemy HP & Shield bars
+    this.drawEnemyHealthBar(ctx, e, cfg.primaryColor);
+
+    ctx.restore();
+  }
+
+  private drawSwarmRunner(
+    ctx: CanvasRenderingContext2D,
+    e: Enemy,
+    primary: string,
+    accent: string,
+    flash: boolean,
+    time: number,
+  ): void {
+    ctx.save();
+    ctx.translate(e.x, e.y);
+    const tilt = Math.sin(time * 8 + e.wobblePhase) * 0.08;
+    ctx.rotate(tilt);
+    const r = e.radius;
+
+    // Rear thruster flame trail
+    const flameLen = r * (0.7 + 0.35 * Math.sin(time * 28 + e.id));
+    ctx.fillStyle = 'rgba(255, 154, 60, 0.65)';
+    ctx.beginPath();
+    ctx.moveTo(-4, -r * 0.6);
+    ctx.lineTo(4, -r * 0.6);
+    ctx.lineTo(0, -r * 0.6 - flameLen);
+    ctx.closePath();
+    ctx.fill();
+
+    // Sleek angular hover-dart chassis pointing downward
+    ctx.beginPath();
+    ctx.moveTo(0, r * 1.05);
+    ctx.lineTo(r * 0.92, -r * 0.55);
+    ctx.lineTo(r * 0.32, -r * 0.85);
+    ctx.lineTo(0, -r * 0.45);
+    ctx.lineTo(-r * 0.32, -r * 0.85);
+    ctx.lineTo(-r * 0.92, -r * 0.55);
+    ctx.closePath();
+    ctx.fillStyle = flash ? '#ffffff' : primary;
+    ctx.fill();
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    // Inner armored spine & glowing visor slit
+    if (!flash) {
+      ctx.fillStyle = '#2d0a1e';
+      ctx.beginPath();
+      ctx.moveTo(0, r * 0.55);
+      ctx.lineTo(r * 0.36, -r * 0.25);
+      ctx.lineTo(-r * 0.36, -r * 0.25);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = accent;
+      ctx.fillRect(-5, 0, 10, 3);
+    }
+    ctx.restore();
+  }
+
+  private drawBarrierBruiser(
+    ctx: CanvasRenderingContext2D,
+    e: Enemy,
+    primary: string,
+    accent: string,
+    flash: boolean,
+    time: number,
+  ): void {
+    ctx.save();
+    ctx.translate(e.x, e.y);
+    const r = e.radius;
+
+    // Heavy armored violet shoulders & boxy mech chassis
+    ctx.fillStyle = flash ? '#ffffff' : '#3b0764';
+    this.chamferRect(ctx, -r * 0.95, -r * 0.72, r * 1.9, r * 1.32, 7);
+    ctx.fill();
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    if (!flash) {
+      // Shoulder pauldrons
+      ctx.fillStyle = primary;
+      this.roundRect(ctx, -r * 0.98, -r * 0.58, r * 0.56, r * 0.9, 4);
+      ctx.fill();
+      ctx.stroke();
+      this.roundRect(ctx, r * 0.42, -r * 0.58, r * 0.56, r * 0.9, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      // Glowing magenta optic visor
+      ctx.fillStyle = '#ff2bd6';
+      ctx.fillRect(-r * 0.34, -2, r * 0.68, 5);
+    }
+
+    // Prominent curved cyan frontal energy riot-shield whenever shieldHp > 0
+    if (e.shieldHp > 0) {
+      const pulse = 0.8 + 0.2 * Math.sin(time * 10 + e.id);
+      ctx.save();
+      ctx.strokeStyle = `rgba(0, 240, 255, ${0.35 * pulse})`;
+      ctx.lineWidth = 10;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, r * 0.05, r * 1.06, Math.PI * 0.16, Math.PI * 0.84);
+      ctx.stroke();
+
+      ctx.strokeStyle = flash ? '#ffffff' : accent;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, r * 0.05, r * 1.06, Math.PI * 0.16, Math.PI * 0.84);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, r * 0.05, r * 1.06, Math.PI * 0.28, Math.PI * 0.72);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  private drawBombBot(
+    ctx: CanvasRenderingContext2D,
+    e: Enemy,
+    primary: string,
+    accent: string,
+    flash: boolean,
+    time: number,
+  ): void {
+    ctx.save();
+    ctx.translate(e.x, e.y);
+    const r = e.radius;
+    const pulse = 0.5 + 0.5 * Math.sin(time * 14 + e.id);
+
+    // Pulsing volatile danger warning ring
+    ctx.strokeStyle = `rgba(255, 46, 99, ${0.3 + pulse * 0.45})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * (1.18 + pulse * 0.18), 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Spinning metallic spikes
+    ctx.save();
+    ctx.rotate(time * 3.8 + e.wobblePhase);
+    ctx.fillStyle = flash ? '#ffffff' : '#27272a';
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 2;
+    const spikes = 8;
+    for (let i = 0; i < spikes; i++) {
+      const a = (i / spikes) * Math.PI * 2;
+      ctx.save();
+      ctx.rotate(a);
+      ctx.beginPath();
+      ctx.moveTo(-3.5, -r * 0.78);
+      ctx.lineTo(3.5, -r * 0.78);
+      ctx.lineTo(0, -r * 1.18);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // Spherical hazard core body
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.86, 0, Math.PI * 2);
+    ctx.fillStyle = flash ? '#ffffff' : primary;
+    ctx.fill();
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+
+    // Glowing volatile inner reactor eye
+    if (!flash) {
+      ctx.fillStyle = pulse > 0.5 ? '#ff2e63' : accent;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * (0.36 + pulse * 0.12), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.16, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  private drawLaneSniper(
+    ctx: CanvasRenderingContext2D,
+    e: Enemy,
+    primary: string,
+    accent: string,
+    flash: boolean,
+    time: number,
+  ): void {
+    ctx.save();
+    ctx.translate(e.x, e.y);
+    const r = e.radius;
+    const charging = e.sniperState === 'aiming' || e.sniperState === 'firing';
+    const pulse = 0.5 + 0.5 * Math.sin(time * 22);
+
+    // Sharp magenta triangular turret-craft with twin forward rail prongs
+    ctx.beginPath();
+    ctx.moveTo(0, r * 1.15);
+    ctx.lineTo(r * 0.95, -r * 0.72);
+    ctx.lineTo(0, -r * 0.95);
+    ctx.lineTo(-r * 0.95, -r * 0.72);
+    ctx.closePath();
+    ctx.fillStyle = flash ? '#ffffff' : '#3b0740';
+    ctx.fill();
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Forward rail prongs
+    ctx.fillStyle = flash ? '#ffffff' : primary;
+    ctx.fillRect(-r * 0.42, 0, 4.5, r * 1.1);
+    ctx.fillRect(r * 0.42 - 4.5, 0, 4.5, r * 1.1);
+
+    // Central glowing targeting lens
+    if (charging) {
+      ctx.fillStyle = `rgba(255, 43, 214, ${0.45 + pulse * 0.35})`;
+      ctx.beginPath();
+      ctx.arc(0, r * 0.25, r * 0.58, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = charging ? '#ffffff' : accent;
+    ctx.strokeStyle = primary;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, r * 0.22, r * 0.28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  private drawLootSpeeder(
+    ctx: CanvasRenderingContext2D,
+    e: Enemy,
+    flash: boolean,
+    time: number,
+  ): void {
+    ctx.save();
+    ctx.translate(e.x, e.y);
+    const dir = e.speederDir ?? (e.vx >= 0 ? 1 : -1);
+    ctx.scale(dir, 1);
+
+    const w = e.radius * 2.45;
+    const h = e.radius * 1.05;
+    const pulse = 0.7 + 0.3 * Math.sin(time * 16);
+
+    // Neon cyan underglow pool beneath supercar
+    ctx.fillStyle = `rgba(0, 240, 255, ${0.38 * pulse})`;
+    ctx.beginPath();
+    ctx.ellipse(0, h * 0.35, w * 0.56, h * 0.48, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Headlight beam cone (front = +x)
+    const headGrad = ctx.createLinearGradient(w * 0.45, 0, w * 0.95, 0);
+    headGrad.addColorStop(0, 'rgba(254, 240, 138, 0.55)');
+    headGrad.addColorStop(1, 'rgba(254, 240, 138, 0)');
+    ctx.fillStyle = headGrad;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.46, -h * 0.22);
+    ctx.lineTo(w * 0.95, -h * 0.5);
+    ctx.lineTo(w * 0.95, h * 0.5);
+    ctx.lineTo(w * 0.46, h * 0.22);
+    ctx.closePath();
+    ctx.fill();
+
+    // Wedge Outrun supercar body silhouette
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.5, -h * 0.36);
+    ctx.lineTo(-w * 0.44, -h * 0.48);
+    ctx.lineTo(w * 0.14, -h * 0.44);
+    ctx.lineTo(w * 0.52, -h * 0.16);
+    ctx.lineTo(w * 0.52, h * 0.22);
+    ctx.lineTo(w * 0.38, h * 0.42);
+    ctx.lineTo(-w * 0.48, h * 0.42);
+    ctx.closePath();
+
+    const carGrad = ctx.createLinearGradient(-w / 2, -h / 2, w / 2, h / 2);
+    carGrad.addColorStop(0, '#ff7b00');
+    carGrad.addColorStop(0.5, '#fbbf24');
+    carGrad.addColorStop(1, '#ff2bd6');
+    ctx.fillStyle = flash ? '#ffffff' : carGrad;
+    ctx.fill();
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+
+    if (!flash) {
+      // Dark synthwave windshield cockpit
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.16, -h * 0.34);
+      ctx.lineTo(w * 0.16, -h * 0.32);
+      ctx.lineTo(w * 0.28, -h * 0.04);
+      ctx.lineTo(-w * 0.12, -h * 0.04);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#00f0ff';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Neon cyan side trim line
+      ctx.fillStyle = '#00f0ff';
+      ctx.fillRect(-w * 0.44, h * 0.12, w * 0.86, 3);
+
+      // Glowing red rear tail-light bar + exhaust trail
+      ctx.fillStyle = '#ff2e63';
+      ctx.fillRect(-w * 0.52, -h * 0.26, 4.5, h * 0.52);
+
+      // Gold rotating roof loot beacon
+      ctx.fillStyle = pulse > 0.8 ? '#ffffff' : '#fde047';
+      ctx.beginPath();
+      ctx.arc(-w * 0.05, -h * 0.46, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  private drawMiniBoss(
+    ctx: CanvasRenderingContext2D,
+    e: Enemy,
+    primary: string,
+    accent: string,
+    flash: boolean,
+    time: number,
+  ): void {
+    ctx.save();
+    ctx.translate(e.x, e.y);
+    const r = e.radius;
+    const pulse = 0.75 + 0.25 * Math.sin(time * 8);
+
+    // Outer crimson/gold menace aura
+    ctx.fillStyle = `rgba(225, 29, 72, ${0.24 * pulse})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.22, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Wide Enforcer Dreadnought main hull
+    ctx.beginPath();
+    ctx.moveTo(0, r * 0.95);
+    ctx.lineTo(r * 0.72, r * 0.52);
+    ctx.lineTo(r * 1.12, -r * 0.22);
+    ctx.lineTo(r * 0.85, -r * 0.88);
+    ctx.lineTo(-r * 0.85, -r * 0.88);
+    ctx.lineTo(-r * 1.12, -r * 0.22);
+    ctx.lineTo(-r * 0.72, r * 0.52);
+    ctx.closePath();
+    ctx.fillStyle = flash ? '#ffffff' : '#2a0818';
+    ctx.fill();
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 3.6;
+    ctx.stroke();
+
+    if (!flash) {
+      // Twin armored crimson-gold shoulder weapon plates
+      ctx.fillStyle = primary;
+      this.chamferRect(ctx, -r * 1.08, -r * 0.62, r * 0.6, r * 0.96, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      this.chamferRect(ctx, r * 0.48, -r * 0.62, r * 0.6, r * 0.96, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      // Gold trim chevrons
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.45, -r * 0.28);
+      ctx.lineTo(0, r * 0.35);
+      ctx.lineTo(r * 0.45, -r * 0.28);
+      ctx.stroke();
+
+      // Glowing Dreadnought reactor core
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(0, -r * 0.05, r * 0.24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, -r * 0.05, r * 0.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Frontal energy shield arc if shieldHp > 0
+    if (e.shieldHp > 0) {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 4.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 4, r * 1.15, Math.PI * 0.15, Math.PI * 0.85);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  private drawEnemyHealthBar(ctx: CanvasRenderingContext2D, e: Enemy, primary: string): void {
+    const isSpecial = e.kind === 'mini_boss' || e.kind === 'loot_speeder';
+    if (!isSpecial && e.hp >= e.maxHp && e.shieldHp >= e.maxShieldHp) return;
+
+    const barW =
+      e.kind === 'mini_boss' ? 84 : e.kind === 'loot_speeder' ? 76 : Math.max(30, e.radius * 1.8);
+    const barH = isSpecial ? 6.5 : 4.5;
+    const barY = e.y - e.radius - (isSpecial ? 15 : 10);
+
+    // HP bar
+    const hpPct = Math.max(0, Math.min(1, e.hp / Math.max(1, e.maxHp)));
+    ctx.fillStyle = 'rgba(7, 5, 18, 0.86)';
+    ctx.fillRect(e.x - barW / 2, barY, barW, barH);
+    ctx.fillStyle = e.kind === 'loot_speeder' ? '#fbbf24' : primary;
+    ctx.fillRect(e.x - barW / 2 + 1, barY + 1, (barW - 2) * hpPct, barH - 2);
+
+    // Optional frontal shield bar right above HP bar
+    if (e.maxShieldHp > 0 && e.shieldHp > 0) {
+      const shPct = Math.max(0, Math.min(1, e.shieldHp / e.maxShieldHp));
+      ctx.fillStyle = 'rgba(7, 5, 18, 0.86)';
+      ctx.fillRect(e.x - barW / 2, barY - 5, barW, 4);
+      ctx.fillStyle = '#00f0ff';
+      ctx.fillRect(e.x - barW / 2 + 1, barY - 4, (barW - 2) * shPct, 2);
+    }
+
+    // Special callout header for Loot-Speeder & Mini-Boss
+    if (e.kind === 'loot_speeder' || e.kind === 'mini_boss') {
+      const labelY = e.maxShieldHp > 0 && e.shieldHp > 0 ? barY - 8 : barY - 3;
+      ctx.font = `900 9px ${FONT_MONO}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = INK_DARK;
+      const text = e.kind === 'loot_speeder' ? '⚡ LOOT SPEEDER!' : 'ENFORCER';
+      ctx.strokeText(text, e.x, labelY);
+      ctx.fillStyle = e.kind === 'loot_speeder' ? '#fde047' : '#fb7185';
+      ctx.fillText(text, e.x, labelY);
+    }
+  }
+
+  private drawBoss(ctx: CanvasRenderingContext2D, boss: SectorBoss, time: number): void {
+    ctx.save();
+    const bx = boss.x;
+    const by = boss.y;
+    const hw = boss.w / 2;
+    const hh = boss.h / 2;
+    const pulse = 0.75 + 0.25 * Math.sin(time * 8);
+
+    // Roaring hover-rig engine thrusters along rear (top) edge
+    const engineXs = [-hw * 0.68, -hw * 0.28, hw * 0.28, hw * 0.68];
+    for (let i = 0; i < engineXs.length; i++) {
+      const ex = bx + engineXs[i];
+      const flameH = 18 + 10 * Math.sin(time * 24 + i * 1.7);
+      const eGrad = ctx.createLinearGradient(ex, by - hh, ex, by - hh - flameH);
+      eGrad.addColorStop(0, '#00f0ff');
+      eGrad.addColorStop(0.5, '#ff2bd6');
+      eGrad.addColorStop(1, 'rgba(255, 43, 214, 0)');
+      ctx.fillStyle = eGrad;
+      ctx.beginPath();
+      ctx.moveTo(ex - 11, by - hh + 4);
+      ctx.lineTo(ex + 11, by - hh + 4);
+      ctx.lineTo(ex, by - hh - flameH);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Underglow shadow beneath massive War-Rig
+    ctx.fillStyle = `rgba(255, 43, 214, ${0.2 * pulse})`;
+    ctx.beginPath();
+    ctx.ellipse(bx, by + 10, hw * 1.06, hh * 0.95, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Main stylized neon-chrome Outrun War-Rig hull
+    ctx.beginPath();
+    ctx.moveTo(bx - hw, by - hh * 0.45);
+    ctx.lineTo(bx - hw * 0.82, by - hh);
+    ctx.lineTo(bx + hw * 0.82, by - hh);
+    ctx.lineTo(bx + hw, by - hh * 0.45);
+    ctx.lineTo(bx + hw * 0.94, by + hh * 0.55);
+    ctx.lineTo(bx + hw * 0.52, by + hh * 0.92);
+    ctx.lineTo(bx - hw * 0.52, by + hh * 0.92);
+    ctx.lineTo(bx - hw * 0.94, by + hh * 0.55);
+    ctx.closePath();
+
+    const hullGrad = ctx.createLinearGradient(bx, by - hh, bx, by + hh);
+    hullGrad.addColorStop(0, '#2e1a4a');
+    hullGrad.addColorStop(0.45, '#191130');
+    hullGrad.addColorStop(1, '#26143a');
+    ctx.fillStyle = boss.hitFlash > 0 ? '#ffffff' : hullGrad;
+    ctx.fill();
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 4.5;
+    ctx.stroke();
+
+    if (boss.hitFlash <= 0) {
+      // Chrome deck armor plates & Outrun neon stripes
+      ctx.strokeStyle = '#ff2bd6';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(bx - hw * 0.85, by - hh * 0.3);
+      ctx.lineTo(bx + hw * 0.85, by - hh * 0.3);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#00f0ff';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(bx - hw * 0.72, by + hh * 0.42);
+      ctx.lineTo(bx + hw * 0.72, by + hh * 0.42);
+      ctx.stroke();
+    }
+
+    // Draw independent BossParts (turrets & armor pod first, crit_core last for visibility)
+    const orderedParts = [...boss.parts].sort((a, b) =>
+      a.kind === 'crit_core' ? 1 : b.kind === 'crit_core' ? -1 : 0,
+    );
+    for (const part of orderedParts) {
+      this.drawBossPart(ctx, boss, part, time);
+    }
+
+    // Master Hull HP bar & phase header above War-Rig
+    this.drawBossHeaderBar(ctx, boss);
+
+    ctx.restore();
+  }
+
+  private drawBossPart(
+    ctx: CanvasRenderingContext2D,
+    boss: SectorBoss,
+    part: BossPart,
+    time: number,
+  ): void {
+    const px = boss.x + part.offsetX;
+    const py = boss.y + part.offsetY;
+    const hw = part.w / 2;
+    const hh = part.h / 2;
+    const flash = part.hitFlash > 0;
+
+    ctx.save();
+
+    if (part.destroyed) {
+      // Scorched crater with flickering sparks/smoke
+      ctx.fillStyle = '#090612';
+      this.chamferRect(ctx, px - hw * 0.85, py - hh * 0.85, part.w * 0.85, part.h * 0.85, 6);
+      ctx.fill();
+      ctx.strokeStyle = '#3f2e4d';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Flickering ember dot
+      const spark = Math.sin(time * 18 + part.id * 3);
+      if (spark > 0.2) {
+        ctx.fillStyle = '#fb923c';
+        ctx.beginPath();
+        ctx.arc(px + Math.sin(time * 9 + part.id) * 5, py - 3, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      return;
+    }
+
+    switch (part.kind) {
+      case 'left_turret':
+      case 'right_turret': {
+        // Armored side cannon pod
+        ctx.fillStyle = flash ? '#ffffff' : '#3a1444';
+        this.chamferRect(ctx, px - hw, py - hh, part.w, part.h, 6);
+        ctx.fill();
+        ctx.strokeStyle = INK_DARK;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        // Twin forward cannon barrels
+        ctx.fillStyle = flash ? '#ffffff' : '#64748b';
+        ctx.fillRect(px - 10, py + hh - 4, 6, 15);
+        ctx.fillRect(px + 4, py + hh - 4, 6, 15);
+        ctx.fillStyle = '#ff2e63';
+        ctx.fillRect(px - 9, py + hh + 7, 4, 4);
+        ctx.fillRect(px + 5, py + hh + 7, 4, 4);
+
+        // Turret trim
+        ctx.strokeStyle = '#ff2e63';
+        ctx.lineWidth = 1.6;
+        this.chamferRect(ctx, px - hw + 2, py - hh + 2, part.w - 4, part.h - 4, 5);
+        ctx.stroke();
+
+        this.drawBossPartHpBar(ctx, px, py - hh - 7, part.w, part.hp, part.maxHp, '#ff2e63');
+        break;
+      }
+
+      case 'armor_pod': {
+        // Heavy central neon-shielded armor prow
+        ctx.fillStyle = flash ? '#ffffff' : '#1e293b';
+        this.chamferRect(ctx, px - hw, py - hh, part.w, part.h, 8);
+        ctx.fill();
+        ctx.strokeStyle = INK_DARK;
+        ctx.lineWidth = 3.2;
+        ctx.stroke();
+
+        if (!flash) {
+          ctx.strokeStyle = '#00f0ff';
+          ctx.lineWidth = 2.2;
+          this.chamferRect(ctx, px - hw + 2, py - hh + 2, part.w - 4, part.h - 4, 6);
+          ctx.stroke();
+
+          // Armor chevron vents
+          ctx.strokeStyle = 'rgba(103, 232, 249, 0.7)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(px - 18, py - 4);
+          ctx.lineTo(px, py + 7);
+          ctx.lineTo(px + 18, py - 4);
+          ctx.stroke();
+        }
+
+        this.drawBossPartHpBar(ctx, px, py + hh + 5, part.w, part.hp, part.maxHp, '#00f0ff');
+        break;
+      }
+
+      case 'crit_core': {
+        const pulse = 0.7 + 0.3 * Math.sin(time * 12);
+        const radius = Math.min(hw, hh);
+
+        if (!part.exposed) {
+          // Shielded / dimmed reactor behind cyan lock bars
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+          ctx.beginPath();
+          ctx.arc(px, py, radius, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          ctx.fillStyle = 'rgba(251, 191, 36, 0.35)';
+          ctx.beginPath();
+          ctx.arc(px, py, radius * 0.55, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Lock bars
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(px - radius * 0.8, py - 4);
+          ctx.lineTo(px + radius * 0.8, py - 4);
+          ctx.moveTo(px - radius * 0.8, py + 4);
+          ctx.lineTo(px + radius * 0.8, py + 4);
+          ctx.stroke();
+        } else {
+          // EXPOSED CRIT CORE: Blazing solar-gold + magenta reactor with spinning reticle!
+          ctx.fillStyle = `rgba(255, 43, 214, ${0.4 * pulse})`;
+          ctx.beginPath();
+          ctx.arc(px, py, radius * 1.45, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = flash ? '#ffffff' : '#fbbf24';
+          ctx.beginPath();
+          ctx.arc(px, py, radius * 0.92, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#ff2bd6';
+          ctx.lineWidth = 2.6;
+          ctx.stroke();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(px, py, radius * 0.42 * pulse, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Rotating holographic targeting reticle
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(time * 2.5);
+          ctx.strokeStyle = '#fef08a';
+          ctx.lineWidth = 1.8;
+          for (let i = 0; i < 4; i++) {
+            ctx.rotate(Math.PI / 2);
+            ctx.beginPath();
+            ctx.moveTo(radius * 1.05, 0);
+            ctx.lineTo(radius * 1.42, 0);
+            ctx.stroke();
+          }
+          ctx.restore();
+
+          // CRIT CORE! label + HP bar
+          ctx.font = `900 9px ${FONT_MONO}`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = INK_DARK;
+          ctx.strokeText('CRIT CORE!', px, py + radius + 5);
+          ctx.fillStyle = '#fde047';
+          ctx.fillText('CRIT CORE!', px, py + radius + 5);
+
+          this.drawBossPartHpBar(ctx, px, py - radius - 8, part.w + 8, part.hp, part.maxHp, '#fbbf24');
+        }
+        break;
+      }
+    }
+
+    ctx.restore();
+  }
+
+  private drawBossPartHpBar(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    y: number,
+    w: number,
+    hp: number,
+    maxHp: number,
+    color: string,
+  ): void {
+    const pct = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
+    ctx.fillStyle = 'rgba(7, 5, 18, 0.88)';
+    ctx.fillRect(cx - w / 2, y, w, 4.5);
+    ctx.fillStyle = color;
+    ctx.fillRect(cx - w / 2 + 1, y + 1, (w - 2) * pct, 2.5);
+  }
+
+  private drawBossHeaderBar(ctx: CanvasRenderingContext2D, boss: SectorBoss): void {
+    const barW = Math.min(ROAD_W - 24, 286);
+    const barH = 10;
+    const barX = ROAD_CENTER - barW / 2;
+    const barY = Math.max(94, boss.y - boss.h / 2 - 24);
+    const hpPct = Math.max(0, Math.min(1, boss.hp / Math.max(1, boss.maxHp)));
+
+    // Header text
+    ctx.font = `900 10px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = INK_DARK;
+    const header = `${boss.name} · PHASE ${boss.phase}`;
+    ctx.strokeText(header, ROAD_CENTER, barY - 3);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillText(header, ROAD_CENTER, barY - 3);
+
+    // Master hull HP bar
+    ctx.fillStyle = 'rgba(7, 5, 18, 0.92)';
+    this.roundRect(ctx, barX - 2, barY - 2, barW + 4, barH + 4, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#ff2bd6';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    const fillGrad = ctx.createLinearGradient(barX, barY, barX + barW, barY);
+    fillGrad.addColorStop(0, '#ff2e63');
+    fillGrad.addColorStop(0.65, '#ff7b00');
+    fillGrad.addColorStop(1, '#fbbf24');
+    ctx.fillStyle = fillGrad;
+    this.roundRect(ctx, barX, barY, Math.max(0, barW * hpPct), barH, 3);
+    ctx.fill();
+  }
+
+  // =========================================================================
+  // 7. HYBRID SQUAD: TROOPER PACK, 2 WINGMEN, HERO, 2 ORBITAL DRONES (P1-3, P1-5)
+  // =========================================================================
+
+  private drawSquad(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    // 1. Standard troopers behind veterans
+    for (const unit of state.trooperUnits) {
+      if (!unit.isVeteran) {
+        this.drawTrooperUnit(ctx, unit, state.time);
+      }
+    }
+    for (const unit of state.trooperUnits) {
+      if (unit.isVeteran) {
+        this.drawTrooperUnit(ctx, unit, state.time);
+      }
+    }
+
+    // 2. Flanking Wingmen (left & right of Hero)
+    for (const wingman of state.wingmen) {
+      this.drawWingman(ctx, wingman, state.playerX, state.playerBankAngle, state.time);
+    }
+
+    // 3. Center Apex Hero
+    this.drawHero(ctx, state);
+
+    // 4. Compact Squad Pill Badge beneath formation
+    this.drawSquadPillBadge(ctx, state.playerX, state.trooperCount, state.veteranCount);
+
+    // 5. Orbital Drones + active drone laser/zap beams
+    for (const drone of state.drones) {
+      this.drawDrone(ctx, drone, state.time);
+    }
+  }
+
+  private drawTrooperUnit(
+    ctx: CanvasRenderingContext2D,
+    unit: SquadDisplayUnit,
+    time: number,
+  ): void {
+    ctx.save();
+    ctx.translate(unit.x, unit.y);
+    const s = unit.scale;
+
+    if (unit.isVeteran) {
+      // VETERAN TROOPER (condensed from 10 standard troopers): larger solar-gold/magenta elite
+      const pulse = 0.8 + 0.2 * Math.sin(time * 9 + unit.x);
+      const r = 9.5 * s;
+
+      // Golden elite aura ring
+      ctx.fillStyle = `rgba(251, 191, 36, ${0.26 * pulse})`;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.45, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = `rgba(255, 43, 214, ${0.65 * pulse})`;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.25, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Forward blaster barrel
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(-2, -r * 1.45, 4, r * 0.8);
+
+      // Elite shoulder armor
+      ctx.fillStyle = '#4c1d95';
+      this.chamferRect(ctx, -r, -r * 0.55, r * 2, r * 1.25, 4);
+      ctx.fill();
+      ctx.strokeStyle = INK_DARK;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      // Solar-gold crown/helmet & glowing magenta visor
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.1);
+      ctx.lineTo(r * 0.72, -r * 0.25);
+      ctx.lineTo(r * 0.5, r * 0.55);
+      ctx.lineTo(-r * 0.5, r * 0.55);
+      ctx.lineTo(-r * 0.72, -r * 0.25);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = INK_DARK;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      // Visor + elite chevron crest
+      ctx.fillStyle = '#ff2bd6';
+      ctx.fillRect(-r * 0.45, -r * 0.35, r * 0.9, 2.8);
+
+      // Tiny star/crown dot at apex
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, -r * 0.72, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Standard compact neon-cyan/indigo armored trooper
+      const r = 6.6 * s;
+
+      // Tiny forward pulse carbine
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(-1.4, -r * 1.35, 2.8, r * 0.75);
+
+      // Compact indigo armored shoulders
+      ctx.fillStyle = '#1e1b4b';
+      this.roundRect(ctx, -r, -r * 0.5, r * 2, r * 1.15, 3);
+      ctx.fill();
+      ctx.strokeStyle = INK_DARK;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      // Helmet + cyan visor
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(0, -r * 0.1, r * 0.62, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = INK_DARK;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(-r * 0.38, -r * 0.32, r * 0.76, 2.2);
+    }
+
+    ctx.restore();
+  }
+
+  private drawWingman(
+    ctx: CanvasRenderingContext2D,
+    wingman: WingmanSlot,
+    playerX: number,
+    bankAngle: number,
+    time: number,
+  ): void {
+    const cfg = WINGMAN_CONFIGS[wingman.id];
+    const isOverdrive = wingman.level === 3;
+    const accent = isOverdrive ? cfg.overdriveColor : cfg.color;
+    const offsetX = wingman.side === 'left' ? -42 : 42;
+    const wx = Math.max(ROAD_LEFT + 20, Math.min(ROAD_RIGHT - 20, playerX + offsetX));
+    const recoilY = wingman.muzzleFlash > 0 ? 3 : 0;
+    const wy = PLAYER_Y + 11 + recoilY;
+    const pulse = 0.75 + 0.25 * Math.sin(time * 9 + (wingman.side === 'left' ? 0 : 2));
+
+    ctx.save();
+    ctx.translate(wx, wy);
+    ctx.rotate(bankAngle * 0.65);
+
+    // Overdrive neon halo for Lv.3 MAX
+    if (isOverdrive) {
+      ctx.fillStyle = this.hexToRgba(accent, 0.24 * pulse);
+      ctx.beginPath();
+      ctx.arc(0, 0, 21, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = this.hexToRgba(accent, 0.8 * pulse);
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 18.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Distinct silhouette per Wingman archetype
+    if (wingman.id === 'vanguard_bruiser') {
+      // Bulky magenta shoulder-cannon mech
+      ctx.fillStyle = '#2e1042';
+      this.chamferRect(ctx, -14, -10, 28, 22, 5);
+      ctx.fill();
+      ctx.strokeStyle = INK_DARK;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+
+      // Wide blast pauldrons + heavy shoulder scatter cannon
+      ctx.fillStyle = accent;
+      this.roundRect(ctx, -16, -8, 8, 15, 3);
+      ctx.fill();
+      ctx.stroke();
+      this.roundRect(ctx, 8, -8, 8, 15, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      // Forward flared scatter barrel
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(-4, -18, 8, 10);
+      ctx.strokeRect(-4, -18, 8, 10);
+      ctx.fillStyle = accent;
+      ctx.fillRect(-5, -19, 10, 3);
+    } else if (wingman.id === 'breacher_mech') {
+      // Boxy orange missile-pod walker
+      ctx.fillStyle = '#33170b';
+      this.roundRect(ctx, -13, -10, 26, 21, 4);
+      ctx.fill();
+      ctx.strokeStyle = INK_DARK;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+
+      // Twin shoulder rocket racks
+      ctx.fillStyle = accent;
+      this.roundRect(ctx, -15, -14, 9, 13, 2);
+      ctx.fill();
+      ctx.stroke();
+      this.roundRect(ctx, 6, -14, 9, 13, 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Missile tube dots
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(-13, -12, 2.5, 2.5);
+      ctx.fillRect(-9.5, -12, 2.5, 2.5);
+      ctx.fillRect(8, -12, 2.5, 2.5);
+      ctx.fillRect(11.5, -12, 2.5, 2.5);
+
+      // Visor core
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-5, -3, 10, 4);
+    } else {
+      // heavy_gunner: Wide cyan twin-barrel minigunner
+      ctx.fillStyle = '#0c2138';
+      this.chamferRect(ctx, -15, -9, 30, 20, 5);
+      ctx.fill();
+      ctx.strokeStyle = INK_DARK;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+
+      // Twin rotary barrels extending forward
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(-10, -20, 4.5, 13);
+      ctx.fillRect(5.5, -20, 4.5, 13);
+      ctx.fillStyle = accent;
+      ctx.fillRect(-11, -18, 6.5, 3);
+      ctx.fillRect(4.5, -18, 6.5, 3);
+
+      // Center chest core
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(0, 0, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Muzzle flash bloom
+    if (wingman.muzzleFlash > 0) {
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, -21, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = this.hexToRgba(accent, 0.7);
+      ctx.beginPath();
+      ctx.arc(0, -21, 11, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+
+    // Level pips / MAX overdrive pill right below Wingman
+    ctx.save();
+    if (isOverdrive) {
+      ctx.fillStyle = 'rgba(7, 5, 18, 0.9)';
+      this.roundRect(ctx, wx - 14, wy + 13, 28, 11, 3);
+      ctx.fill();
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = '#fef08a';
+      ctx.font = `900 7.5px ${FONT_MONO}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('MAX', wx, wy + 19);
+    } else {
+      const pipGap = 6.5;
+      for (let i = 0; i < 3; i++) {
+        const px = wx + (i - 1) * pipGap;
+        ctx.fillStyle = i < wingman.level ? accent : 'rgba(148, 163, 184, 0.28)';
+        ctx.beginPath();
+        ctx.arc(px, wy + 17, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawHero(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    const x = state.playerX;
+    const y = PLAYER_Y;
+    const weaponCfg = WEAPON_ARCHETYPES[state.weapon.archetype];
+    const rarityMeta = RARITY_TABLE[state.weapon.rarity];
+    const invulnBlink = state.heroInvulnTimer > 0 && Math.floor(state.time * 18) % 2 === 0;
+
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Sync Grace or invuln outer ring
+    if (state.graceTimer > 0 || state.heroInvulnTimer > 0) {
+      const pulse = 0.65 + 0.35 * Math.sin(state.time * 16);
+      ctx.strokeStyle =
+        state.graceTimer > 0
+          ? `rgba(0, 240, 255, ${0.75 * pulse})`
+          : `rgba(255, 255, 255, ${0.75 * pulse})`;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, 27 + pulse * 3, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Hero Shield protective translucent cyan arc when heroShield > 0
+    if (state.heroShield > 0 && state.heroMaxShield > 0) {
+      const shPct = Math.max(0.15, Math.min(1, state.heroShield / state.heroMaxShield));
+      const arcSpan = Math.PI * (0.42 + shPct * 0.52);
+      const startA = -Math.PI / 2 - arcSpan / 2;
+      const endA = -Math.PI / 2 + arcSpan / 2;
+
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.24)';
+      ctx.lineWidth = 8;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, 25, startA, endA);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#67e8f9';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 25, startA, endA);
+      ctx.stroke();
+    }
+
+    ctx.rotate(state.playerBankAngle);
+    if (invulnBlink) {
+      ctx.globalAlpha = 0.6;
+    }
+
+    // Weapon-rarity underglow
+    ctx.fillStyle = this.hexToRgba(rarityMeta.color, 0.22);
+    ctx.beginPath();
+    ctx.ellipse(0, 5, 20, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Twin synth-thruster back-pack flames
+    const jetH = 9 + 5 * Math.sin(state.time * 32);
+    ctx.fillStyle = '#00f0ff';
+    ctx.beginPath();
+    ctx.moveTo(-9, 13);
+    ctx.lineTo(-4, 13);
+    ctx.lineTo(-6.5, 13 + jetH);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(4, 13);
+    ctx.lineTo(9, 13);
+    ctx.lineTo(6.5, 13 + jetH);
+    ctx.closePath();
+    ctx.fill();
+
+    // Sleek cel-shaded cyber-trooper / Outrun mech-suit silhouette
+    ctx.beginPath();
+    ctx.moveTo(0, -21);
+    ctx.lineTo(13, -8);
+    ctx.lineTo(19, 6);
+    ctx.lineTo(11, 14);
+    ctx.lineTo(5, 11);
+    ctx.lineTo(-5, 11);
+    ctx.lineTo(-11, 14);
+    ctx.lineTo(-19, 6);
+    ctx.lineTo(-13, -8);
+    ctx.closePath();
+    ctx.fillStyle = '#1b1438';
+    ctx.fill();
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+
+    // Sculpted chrome-indigo shoulders & magenta/cyan neon trim
+    ctx.strokeStyle = '#00f0ff';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-15, 4);
+    ctx.lineTo(-9, -6);
+    ctx.moveTo(15, 4);
+    ctx.lineTo(9, -6);
+    ctx.stroke();
+
+    // Forward weapon barrel matched to current archetype
+    ctx.fillStyle = '#e2e8f0';
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 1.8;
+    if (state.weapon.archetype === 'volt_rail_lance') {
+      ctx.fillRect(-3.5, -31, 2.5, 16);
+      ctx.fillRect(1, -31, 2.5, 16);
+      ctx.fillStyle = weaponCfg.projectileColor;
+      ctx.fillRect(-1.2, -30, 2.4, 14);
+    } else if (state.weapon.archetype === 'prism_scattergun') {
+      ctx.beginPath();
+      ctx.moveTo(-4, -14);
+      ctx.lineTo(-7, -25);
+      ctx.lineTo(7, -25);
+      ctx.lineTo(4, -14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (state.weapon.archetype === 'gyro_rocket_pod') {
+      this.roundRect(ctx, -7, -24, 14, 11, 2.5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = weaponCfg.projectileColor;
+      ctx.fillRect(-5, -23, 10, 3);
+    } else {
+      ctx.fillRect(-5, -26, 3.2, 13);
+      ctx.fillRect(1.8, -26, 3.2, 13);
+    }
+
+    // Weapon-colored chest core
+    ctx.fillStyle = weaponCfg.projectileColor;
+    ctx.beginPath();
+    ctx.arc(0, 1, 4.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, 1, 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cyber-helmet & glowing visor
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(0, -9, 7.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#ff2bd6';
+    ctx.beginPath();
+    ctx.moveTo(-6, -11);
+    ctx.lineTo(6, -11);
+    ctx.lineTo(4.5, -7.5);
+    ctx.lineTo(-4.5, -7.5);
+    ctx.closePath();
+    ctx.fill();
+
+    // Muzzle flash bloom
+    if (state.muzzleFlashTimer > 0) {
+      const f = Math.min(1, state.muzzleFlashTimer * 16);
+      const tipY = state.weapon.archetype === 'volt_rail_lance' ? -33 : -28;
+      ctx.fillStyle = this.hexToRgba(weaponCfg.projectileColor, 0.72 * f);
+      ctx.beginPath();
+      ctx.arc(0, tipY, 12 * f, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, tipY, 5.5 * f, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  private drawSquadPillBadge(
+    ctx: CanvasRenderingContext2D,
+    playerX: number,
+    trooperCount: number,
+    veteranCount: number,
+  ): void {
+    ctx.save();
+    const hasVets = veteranCount > 0;
+    const pillW = hasVets ? 82 : 48;
+    const pillH = 18;
+    const cx = Math.max(
+      ROAD_LEFT + pillW / 2 + 6,
+      Math.min(ROAD_RIGHT - pillW / 2 - 6, playerX),
+    );
+    const cy = PLAYER_Y + 46;
+
+    ctx.fillStyle = 'rgba(9, 7, 24, 0.9)';
+    this.roundRect(ctx, cx - pillW / 2, cy - pillH / 2, pillW, pillH, 9);
+    ctx.fill();
+    ctx.strokeStyle = hasVets ? '#fbbf24' : '#38bdf8';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.textBaseline = 'middle';
+    ctx.font = `900 10.5px ${FONT_MONO}`;
+
+    if (hasVets) {
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(`x${trooperCount}`, cx - 2, cy + 0.5);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#fde047';
+      ctx.fillText(` ★${veteranCount}`, cx - 1, cy + 0.5);
+    } else {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(`x${trooperCount}`, cx, cy + 0.5);
+    }
+    ctx.restore();
+  }
+
+  private drawDrone(ctx: CanvasRenderingContext2D, drone: DroneSlot, time: number): void {
+    const cfg = DRONE_CONFIGS[drone.id];
+    const isOverdrive = drone.level === 3;
+    const accent = isOverdrive ? cfg.overdriveColor : cfg.color;
+    const bob = Math.sin(time * 5.2 + drone.slotIndex * Math.PI) * 3.5;
+    const dx = drone.x;
+    const dy = drone.y + bob;
+
+    ctx.save();
+
+    // Active laser/zap beam to target
+    if (drone.beamTimer > 0) {
+      const beamAlpha = Math.min(1, drone.beamTimer * 5.5);
+      const beamColor = drone.beamColor || accent;
+
+      ctx.save();
+      ctx.strokeStyle = this.hexToRgba(beamColor, 0.45 * beamAlpha);
+      ctx.lineWidth = isOverdrive ? 9 : 6.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(dx, dy);
+      ctx.lineTo(drone.beamTargetX, drone.beamTargetY);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = isOverdrive ? 2.6 : 1.8;
+      ctx.beginPath();
+      ctx.moveTo(dx, dy);
+      ctx.lineTo(drone.beamTargetX, drone.beamTargetY);
+      ctx.stroke();
+
+      // Impact glow burst at target
+      ctx.fillStyle = this.hexToRgba(beamColor, 0.8 * beamAlpha);
+      ctx.beginPath();
+      ctx.arc(drone.beamTargetX, drone.beamTargetY, 8 * beamAlpha, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(drone.beamTargetX, drone.beamTargetY, 3.5 * beamAlpha, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.translate(dx, dy);
+
+    // Overdrive halo for Lv.3
+    if (isOverdrive) {
+      ctx.strokeStyle = this.hexToRgba(accent, 0.85);
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 14 + Math.sin(time * 10) * 1.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Drone underglow
+    ctx.fillStyle = this.hexToRgba(accent, 0.25);
+    ctx.beginPath();
+    ctx.arc(0, 0, 12, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Distinct silhouette per DroneId
+    ctx.strokeStyle = INK_DARK;
+    ctx.lineWidth = 2;
+
+    switch (drone.id) {
+      case 'gate_hacker': {
+        // Emerald diamond cyber-deck probe with twin antennae
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(-4, -8);
+        ctx.lineTo(-7, -14);
+        ctx.moveTo(4, -8);
+        ctx.lineTo(7, -14);
+        ctx.stroke();
+
+        ctx.fillStyle = '#064e3b';
+        ctx.beginPath();
+        ctx.moveTo(0, -10);
+        ctx.lineTo(10, 0);
+        ctx.lineTo(0, 10);
+        ctx.lineTo(-10, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = INK_DARK;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = accent;
+        ctx.fillRect(-3.5, -3.5, 7, 7);
+        break;
+      }
+      case 'lockon_sniper': {
+        // Violet triangular targeting eye with forward sniper lens
+        ctx.fillStyle = '#3b0764';
+        ctx.beginPath();
+        ctx.moveTo(0, -13);
+        ctx.lineTo(10, 7);
+        ctx.lineTo(-10, 7);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.arc(0, 0, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(0, 0, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+      case 'tesla_sentinel': {
+        // Cyan circular coil-orb
+        ctx.fillStyle = '#083344';
+        ctx.beginPath();
+        ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, 6, time * 4, time * 4 + Math.PI * 1.3);
+        ctx.stroke();
+
+        ctx.fillStyle = '#e0f2fe';
+        ctx.beginPath();
+        ctx.arc(0, 0, 3, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+      case 'magnet_scrap_bot': {
+        // Gold horseshoe/collector ring drone
+        ctx.fillStyle = '#422006';
+        this.fillHexagon(ctx, 0, 0, 9.5);
+        ctx.strokeStyle = INK_DARK;
+        ctx.lineWidth = 2;
+        this.strokeHexagon(ctx, 0, 0, 9.5);
+
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(0, 1, 5.2, Math.PI * 0.9, Math.PI * 2.1);
+        ctx.stroke();
+
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(-6.5, 1, 3, 3.5);
+        ctx.fillRect(3.5, 1, 3, 3.5);
+        break;
+      }
+    }
+
+    // Tiny Lv.1/2/3 badge under drone
+    ctx.fillStyle = isOverdrive ? '#fef08a' : accent;
+    ctx.font = `900 7px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText(isOverdrive ? 'MAX' : `L${drone.level}`, 0, 11);
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 8. PROJECTILES, ACTIVE BEAMS & VFX (P1-4, P1-6)
+  // =========================================================================
+
+  private drawBullets(ctx: CanvasRenderingContext2D, bullets: Bullet[], time: number): void {
+    for (const b of bullets) {
+      if (!b.active) continue;
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.rotate(Math.atan2(b.vy, b.vx) + Math.PI / 2);
+
+      const isTrooper = b.source === 'trooper';
+      const isVeteran = b.source === 'veteran';
+      const isCrit = b.critTier >= 1;
+      const color = isVeteran ? '#fbbf24' : b.color;
+      const scale = isTrooper ? 0.78 : isVeteran ? 0.95 : 1;
+      ctx.scale(scale, scale);
+
+      switch (b.archetype) {
+        case 'pulse_repeater': {
+          // Glowing cyan plasma bolt capsule with bright core
+          const w = Math.max(3, b.width);
+          const l = Math.max(12, b.length);
+          ctx.fillStyle = this.hexToRgba(color, 0.35);
+          this.roundRect(ctx, -w * 1.1, -l * 0.6, w * 2.2, l * 1.2, w);
+          ctx.fill();
+
+          ctx.fillStyle = color;
+          this.roundRect(ctx, -w * 0.55, -l * 0.5, w * 1.1, l, w * 0.55);
+          ctx.fill();
+
+          ctx.fillStyle = '#ffffff';
+          this.roundRect(ctx, -w * 0.25, -l * 0.42, w * 0.5, l * 0.72, w * 0.25);
+          ctx.fill();
+          break;
+        }
+
+        case 'prism_scattergun': {
+          // Faceted glowing magenta prism diamond shard
+          const w = Math.max(3.6, b.width);
+          const l = Math.max(11, b.length);
+          ctx.fillStyle = this.hexToRgba(color, 0.38);
+          ctx.beginPath();
+          ctx.moveTo(0, -l * 0.75);
+          ctx.lineTo(w * 1.15, 0);
+          ctx.lineTo(0, l * 0.65);
+          ctx.lineTo(-w * 1.15, 0);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.moveTo(0, -l * 0.58);
+          ctx.lineTo(w * 0.72, 0);
+          ctx.lineTo(0, l * 0.48);
+          ctx.lineTo(-w * 0.72, 0);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(0, -l * 0.1, w * 0.32, 0, Math.PI * 2);
+          ctx.fill();
+          break;
+        }
+
+        case 'volt_rail_lance': {
+          // Blazing elongated electric-cyan rail-lance beam
+          const w = Math.max(4, b.width);
+          const l = Math.max(28, b.length);
+          ctx.fillStyle = this.hexToRgba(color, 0.36);
+          ctx.fillRect(-w * 1.2, -l * 0.55, w * 2.4, l * 1.1);
+
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.moveTo(0, -l * 0.65);
+          ctx.lineTo(w * 0.65, -l * 0.3);
+          ctx.lineTo(w * 0.45, l * 0.55);
+          ctx.lineTo(-w * 0.45, l * 0.55);
+          ctx.lineTo(-w * 0.65, -l * 0.3);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(-w * 0.24, -l * 0.56, w * 0.48, l * 1.02);
+          break;
+        }
+
+        case 'gyro_rocket_pod': {
+          // Chunky cel-shaded orange gyro-rocket with exhaust flame
+          const w = Math.max(5.5, b.width);
+          const l = Math.max(16, b.length);
+          const flicker = 0.75 + 0.25 * Math.sin(time * 40 + b.x);
+
+          // Exhaust plume
+          ctx.fillStyle = 'rgba(251, 191, 36, 0.85)';
+          ctx.beginPath();
+          ctx.moveTo(-w * 0.4, l * 0.4);
+          ctx.lineTo(w * 0.4, l * 0.4);
+          ctx.lineTo(0, l * (0.85 + 0.35 * flicker));
+          ctx.closePath();
+          ctx.fill();
+
+          // Fins
+          ctx.fillStyle = '#ea580c';
+          ctx.beginPath();
+          ctx.moveTo(-w * 0.85, l * 0.45);
+          ctx.lineTo(-w * 0.35, 0);
+          ctx.lineTo(w * 0.35, 0);
+          ctx.lineTo(w * 0.85, l * 0.45);
+          ctx.closePath();
+          ctx.fill();
+
+          // Rocket body + pointed warhead
+          ctx.fillStyle = color;
+          ctx.strokeStyle = INK_DARK;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(0, -l * 0.62);
+          ctx.lineTo(w * 0.52, -l * 0.15);
+          ctx.lineTo(w * 0.48, l * 0.42);
+          ctx.lineTo(-w * 0.48, l * 0.42);
+          ctx.lineTo(-w * 0.52, -l * 0.15);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#fef08a';
+          ctx.fillRect(-w * 0.25, -l * 0.18, w * 0.5, l * 0.28);
+          break;
+        }
+      }
+
+      // Extra bright shimmer dot for crit / overcrit projectiles
+      if (isCrit && !isTrooper) {
+        ctx.fillStyle = b.critTier === 2 ? '#ff2bd6' : '#fde047';
+        ctx.beginPath();
+        ctx.arc(0, -b.length * 0.45, b.critTier === 2 ? 3.5 : 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  private drawActiveBeams(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    // Active firing Lane Sniper beams
+    for (const beam of state.sniperBeams) {
+      if (beam.phase !== 'fire') continue;
+      this.drawBlazingBeam(ctx, beam.x, beam.y, beam.width, '#ff2bd6', '#fde047', state.time);
+    }
+
+    // Active firing Sector Boss sweeping laser
+    if (state.boss && state.boss.laser.active && state.boss.laser.phase === 'firing') {
+      const startY = state.boss.y + state.boss.h * 0.35;
+      this.drawBlazingBeam(
+        ctx,
+        state.boss.laser.laneX,
+        startY,
+        state.boss.laser.width,
+        '#ff2e63',
+        '#ff7b00',
+        state.time,
+      );
+    }
+  }
+
+  private drawBlazingBeam(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    startY: number,
+    width: number,
+    outerColor: string,
+    midColor: string,
+    time: number,
+  ): void {
+    ctx.save();
+    const jitter = 0.92 + 0.16 * Math.sin(time * 55);
+    const w = width * jitter;
+    const h = WORLD_H - startY;
+
+    // Wide outer neon bloom
+    ctx.fillStyle = this.hexToRgba(outerColor, 0.36);
+    ctx.fillRect(x - w * 0.78, startY, w * 1.56, h);
+
+    // Mid high-energy beam body
+    ctx.fillStyle = outerColor;
+    ctx.fillRect(x - w * 0.5, startY, w, h);
+
+    // Inner plasma accent
+    ctx.fillStyle = midColor;
+    ctx.fillRect(x - w * 0.32, startY, w * 0.64, h);
+
+    // Blinding white core
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x - w * 0.16, startY, w * 0.32, h);
+
+    // Emitter muzzle flare at origin
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(x, startY, w * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  private drawEffects(
+    ctx: CanvasRenderingContext2D,
+    rings: EffectRing[],
+    zaps: LaserZap[],
+    particles: Particle[],
+  ): void {
+    // Shockwave rings
+    for (const r of rings) {
+      const alpha = Math.max(0, Math.min(1, r.life / Math.max(0.001, r.maxLife)));
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = (r.lineWidth ?? 3) * (0.5 + alpha * 0.7);
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, Math.max(1, r.radius), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Laser zaps (chain lightning / drone arcs)
+    for (const z of zaps) {
+      const alpha = Math.max(0, Math.min(1, z.life / Math.max(0.001, z.maxLife)));
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = z.color;
+      ctx.lineWidth = z.width * 2.1;
+      ctx.beginPath();
+      ctx.moveTo(z.x1, z.y1);
+      const midX = (z.x1 + z.x2) * 0.5 + (Math.sin(z.x1 + z.y2) * 8);
+      const midY = (z.y1 + z.y2) * 0.5;
+      ctx.lineTo(midX, midY);
+      ctx.lineTo(z.x2, z.y2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(1.2, z.width * 0.7);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Particles
+    for (const p of particles) {
+      const alpha = Math.max(0, Math.min(1, p.life / Math.max(0.001, p.maxLife)));
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      const sz = Math.max(1.2, p.size * (0.4 + alpha * 0.6));
+      ctx.fillRect(p.x - sz / 2, p.y - sz / 2, sz, sz);
+      ctx.restore();
+    }
+  }
+
+  // =========================================================================
+  // 9. FLOATING DAMAGE NUMBERS (P1-4)
+  // =========================================================================
+
+  private drawDamageNumbers(ctx: CanvasRenderingContext2D, dmgNumbers: DamageNumber[]): void {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (const d of dmgNumbers) {
+      const lifeRatio = Math.max(0, Math.min(1, d.life / Math.max(0.001, d.maxLife)));
+      const age = 1 - lifeRatio;
+      const pop = age < 0.16 ? 0.75 + (age / 0.16) * 0.42 : 1.0 + Math.max(0, 0.25 - age) * 0.6;
+      const alpha = lifeRatio < 0.28 ? lifeRatio / 0.28 : 1;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(d.x, d.y);
+
+      if (d.isBanner) {
+        const fontSize = Math.round(14 * d.scale * Math.min(1.2, pop));
+        ctx.font = `900 ${fontSize}px ${FONT_DISPLAY}`;
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = INK_DARK;
+        ctx.strokeText(d.text, 0, 0);
+        ctx.fillStyle = d.color;
+        ctx.fillText(d.text, 0, 0);
+      } else if (d.critTier === 2) {
+        // OVERCRIT: Huge screen-punching Solar Orange + Magenta glow/stroke
+        const fontSize = Math.round(23 * d.scale * pop);
+        ctx.font = `900 ${fontSize}px ${FONT_DISPLAY}`;
+
+        ctx.shadowColor = d.accentColor ?? '#ff2bd6';
+        ctx.shadowBlur = 12;
+        ctx.lineWidth = 5.5;
+        ctx.strokeStyle = '#ff2bd6';
+        ctx.strokeText(d.text, 0, 0);
+
+        ctx.shadowBlur = 0;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = INK_DARK;
+        ctx.strokeText(d.text, 0, 0);
+
+        ctx.fillStyle = '#ff7b00';
+        ctx.fillText(d.text, 0, 0);
+
+        // Micro OVERCRIT tag above
+        ctx.font = `900 8px ${FONT_MONO}`;
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = INK_DARK;
+        ctx.strokeText('OVERCRIT!', 0, -fontSize * 0.64);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillText('OVERCRIT!', 0, -fontSize * 0.64);
+      } else if (d.critTier === 1) {
+        // CRIT: Popping Electric Yellow (#fde047) with crisp dark outline
+        const fontSize = Math.round(17 * d.scale * pop);
+        ctx.font = `900 ${fontSize}px ${FONT_DISPLAY}`;
+        ctx.lineWidth = 4.2;
+        ctx.strokeStyle = INK_DARK;
+        ctx.strokeText(d.text, 0, 0);
+        ctx.fillStyle = '#fde047';
+        ctx.fillText(d.text, 0, 0);
+      } else {
+        // Standard hit: crisp white (#f8fafc)
+        const fontSize = Math.round(12.5 * d.scale);
+        ctx.font = `800 ${fontSize}px ${FONT_DISPLAY}`;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = INK_DARK;
+        ctx.strokeText(d.text, 0, 0);
+        ctx.fillStyle = d.color || '#f8fafc';
+        ctx.fillText(d.text, 0, 0);
+      }
+
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 10. SCREEN-SPACE OVERLAYS (HURT VIGNETTE, SYNC GRACE, PHASE BANNERS)
+  // =========================================================================
+
+  private drawOverlays(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    // Subtle crimson hurt vignette
+    if (state.heroHurtFlash > 0) {
+      const alpha = Math.min(0.55, state.heroHurtFlash * 1.15);
+      const vig = ctx.createRadialGradient(
+        WORLD_W / 2,
+        WORLD_H / 2,
+        WORLD_W * 0.34,
+        WORLD_W / 2,
+        WORLD_H / 2,
+        WORLD_H * 0.62,
+      );
+      vig.addColorStop(0, 'rgba(255, 46, 99, 0)');
+      vig.addColorStop(1, `rgba(255, 46, 99, ${alpha})`);
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+    }
+
+    // Brief cyan SYNC GRACE shimmer after Synth-Terminal Draft resume
+    if (state.graceTimer > 0) {
+      const alpha = Math.min(0.45, state.graceTimer * 0.9);
+      const pulse = 0.7 + 0.3 * Math.sin(state.time * 18);
+
+      ctx.save();
+      ctx.strokeStyle = `rgba(0, 240, 255, ${alpha * pulse})`;
+      ctx.lineWidth = 6;
+      ctx.strokeRect(3, 3, WORLD_W - 6, WORLD_H - 6);
+
+      // Sleek SYNC GRACE indicator pill
+      const pillW = 114;
+      const pillH = 20;
+      const py = 116;
+      ctx.fillStyle = 'rgba(8, 20, 38, 0.88)';
+      this.roundRect(ctx, ROAD_CENTER - pillW / 2, py, pillW, pillH, 10);
+      ctx.fill();
+      ctx.strokeStyle = '#00f0ff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.fillStyle = '#67e8f9';
+      ctx.font = `900 9.5px ${FONT_MONO}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('⚡ SYNC GRACE', ROAD_CENTER, py + pillH / 2 + 0.5);
+      ctx.restore();
+    }
+
+    // Phase / Boss callout banner
+    if (state.bannerTimer > 0 && state.bannerText) {
+      this.drawCalloutBanner(
+        ctx,
+        state.bannerText,
+        state.bannerSubtext,
+        state.bannerColor || '#00f0ff',
+        state.bannerTimer,
+      );
+    }
+  }
+
+  private drawCalloutBanner(
+    ctx: CanvasRenderingContext2D,
+    title: string,
+    subtext: string,
+    accentColor: string,
+    timer: number,
+  ): void {
+    ctx.save();
+    const fade = Math.min(1, timer * 2.2);
+    ctx.globalAlpha = fade;
+
+    const bannerY = 198;
+    const bannerH = subtext ? 54 : 38;
+
+    // Full-width dark synthwave callout strip
+    const grad = ctx.createLinearGradient(0, bannerY, WORLD_W, bannerY);
+    grad.addColorStop(0, 'rgba(9, 7, 24, 0)');
+    grad.addColorStop(0.12, 'rgba(11, 7, 28, 0.92)');
+    grad.addColorStop(0.88, 'rgba(11, 7, 28, 0.92)');
+    grad.addColorStop(1, 'rgba(9, 7, 24, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, bannerY - bannerH / 2, WORLD_W, bannerH);
+
+    // Top & bottom neon accent rails
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(22, bannerY - bannerH / 2);
+    ctx.lineTo(WORLD_W - 22, bannerY - bannerH / 2);
+    ctx.moveTo(22, bannerY + bannerH / 2);
+    ctx.lineTo(WORLD_W - 22, bannerY + bannerH / 2);
+    ctx.stroke();
+
+    // Title
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `900 18px ${FONT_DISPLAY}`;
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = INK_DARK;
+    const titleY = subtext ? bannerY - 8 : bannerY;
+    ctx.strokeText(title, ROAD_CENTER, titleY);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(title, ROAD_CENTER, titleY);
+
+    // Subtext
+    if (subtext) {
+      ctx.font = `800 9.5px ${FONT_MONO}`;
+      ctx.fillStyle = accentColor;
+      ctx.fillText(subtext, ROAD_CENTER, bannerY + 13);
+    }
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // GEOMETRY & COLOR HELPERS
+  // =========================================================================
+
+  private roundRect(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number,
+  ): void {
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.lineTo(x + w - rad, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+    ctx.lineTo(x + w, y + h - rad);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    ctx.lineTo(x + rad, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+    ctx.lineTo(x, y + rad);
+    ctx.quadraticCurveTo(x, y, x + rad, y);
+    ctx.closePath();
+  }
+
+  private chamferRect(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    c: number,
+  ): void {
+    const ch = Math.min(c, w / 3, h / 3);
+    ctx.beginPath();
+    ctx.moveTo(x + ch, y);
+    ctx.lineTo(x + w - ch, y);
+    ctx.lineTo(x + w, y + ch);
+    ctx.lineTo(x + w, y + h - ch);
+    ctx.lineTo(x + w - ch, y + h);
+    ctx.lineTo(x + ch, y + h);
+    ctx.lineTo(x, y + h - ch);
+    ctx.lineTo(x, y + ch);
+    ctx.closePath();
+  }
+
+  private fillHexagon(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
+    this.hexPath(ctx, cx, cy, r);
+    ctx.fill();
+  }
+
+  private strokeHexagon(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
+    this.hexPath(ctx, cx, cy, r);
+    ctx.stroke();
+  }
+
+  private hexPath(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 - Math.PI / 6;
+      const px = cx + Math.cos(a) * r;
+      const py = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+  }
+
+  private hexToRgba(hex: string, alpha: number): string {
+    if (!hex.startsWith('#')) return hex;
+    let raw = hex.slice(1);
+    if (raw.length === 3) {
+      raw = raw[0] + raw[0] + raw[1] + raw[1] + raw[2] + raw[2];
+    }
+    const num = Number.parseInt(raw, 16);
+    if (Number.isNaN(num)) return `rgba(255, 255, 255, ${alpha})`;
+    const r = (num >> 16) & 255;
+    const g = (num >> 8) & 255;
+    const b = num & 255;
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+}
