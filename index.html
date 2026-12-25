@@ -318,7 +318,7 @@
         <section class="overlay" id="overlay-start">
           <div class="overlay-card start-card">
             <div class="brand-emblem">
-              <span class="emblem-tag">LOOT LANE // PHASE 1 VERTICAL SLICE</span>
+              <span class="emblem-tag">LOOT LANE // PHASE 2 ROGUELITE HIGHWAY</span>
               <h1 class="brand-title">LOOT LANE</h1>
               <p class="subtitle">Synthwave Outrun Tactical Slider Looter-Shooter</p>
             </div>
@@ -334,15 +334,15 @@
               <div class="how-item">
                 <span class="how-icon">🛰</span>
                 <div>
-                  <strong>Hybrid Squad + 4 Class Slots</strong>
-                  <span>Stack Troopers (10 condense into ★ Veterans) alongside 2 Wingmen &amp; 2 Orbital Drones.</span>
+                  <strong>Neon GPS Route Map &amp; Fresh Pack</strong>
+                  <span>Every stop resets Troopers to Base Pack while HP, Weapon, Slots &amp; Scrap persist.</span>
                 </div>
               </div>
               <div class="how-item">
                 <span class="how-icon">💥</span>
                 <div>
-                  <strong>4 Sci-Fi Weapons &amp; Overcrits</strong>
-                  <span>Pulse, Scatter, Shield-Piercing Rail-Lance &amp; Rockets across 5 RPG tiers and &gt;100% Overcrits.</span>
+                  <strong>Depth-Scaled Loot &amp; Overcrits</strong>
+                  <span>Chase rare Rares early, Epics mid-sector, and Legendary spikes at Vaults &amp; Bosses.</span>
                 </div>
               </div>
             </div>
@@ -362,14 +362,89 @@
               </div>
             </div>
 
-            <button id="btn-start" class="primary-btn" type="button">
-              LAUNCH RUN
-            </button>
+            <div class="btn-stack">
+              <button id="btn-resume-run" class="primary-btn resume-btn hidden" type="button">
+                RESUME HIGHWAY RUN
+                <span id="resume-run-meta" class="resume-btn-meta">SECTOR 1 · DEPTH 1/10</span>
+              </button>
+              <button id="btn-start" class="primary-btn" type="button">
+                NEW HIGHWAY RUN
+              </button>
+            </div>
 
             <div class="build-meta-row">
               <span class="build-version-tag" id="build-version-tag">BUILD --</span>
               <button id="btn-check-update-start" class="build-check-btn" type="button">
                 Check for update
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Neon GPS Route Map Overlay (P2-2) -->
+        <section class="overlay map-overlay hidden" id="overlay-map" aria-label="Neon GPS Route Map">
+          <div class="map-shell">
+            <header class="map-header">
+              <div class="map-title-block">
+                <span class="map-kicker" id="map-sector-label">SECTOR 01 // NEON GPS</span>
+                <span class="map-sub" id="map-progress-label">SELECT ENTRY HIGHWAY · DEPTH 0/10</span>
+              </div>
+              <div class="hud-actions">
+                <button id="btn-map-mute" class="icon-btn" type="button" aria-label="Toggle sound">🔊</button>
+                <button id="btn-map-debug" class="icon-btn dev-btn" type="button" aria-label="Playtest panel">DEV</button>
+                <button id="btn-map-title" class="icon-btn" type="button" aria-label="Save and exit to title" title="Save &amp; Title">⌂</button>
+              </div>
+            </header>
+
+            <div class="map-legend">
+              <span class="legend-chip" style="--c:#22d3ee">⚔ CLASH</span>
+              <span class="legend-chip" style="--c:#f43f8e">☠ ELITE</span>
+              <span class="legend-chip" style="--c:#fbbf24">💎 VAULT</span>
+              <span class="legend-chip" style="--c:#fb923c">🔧 SHOP</span>
+              <span class="legend-chip" style="--c:#22c55e">⚡ BAY</span>
+              <span class="legend-chip" style="--c:#c084fc">? EVENT</span>
+            </div>
+
+            <div class="map-viewport" id="map-viewport">
+              <div class="map-board" id="map-board">
+                <svg class="map-edges-svg" id="map-edges-svg" aria-hidden="true"></svg>
+                <div class="map-rows-gutter" id="map-rows-gutter" aria-hidden="true"></div>
+                <div class="map-nodes-layer" id="map-nodes-layer"></div>
+              </div>
+            </div>
+
+            <footer class="map-loadout-bar" id="map-loadout-bar">
+              <div class="map-loadout-top">
+                <div class="map-hp-pill">
+                  <span class="vital-tag">HP</span>
+                  <div class="vital-track">
+                    <div class="vital-fill vital-fill-hp" id="map-hp-fill"></div>
+                  </div>
+                  <span class="vital-num" id="map-hp-val">100/100</span>
+                </div>
+                <div class="map-stat-pill">BASE <strong id="map-base-val">x2</strong></div>
+                <div class="map-stat-pill map-scrap-pill">⚙ <strong id="map-scrap-val">0</strong></div>
+              </div>
+              <div class="map-loadout-bottom">
+                <div class="map-weapon-chip" id="map-weapon-chip">
+                  <span class="map-weapon-name" id="map-weapon-name">Pulse Repeater</span>
+                  <span class="map-weapon-dps" id="map-weapon-dps">113 DPS</span>
+                </div>
+                <div class="map-slots-mini" id="map-slots-mini"></div>
+              </div>
+            </footer>
+          </div>
+        </section>
+
+        <!-- Interim Non-Combat Stop Modal (P2-2 stub, replaced by full Shop/Bay/Events in P2-4) -->
+        <section class="overlay hidden" id="overlay-stop-stub">
+          <div class="overlay-card compact-card">
+            <span class="emblem-tag" id="stop-stub-kicker">OFF-ROAD STOP</span>
+            <h2 id="stop-stub-title">SERVICE BAY</h2>
+            <p class="draft-sub" id="stop-stub-desc"></p>
+            <div class="btn-stack">
+              <button id="btn-stop-stub-claim" class="primary-btn" type="button">
+                CLAIM &amp; RETURN TO MAP
               </button>
             </div>
           </div>
@@ -393,7 +468,8 @@
             <div class="pause-stats" id="pause-stats"></div>
             <div class="btn-stack">
               <button id="btn-resume" class="primary-btn" type="button">RESUME RUN</button>
-              <button id="btn-restart-pause" class="secondary-btn" type="button">RESTART RUN</button>
+              <button id="btn-restart-pause" class="secondary-btn" type="button">RESTART NODE</button>
+              <button id="btn-pause-map" class="secondary-btn" type="button">ABORT TO MAP</button>
               <button id="btn-check-update-pause" class="secondary-btn" type="button">CHECK FOR UPDATE</button>
             </div>
           </div>
@@ -413,7 +489,7 @@
 
             <div class="summary-squad-box" id="summary-squad"></div>
 
-            <button id="btn-retry" class="primary-btn" type="button">RUN AGAIN</button>
+            <button id="btn-retry" class="primary-btn" type="button">NEW HIGHWAY RUN</button>
           </div>
         </section>
       </div>

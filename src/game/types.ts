@@ -196,6 +196,29 @@ export type MapNodeType =
   | 'service_bay'
   | 'glitch_signal';
 
+/** One node on the branching Neon GPS Route Map (P2-2). */
+export interface MapNode {
+  id: string;
+  row: number; // 1..totalRows (1 = entry, totalRows = Boss Interchange)
+  col: number; // 0..(rowCount - 1), left to right
+  lanePos: number; // normalized horizontal position 0..1 for SVG/DOM rendering
+  type: MapNodeType;
+  nextIds: string[];
+  prevIds: string[];
+  visited: boolean;
+  cleared: boolean;
+}
+
+/** Complete branching Sector map DAG persisted alongside CampaignRunState. */
+export interface SectorMap {
+  sector: number;
+  seed: number;
+  totalRows: number;
+  nodes: MapNode[];
+  currentNodeId: string | null; // last cleared node id (null before Row 1)
+  visitedPath: string[];
+}
+
 /** JSON-serializable persistent run state (safe for localStorage auto-save in P2-2). */
 export interface CampaignRunState {
   version: number;
@@ -220,6 +243,7 @@ export interface CampaignRunState {
   synthCoresEarned: number;
   lootGuard: LootDroughtState;
   totals: CampaignRunTotals;
+  map: SectorMap | null;
 }
 
 /** Per-node parameters supplied by the Route Map (P2-2/P2-3) when launching combat. */

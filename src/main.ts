@@ -3,10 +3,24 @@ import { LootLaneEngine } from './game/engine';
 import { initAutoUpdater } from './updater';
 import { RARITY_TABLE } from './game/config/weapons';
 import { BALANCE, DEFAULT_BALANCE_CONFIG } from './game/config/balance';
+import { DRONE_CONFIGS, WINGMAN_CONFIGS } from './game/config/classes';
+import { MAP_NODE_META } from './game/config/map';
+import {
+  applyCombatNodeResult,
+  clearCampaignRun,
+  createCampaignRun,
+  loadCampaignRun,
+  saveCampaignRun,
+} from './game/campaign';
+import { getMapNode, getSelectableNodeIds, markMapNodeCleared } from './game/map';
 import type {
   BalanceConfig,
+  CampaignRunState,
+  CombatNodeKind,
+  CombatNodeResult,
   DraftOption,
   HudSnapshot,
+  MapNode,
   Rarity,
   RunStats,
   Weapon,
@@ -108,9 +122,41 @@ function boot(): void {
   // Toast & overlays
   const lootToast = getEl<HTMLElement>('loot-toast');
   const overlayStart = getEl<HTMLElement>('overlay-start');
+  const overlayMap = getEl<HTMLElement>('overlay-map');
+  const overlayStopStub = getEl<HTMLElement>('overlay-stop-stub');
   const overlayDraft = getEl<HTMLElement>('overlay-draft');
   const overlayPause = getEl<HTMLElement>('overlay-pause');
   const overlaySummary = getEl<HTMLElement>('overlay-summary');
+
+  const btnResumeRun = getEl<HTMLButtonElement>('btn-resume-run');
+  const resumeRunMeta = getEl<HTMLElement>('resume-run-meta');
+
+  // Neon GPS Route Map elements
+  const mapSectorLabel = getEl<HTMLElement>('map-sector-label');
+  const mapProgressLabel = getEl<HTMLElement>('map-progress-label');
+  const mapViewport = getEl<HTMLElement>('map-viewport');
+  const mapEdgesSvgEl = document.getElementById('map-edges-svg');
+  if (!mapEdgesSvgEl) throw new Error('Missing DOM element #map-edges-svg');
+  const mapEdgesSvg = mapEdgesSvgEl as unknown as SVGSVGElement;
+  const mapRowsGutter = getEl<HTMLElement>('map-rows-gutter');
+  const mapNodesLayer = getEl<HTMLElement>('map-nodes-layer');
+  const mapHpFill = getEl<HTMLElement>('map-hp-fill');
+  const mapHpVal = getEl<HTMLElement>('map-hp-val');
+  const mapBaseVal = getEl<HTMLElement>('map-base-val');
+  const mapScrapVal = getEl<HTMLElement>('map-scrap-val');
+  const mapWeaponChip = getEl<HTMLElement>('map-weapon-chip');
+  const mapWeaponName = getEl<HTMLElement>('map-weapon-name');
+  const mapWeaponDps = getEl<HTMLElement>('map-weapon-dps');
+  const mapSlotsMini = getEl<HTMLElement>('map-slots-mini');
+  const btnMapMute = getEl<HTMLButtonElement>('btn-map-mute');
+  const btnMapDebug = getEl<HTMLButtonElement>('btn-map-debug');
+  const btnMapTitle = getEl<HTMLButtonElement>('btn-map-title');
+
+  // Interim non-combat stop modal
+  const stopStubKicker = getEl<HTMLElement>('stop-stub-kicker');
+  const stopStubTitle = getEl<HTMLElement>('stop-stub-title');
+  const stopStubDesc = getEl<HTMLElement>('stop-stub-desc');
+  const btnStopStubClaim = getEl<HTMLButtonElement>('btn-stop-stub-claim');
 
   const bestScrapVal = getEl<HTMLElement>('best-scrap-val');
   const bestCritVal = getEl<HTMLElement>('best-crit-val');
@@ -133,6 +179,7 @@ function boot(): void {
   const btnPause = getEl<HTMLButtonElement>('btn-pause');
   const btnResume = getEl<HTMLButtonElement>('btn-resume');
   const btnRestartPause = getEl<HTMLButtonElement>('btn-restart-pause');
+  const btnPauseMap = getEl<HTMLButtonElement>('btn-pause-map');
   const btnRetry = getEl<HTMLButtonElement>('btn-retry');
 
   // Debug / Playtest panel elements
@@ -170,6 +217,9 @@ function boot(): void {
   let lastSlotsKey = '';
   let lastTrooperCount = BALANCE.startingTroopers;
   let lastVeteranCount = 0;
+  let activeCampaign: CampaignRunState | null = null;
+  let pendingNodeId: string | null = null;
+  let pendingStopAction: (() => void) | null = null;
 
   function formatCompactDps(dps: number): string {
     const rounded = Math.max(0, Math.round(dps));
@@ -522,32 +572,374 @@ function boot(): void {
     overlaySummary.classList.remove('hidden');
   }
 
+  function refreshResumeButton(): void {
+    const saved = loadCampaignRun();
+    if (!saved || !saved.map) {
+      btnResumeRun.classList.add('hidden');
+      return;
+    }
+    const clearedCount = saved.map.visitedPath.length;
+    resumeRunMeta.textContent = `SECTOR ${saved.sector} · DEPTH ${clearedCount}/${saved.map.totalRows} · ${saved.weapon.shortName.toUpperCase()}`;
+    btnResumeRun.classList.remove('hidden');
+  }
+
+  function hideAllOverlays(): void {
+    overlayStart.classList.add('hidden');
+    overlayMap.classList.add('hidden');
+    overlayStopStub.classList.add('hidden');
+    overlayDraft.classList.add('hidden');
+    overlayPause.classList.add('hidden');
+    overlaySummary.classList.add('hidden');
+  }
+
+  function renderMapLoadoutBar(campaign: CampaignRunState): void {
+    const hpPct =
+      campaign.heroMaxHp > 0
+        ? Math.max(0, Math.min(100, (campaign.heroHp / campaign.heroMaxHp) * 100))
+        : 0;
+    mapHpFill.style.width = `${hpPct.toFixed(1)}%`;
+    mapHpVal.textContent = `${Math.ceil(campaign.heroHp)}/${Math.round(campaign.heroMaxHp)}`;
+    mapBaseVal.textContent = `x${campaign.baseStartingTroopers}`;
+    mapScrapVal.textContent = Math.floor(campaign.runScrap).toLocaleString();
+
+    const meta = RARITY_TABLE[campaign.weapon.rarity];
+    mapWeaponChip.style.borderColor = meta.bgTint;
+    mapWeaponChip.style.borderLeftColor = meta.color;
+    mapWeaponName.textContent = campaign.weapon.name;
+    mapWeaponName.style.color = meta.color;
+    mapWeaponDps.textContent = `${Math.round(campaign.weapon.dps)} DPS`;
+
+    const slotEntries: Array<{ tag: string; filled: boolean; color?: string; label?: string }> = [];
+    const wmLeft = campaign.wingmen.find((w) => w.side === 'left') ?? campaign.wingmen[0];
+    const wmRight =
+      campaign.wingmen.find((w) => w.side === 'right' && w !== wmLeft) ??
+      campaign.wingmen.find((w) => w !== wmLeft);
+    const d0 = campaign.drones[0];
+    const d1 = campaign.drones[1];
+
+    slotEntries.push(
+      wmLeft
+        ? {
+            tag: 'WL',
+            filled: true,
+            color:
+              wmLeft.level === 3
+                ? WINGMAN_CONFIGS[wmLeft.id].overdriveColor
+                : WINGMAN_CONFIGS[wmLeft.id].color,
+            label: `L${wmLeft.level}`,
+          }
+        : { tag: 'WL', filled: false }
+    );
+    slotEntries.push(
+      wmRight
+        ? {
+            tag: 'WR',
+            filled: true,
+            color:
+              wmRight.level === 3
+                ? WINGMAN_CONFIGS[wmRight.id].overdriveColor
+                : WINGMAN_CONFIGS[wmRight.id].color,
+            label: `L${wmRight.level}`,
+          }
+        : { tag: 'WR', filled: false }
+    );
+    slotEntries.push(
+      d0
+        ? {
+            tag: 'D1',
+            filled: true,
+            color:
+              d0.level === 3
+                ? DRONE_CONFIGS[d0.id].overdriveColor
+                : DRONE_CONFIGS[d0.id].color,
+            label: `L${d0.level}`,
+          }
+        : { tag: 'D1', filled: false }
+    );
+    slotEntries.push(
+      d1
+        ? {
+            tag: 'D2',
+            filled: true,
+            color:
+              d1.level === 3
+                ? DRONE_CONFIGS[d1.id].overdriveColor
+                : DRONE_CONFIGS[d1.id].color,
+            label: `L${d1.level}`,
+          }
+        : { tag: 'D2', filled: false }
+    );
+
+    mapSlotsMini.innerHTML = slotEntries
+      .map((s) =>
+        s.filled
+          ? `<div class="map-mini-slot is-filled" style="border-color:${escapeHtml(s.color ?? '#22d3ee')};color:${escapeHtml(s.color ?? '#22d3ee')}">${escapeHtml(s.label ?? s.tag)}</div>`
+          : `<div class="map-mini-slot">${escapeHtml(s.tag)}</div>`
+      )
+      .join('');
+  }
+
+  function renderRouteMap(): void {
+    const campaign = activeCampaign;
+    if (!campaign || !campaign.map) return;
+    const map = campaign.map;
+    const boardHeight = 920;
+    const topPad = 66;
+    const bottomPad = 66;
+    const svgW = 380;
+    const rowY = (row: number): number => {
+      const t = (row - 1) / Math.max(1, map.totalRows - 1);
+      return boardHeight - bottomPad - t * (boardHeight - topPad - bottomPad);
+    };
+
+    const selectable = getSelectableNodeIds(map);
+    const byId = new Map<string, MapNode>(map.nodes.map((n) => [n.id, n]));
+    const visitedPairs = new Set<string>();
+    for (let i = 0; i < map.visitedPath.length - 1; i++) {
+      visitedPairs.add(`${map.visitedPath[i]}->${map.visitedPath[i + 1]}`);
+    }
+
+    mapSectorLabel.textContent =
+      campaign.sector >= 2
+        ? `SECTOR ${String(campaign.sector).padStart(2, '0')} // OVERDRIVE GPS`
+        : `SECTOR ${String(campaign.sector).padStart(2, '0')} // NEON GPS`;
+    const clearedCount = map.visitedPath.length;
+    mapProgressLabel.textContent =
+      clearedCount === 0
+        ? `SELECT ENTRY HIGHWAY · 0/${map.totalRows} CLEARED`
+        : `PICK NEXT STOP · ${clearedCount}/${map.totalRows} CLEARED`;
+
+    // Render SVG highway edges
+    mapEdgesSvg.setAttribute('viewBox', `0 0 ${svgW} ${boardHeight}`);
+    mapEdgesSvg.setAttribute('preserveAspectRatio', 'none');
+    const paths: string[] = [];
+    for (const node of map.nodes) {
+      const x1 = node.lanePos * svgW;
+      const y1 = rowY(node.row);
+      for (const nextId of node.nextIds) {
+        const target = byId.get(nextId);
+        if (!target) continue;
+        const x2 = target.lanePos * svgW;
+        const y2 = rowY(target.row);
+        const midY = (y1 + y2) / 2;
+        const isVisited = visitedPairs.has(`${node.id}->${nextId}`);
+        const isSelectable =
+          (node.id === map.currentNodeId && selectable.has(nextId)) ||
+          (!map.currentNodeId && false);
+        const cls = isVisited
+          ? 'map-edge is-visited'
+          : isSelectable
+            ? 'map-edge is-selectable'
+            : 'map-edge';
+        paths.push(`<path class="${cls}" d="M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${x1.toFixed(1)} ${midY.toFixed(1)}, ${x2.toFixed(1)} ${midY.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}" />`);
+      }
+    }
+    mapEdgesSvg.innerHTML = paths.join('');
+
+    // Render row ticks
+    const ticks: string[] = [];
+    for (let r = 1; r <= map.totalRows; r++) {
+      const label = r === map.totalRows ? 'BOSS' : `D${r}`;
+      ticks.push(`<div class="map-row-tick" style="top:${rowY(r).toFixed(1)}px">${label}</div>`);
+    }
+    mapRowsGutter.innerHTML = ticks.join('');
+
+    // Render interactive map node buttons
+    mapNodesLayer.innerHTML = '';
+    for (const node of map.nodes) {
+      const meta = MAP_NODE_META[node.type];
+      const isSelectable = selectable.has(node.id);
+      const isCurrent = node.id === map.currentNodeId;
+      const isCleared = node.cleared;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'map-node';
+      if (node.type === 'boss_interchange') btn.classList.add('is-boss');
+      if (isCurrent) btn.classList.add('is-current');
+      else if (isCleared) btn.classList.add('is-cleared');
+      else if (isSelectable) btn.classList.add('is-selectable');
+      else btn.classList.add('is-locked');
+
+      btn.style.left = `${(node.lanePos * 100).toFixed(2)}%`;
+      btn.style.top = `${rowY(node.row).toFixed(1)}px`;
+      btn.style.setProperty('--node-color', meta.color);
+      btn.style.setProperty('--node-glow', meta.glow);
+      btn.setAttribute('aria-label', `${meta.label} (Depth ${node.row})`);
+      btn.innerHTML = `<span class="map-node-icon">${meta.icon}</span><span class="map-node-tag">${escapeHtml(isCleared && !isCurrent ? 'DONE' : meta.shortLabel)}</span>`;
+
+      btn.addEventListener('click', () => {
+        if (!isSelectable) {
+          showToast(`${meta.label}: ${meta.subtitle}`, meta.color);
+          return;
+        }
+        launchMapNode(node);
+      });
+      mapNodesLayer.appendChild(btn);
+    }
+
+    renderMapLoadoutBar(campaign);
+
+    // Scroll next selectable row cleanly into view
+    const focusNode = map.nodes.find((n) => selectable.has(n.id));
+    if (focusNode) {
+      window.requestAnimationFrame(() => {
+        const y = rowY(focusNode.row);
+        mapViewport.scrollTop = Math.max(0, y - mapViewport.clientHeight * 0.58);
+      });
+    }
+  }
+
+  function openRouteMap(): void {
+    if (!activeCampaign || !activeCampaign.map) return;
+    setDebugOpen(false);
+    hideAllOverlays();
+    hudTop.classList.add('hidden');
+    hudBottom.classList.add('hidden');
+    engine.returnToMenu('map');
+    overlayMap.classList.remove('hidden');
+    renderRouteMap();
+  }
+
+  function launchMapNode(node: MapNode): void {
+    if (!activeCampaign) return;
+    engine.audio.unlock();
+    pendingNodeId = node.id;
+    activeCampaign.depth = node.row;
+    const meta = MAP_NODE_META[node.type];
+
+    if (meta.isCombat) {
+      lastWeaponAffixKey = '';
+      lastSlotsKey = '';
+      setDebugOpen(false);
+      hideAllOverlays();
+      hudTop.classList.remove('hidden');
+      hudBottom.classList.remove('hidden');
+      lastTrooperCount = activeCampaign.baseStartingTroopers;
+      lastVeteranCount = 0;
+      squadChip.classList.remove('is-gain', 'is-vet-burst');
+      engine.startCombatNode(activeCampaign, {
+        nodeKind: node.type as CombatNodeKind,
+        depth: node.row,
+        sector: activeCampaign.sector,
+      });
+      return;
+    }
+
+    // Interim off-road stop handler (full Chop Shop, Service Bay, Glitch Signals arrive in P2-4)
+    stopStubKicker.textContent = `DEPTH ${node.row}/${activeCampaign.map?.totalRows ?? 10} · OFF-ROAD STOP`;
+    stopStubTitle.textContent = meta.label.toUpperCase();
+    stopStubTitle.style.color = meta.color;
+
+    if (node.type === 'service_bay') {
+      const heal = Math.round(activeCampaign.heroMaxHp * 0.3);
+      stopStubDesc.textContent = `Pit stop available — restore +${heal} Hero HP (+30% Max) and continue down the highway. (Full 3-choice bay coming in P2-4.)`;
+      pendingStopAction = () => {
+        if (!activeCampaign) return;
+        activeCampaign.heroHp = Math.min(activeCampaign.heroMaxHp, activeCampaign.heroHp + heal);
+        showToast(`SERVICE BAY: +${heal} HERO HP`, '#22c55e');
+      };
+    } else if (node.type === 'chop_shop') {
+      stopStubDesc.textContent = `Back-alley vendor — grab a free +1 Base Starting Trooper upgrade (interim stub; full Scrap shop arrives in P2-4).`;
+      pendingStopAction = () => {
+        if (!activeCampaign) return;
+        activeCampaign.baseStartingTroopers += 1;
+        showToast(`CHOP SHOP: BASE PACK → x${activeCampaign.baseStartingTroopers}`, '#fb923c');
+      };
+    } else {
+      stopStubDesc.textContent = `Signal glitch intercepted — salvage +35 Run Scrap and press onward. (Full risk/reward events arrive in P2-4.)`;
+      pendingStopAction = () => {
+        if (!activeCampaign) return;
+        activeCampaign.runScrap += 35;
+        activeCampaign.totals.scrapEarned += 35;
+        showToast('GLITCH SIGNAL: +35 SCRAP', '#c084fc');
+      };
+    }
+
+    overlayMap.classList.add('hidden');
+    overlayStopStub.classList.remove('hidden');
+  }
+
+  function handleCombatNodeComplete(result: CombatNodeResult): void {
+    if (!activeCampaign) {
+      activeCampaign = createCampaignRun();
+    }
+    applyCombatNodeResult(activeCampaign, result);
+
+    if (!result.victory) {
+      clearCampaignRun();
+      refreshResumeButton();
+      const hud = engine.getHudSnapshot();
+      showRunEnd(result.stats, result.weapon, hud.wingmen, hud.drones);
+      return;
+    }
+
+    if (activeCampaign.map && pendingNodeId) {
+      markMapNodeCleared(activeCampaign.map, pendingNodeId);
+      pendingNodeId = null;
+    }
+    activeCampaign.depth = Math.min(
+      activeCampaign.map?.totalRows ?? 10,
+      result.depth + 1
+    );
+    saveCampaignRun(activeCampaign);
+    refreshResumeButton();
+
+    if (result.bossDefeated) {
+      const hud = engine.getHudSnapshot();
+      clearCampaignRun();
+      refreshResumeButton();
+      showRunEnd(result.stats, result.weapon, hud.wingmen, hud.drones);
+      return;
+    }
+
+    showToast(`NODE CLEARED! +${result.scrapEarned} SCRAP`, '#22c55e');
+    openRouteMap();
+  }
+
   const engine = new LootLaneEngine(canvas, {
     onHudUpdate: updateHud,
     onLootToast: showToast,
     onDraftTrigger: showDraftModal,
     onRunEnd: showRunEnd,
+    onNodeComplete: handleCombatNodeComplete,
   });
 
   function applyBalancePatch(patch: Partial<BalanceConfig>): void {
     engine.debugApplyBalance(patch);
   }
 
-  function beginRun(): void {
+  function beginNewCampaign(): void {
     engine.audio.unlock();
-    lastWeaponAffixKey = '';
-    lastSlotsKey = '';
-    setDebugOpen(false);
-    overlayStart.classList.add('hidden');
-    overlayPause.classList.add('hidden');
-    overlaySummary.classList.add('hidden');
-    overlayDraft.classList.add('hidden');
-    hudTop.classList.remove('hidden');
-    hudBottom.classList.remove('hidden');
-    lastTrooperCount = BALANCE.startingTroopers;
-    lastVeteranCount = 0;
-    squadChip.classList.remove('is-gain', 'is-vet-burst');
-    engine.startNewRun();
+    activeCampaign = createCampaignRun();
+    pendingNodeId = null;
+    saveCampaignRun(activeCampaign);
+    refreshResumeButton();
+    openRouteMap();
+  }
+
+  function resumeSavedCampaign(): void {
+    const saved = loadCampaignRun();
+    if (!saved) {
+      beginNewCampaign();
+      return;
+    }
+    engine.audio.unlock();
+    activeCampaign = saved;
+    pendingNodeId = null;
+    openRouteMap();
+  }
+
+  function restartCurrentNode(): void {
+    if (!activeCampaign) {
+      beginNewCampaign();
+      return;
+    }
+    const targetNode = pendingNodeId && activeCampaign.map ? getMapNode(activeCampaign.map, pendingNodeId) : undefined;
+    if (targetNode) {
+      launchMapNode(targetNode);
+    } else {
+      openRouteMap();
+    }
   }
 
   function openPauseModal(): void {
@@ -559,8 +951,8 @@ function boot(): void {
     const effPwr =
       hud.veteranCount > 0 ? ` · ${hud.effectiveFirepowerTroopers.toFixed(1)} PWR` : '';
     pauseStats.innerHTML = `
-      <div>PHASE: <strong>${escapeHtml(hud.phaseLabel)}</strong> (${formatTime(hud.elapsedSeconds)})</div>
-      <div>PACK: <strong>x${hud.trooperCount}</strong>${hud.veteranCount > 0 ? ` (★${hud.veteranCount} Vet${effPwr})` : ''}</div>
+      <div>SECTOR ${hud.sector} · DEPTH ${hud.depth} — <strong>${escapeHtml(hud.phaseLabel)}</strong></div>
+      <div>PACK: <strong>x${hud.trooperCount}</strong> (BASE x${hud.baseStartingTroopers})${hud.veteranCount > 0 ? ` · ★${hud.veteranCount} Vet${effPwr}` : ''}</div>
       <div>TEAM DPS: <strong>${Math.round(hud.effectiveDps).toLocaleString()}</strong> (PACK: <strong>+${Math.round(hud.packDps).toLocaleString()}</strong>)</div>
       <div>CRIT: <strong>${critPct}%</strong> &nbsp;|&nbsp; SCRAP: <strong>⚙ ${Math.floor(hud.runScrap)}</strong></div>
       <div>SHD: <strong>${Math.ceil(hud.heroShield)}/${Math.round(hud.heroMaxShield)}</strong> &nbsp;|&nbsp; HP: <strong>${Math.ceil(hud.heroHp)}/${Math.round(hud.heroMaxHp)}</strong></div>
@@ -575,14 +967,59 @@ function boot(): void {
   }
 
   // Core UI button wiring
-  btnStart.addEventListener('click', beginRun);
-  btnRetry.addEventListener('click', beginRun);
-  btnRestartPause.addEventListener('click', beginRun);
+  btnStart.addEventListener('click', beginNewCampaign);
+  btnResumeRun.addEventListener('click', resumeSavedCampaign);
+  btnRetry.addEventListener('click', beginNewCampaign);
+  btnRestartPause.addEventListener('click', restartCurrentNode);
+  btnPauseMap.addEventListener('click', () => {
+    pendingNodeId = null;
+    openRouteMap();
+  });
+
+  btnStopStubClaim.addEventListener('click', () => {
+    if (pendingStopAction) {
+      pendingStopAction();
+      pendingStopAction = null;
+    }
+    if (activeCampaign && activeCampaign.map && pendingNodeId) {
+      const node = getMapNode(activeCampaign.map, pendingNodeId);
+      markMapNodeCleared(activeCampaign.map, pendingNodeId);
+      activeCampaign.depth = Math.min(activeCampaign.map.totalRows, (node?.row ?? activeCampaign.depth) + 1);
+      activeCampaign.totals.nodesCleared += 1;
+      pendingNodeId = null;
+      saveCampaignRun(activeCampaign);
+      refreshResumeButton();
+    }
+    openRouteMap();
+  });
+
+  function syncMuteButtons(muted: boolean): void {
+    const icon = muted ? '🔇' : '🔊';
+    btnMute.textContent = icon;
+    btnMapMute.textContent = icon;
+  }
 
   btnMute.addEventListener('click', () => {
     engine.audio.unlock();
-    const muted = engine.audio.toggleMute();
-    btnMute.textContent = muted ? '🔇' : '🔊';
+    syncMuteButtons(engine.audio.toggleMute());
+  });
+
+  btnMapMute.addEventListener('click', () => {
+    engine.audio.unlock();
+    syncMuteButtons(engine.audio.toggleMute());
+  });
+
+  btnMapDebug.addEventListener('click', () => {
+    setDebugOpen(!debugOpen);
+  });
+
+  btnMapTitle.addEventListener('click', () => {
+    if (activeCampaign) saveCampaignRun(activeCampaign);
+    refreshResumeButton();
+    setDebugOpen(false);
+    hideAllOverlays();
+    engine.returnToMenu('title');
+    overlayStart.classList.remove('hidden');
   });
 
   btnPause.addEventListener('click', openPauseModal);
@@ -733,7 +1170,7 @@ function boot(): void {
   // Keyboard shortcuts for desktop playtesting: F9 / ` toggles DEV drawer, Escape toggles Pause
   window.addEventListener('keydown', (e) => {
     if (e.key === 'F9' || e.key === '`') {
-      if (engine.state === 'playing' || debugOpen) {
+      if (engine.state === 'playing' || engine.state === 'map' || debugOpen) {
         e.preventDefault();
         setDebugOpen(!debugOpen);
       }
@@ -750,6 +1187,7 @@ function boot(): void {
 
   // Boot loop & initial UI sync
   refreshBestStrip();
+  refreshResumeButton();
   syncDebugControls(BALANCE);
   syncAudioControls();
   engine.startLoop();

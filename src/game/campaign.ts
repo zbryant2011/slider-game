@@ -1,5 +1,6 @@
 import { BALANCE } from './config/balance';
 import { createStarterWeapon, cloneWeapon, createLootDroughtState } from './loot';
+import { generateSectorMap } from './map';
 import type {
   CampaignRunState,
   CombatNodeResult,
@@ -10,6 +11,7 @@ import type {
 } from './types';
 
 export const CAMPAIGN_SAVE_VERSION = 1;
+export const STORAGE_ACTIVE_RUN = 'lootlane_p2_active_run';
 
 let runUid = 1;
 
@@ -105,7 +107,50 @@ export function createCampaignRun(options?: CreateCampaignOptions): CampaignRunS
       scrapEarned: 0,
       weaponsLooted: 0,
     },
+    map: generateSectorMap(1, seed),
   };
+}
+
+export function saveCampaignRun(campaign: CampaignRunState | null): void {
+  try {
+    if (!campaign || campaign.status !== 'active') {
+      localStorage.removeItem(STORAGE_ACTIVE_RUN);
+      return;
+    }
+    localStorage.setItem(STORAGE_ACTIVE_RUN, JSON.stringify(campaign));
+  } catch {
+    // Ignore storage quota or private browsing errors
+  }
+}
+
+export function loadCampaignRun(): CampaignRunState | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_ACTIVE_RUN);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CampaignRunState>;
+    if (
+      !parsed ||
+      parsed.version !== CAMPAIGN_SAVE_VERSION ||
+      parsed.status !== 'active' ||
+      !parsed.map ||
+      !Array.isArray(parsed.map.nodes) ||
+      parsed.map.nodes.length === 0 ||
+      !parsed.weapon
+    ) {
+      return null;
+    }
+    return parsed as CampaignRunState;
+  } catch {
+    return null;
+  }
+}
+
+export function clearCampaignRun(): void {
+  try {
+    localStorage.removeItem(STORAGE_ACTIVE_RUN);
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 /**
