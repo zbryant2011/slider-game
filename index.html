@@ -436,16 +436,52 @@
           </div>
         </section>
 
-        <!-- Interim Non-Combat Stop Modal (P2-2 stub, replaced by full Shop/Bay/Events in P2-4) -->
-        <section class="overlay hidden" id="overlay-stop-stub">
-          <div class="overlay-card compact-card">
-            <span class="emblem-tag" id="stop-stub-kicker">OFF-ROAD STOP</span>
-            <h2 id="stop-stub-title">SERVICE BAY</h2>
-            <p class="draft-sub" id="stop-stub-desc"></p>
-            <div class="btn-stack">
-              <button id="btn-stop-stub-claim" class="primary-btn" type="button">
-                CLAIM &amp; RETURN TO MAP
+        <!-- Chop Shop Overlay (P2-4) -->
+        <section class="overlay hidden" id="overlay-chop-shop">
+          <div class="overlay-card shop-card">
+            <div class="shop-header">
+              <div>
+                <span class="emblem-tag" style="color:#fb923c">CHOP SHOP // NEON VENDOR</span>
+                <h2 style="color:#fb923c">CHOP SHOP</h2>
+              </div>
+              <div class="shop-scrap-badge">⚙ <strong id="shop-scrap-val">0</strong></div>
+            </div>
+            <div class="shop-meta-row">
+              <span id="shop-loadout-mini">HP 100/100 · BASE x2</span>
+              <button id="btn-shop-reroll" class="secondary-btn shop-reroll-btn" type="button">
+                REROLL (⚙ 45)
               </button>
+            </div>
+            <div class="shop-scroll">
+              <div class="shop-items-grid" id="shop-items"></div>
+              <div class="shop-utils-label">FIXED GARAGE SERVICES</div>
+              <div class="shop-utils-grid" id="shop-utils"></div>
+            </div>
+            <button id="btn-shop-leave" class="primary-btn" type="button">LEAVE CHOP SHOP</button>
+          </div>
+        </section>
+
+        <!-- Service Bay Overlay (P2-4) -->
+        <section class="overlay hidden" id="overlay-service-bay">
+          <div class="overlay-card compact-card">
+            <span class="emblem-tag" style="color:#22c55e" id="bay-kicker">SERVICE BAY // PIT STOP</span>
+            <h2 style="color:#22c55e">SERVICE BAY</h2>
+            <p class="draft-sub" id="bay-sub">Choose 1 pit-stop service to deploy</p>
+            <div class="bay-choices" id="bay-choices"></div>
+          </div>
+        </section>
+
+        <!-- Glitch Signal (?) Mystery Event Overlay (P2-4) -->
+        <section class="overlay hidden" id="overlay-glitch-signal">
+          <div class="overlay-card compact-card glitch-card">
+            <span class="emblem-tag" style="color:#c084fc" id="glitch-kicker">? GLITCH SIGNAL</span>
+            <h2 style="color:#e879f9" id="glitch-title">SIGNAL DETECTED</h2>
+            <p class="draft-sub" id="glitch-desc"></p>
+            <div class="bay-choices" id="glitch-choices"></div>
+            <div class="glitch-outcome hidden" id="glitch-outcome">
+              <div class="glitch-outcome-title" id="glitch-outcome-title">OUTCOME</div>
+              <p class="draft-sub" id="glitch-outcome-text"></p>
+              <button id="btn-glitch-continue" class="primary-btn" type="button">RETURN TO HIGHWAY MAP</button>
             </div>
           </div>
         </section>

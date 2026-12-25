@@ -6,6 +6,13 @@ import { BALANCE, DEFAULT_BALANCE_CONFIG } from './game/config/balance';
 import { BOSS_RELICS, DRONE_CONFIGS, WINGMAN_CONFIGS } from './game/config/classes';
 import { MAP_NODE_META } from './game/config/map';
 import {
+  generateChopShopInventory,
+  getBaseTrooperShopCost,
+  SHOP_CONFIG,
+  type ShopOffer,
+} from './game/config/shop';
+import { pickGlitchEvent, resolveGlitchChoice } from './game/config/events';
+import {
   applyBossRelicToCampaign,
   applyCombatNodeResult,
   applyDraftOptionToCampaign,
@@ -14,7 +21,12 @@ import {
   loadCampaignRun,
   saveCampaignRun,
 } from './game/campaign';
-import { generateSynthTerminalDraft, pickBossRelicChoices } from './game/loot';
+import {
+  generateSynthTerminalDraft,
+  pickBossRelicChoices,
+  rerollWeaponAffixes,
+  tuneUpWeapon,
+} from './game/loot';
 import { generateSectorMap, getMapNode, getSelectableNodeIds, markMapNodeCleared } from './game/map';
 import type {
   BalanceConfig,
@@ -126,7 +138,9 @@ function boot(): void {
   const lootToast = getEl<HTMLElement>('loot-toast');
   const overlayStart = getEl<HTMLElement>('overlay-start');
   const overlayMap = getEl<HTMLElement>('overlay-map');
-  const overlayStopStub = getEl<HTMLElement>('overlay-stop-stub');
+  const overlayChopShop = getEl<HTMLElement>('overlay-chop-shop');
+  const overlayServiceBay = getEl<HTMLElement>('overlay-service-bay');
+  const overlayGlitchSignal = getEl<HTMLElement>('overlay-glitch-signal');
   const overlayDraft = getEl<HTMLElement>('overlay-draft');
   const overlayPause = getEl<HTMLElement>('overlay-pause');
   const overlaySummary = getEl<HTMLElement>('overlay-summary');
@@ -155,11 +169,25 @@ function boot(): void {
   const btnMapDebug = getEl<HTMLButtonElement>('btn-map-debug');
   const btnMapTitle = getEl<HTMLButtonElement>('btn-map-title');
 
-  // Interim non-combat stop modal
-  const stopStubKicker = getEl<HTMLElement>('stop-stub-kicker');
-  const stopStubTitle = getEl<HTMLElement>('stop-stub-title');
-  const stopStubDesc = getEl<HTMLElement>('stop-stub-desc');
-  const btnStopStubClaim = getEl<HTMLButtonElement>('btn-stop-stub-claim');
+  // Chop Shop, Service Bay & Glitch Signal elements (P2-4)
+  const shopScrapVal = getEl<HTMLElement>('shop-scrap-val');
+  const shopLoadoutMini = getEl<HTMLElement>('shop-loadout-mini');
+  const btnShopReroll = getEl<HTMLButtonElement>('btn-shop-reroll');
+  const shopItems = getEl<HTMLElement>('shop-items');
+  const shopUtils = getEl<HTMLElement>('shop-utils');
+  const btnShopLeave = getEl<HTMLButtonElement>('btn-shop-leave');
+
+  const bayKicker = getEl<HTMLElement>('bay-kicker');
+  const bayChoices = getEl<HTMLElement>('bay-choices');
+
+  const glitchKicker = getEl<HTMLElement>('glitch-kicker');
+  const glitchTitle = getEl<HTMLElement>('glitch-title');
+  const glitchDesc = getEl<HTMLElement>('glitch-desc');
+  const glitchChoices = getEl<HTMLElement>('glitch-choices');
+  const glitchOutcome = getEl<HTMLElement>('glitch-outcome');
+  const glitchOutcomeTitle = getEl<HTMLElement>('glitch-outcome-title');
+  const glitchOutcomeText = getEl<HTMLElement>('glitch-outcome-text');
+  const btnGlitchContinue = getEl<HTMLButtonElement>('btn-glitch-continue');
 
   // Node Clear & Boss Relic Overlays (P2-3)
   const overlayNodeClear = getEl<HTMLElement>('overlay-node-clear');
@@ -241,7 +269,8 @@ function boot(): void {
   let lastVeteranCount = 0;
   let activeCampaign: CampaignRunState | null = null;
   let pendingNodeId: string | null = null;
-  let pendingStopAction: (() => void) | null = null;
+  let currentShopOffers: ShopOffer[] = [];
+  let pendingAmbushKind: CombatNodeKind | null = null;
 
   function formatCompactDps(dps: number): string {
     const rounded = Math.max(0, Math.round(dps));
@@ -637,7 +666,9 @@ function boot(): void {
   function hideAllOverlays(): void {
     overlayStart.classList.add('hidden');
     overlayMap.classList.add('hidden');
-    overlayStopStub.classList.add('hidden');
+    overlayChopShop.classList.add('hidden');
+    overlayServiceBay.classList.add('hidden');
+    overlayGlitchSignal.classList.add('hidden');
     overlayNodeClear.classList.add('hidden');
     overlayBossClear.classList.add('hidden');
     overlayDraft.classList.add('hidden');
@@ -878,38 +909,365 @@ function boot(): void {
       return;
     }
 
-    // Interim off-road stop handler (full Chop Shop, Service Bay, Glitch Signals arrive in P2-4)
-    stopStubKicker.textContent = `DEPTH ${node.row}/${activeCampaign.map?.totalRows ?? 10} · OFF-ROAD STOP`;
-    stopStubTitle.textContent = meta.label.toUpperCase();
-    stopStubTitle.style.color = meta.color;
-
-    if (node.type === 'service_bay') {
-      const heal = Math.round(activeCampaign.heroMaxHp * 0.3);
-      stopStubDesc.textContent = `Pit stop available — restore +${heal} Hero HP (+30% Max) and continue down the highway. (Full 3-choice bay coming in P2-4.)`;
-      pendingStopAction = () => {
-        if (!activeCampaign) return;
-        activeCampaign.heroHp = Math.min(activeCampaign.heroMaxHp, activeCampaign.heroHp + heal);
-        showToast(`SERVICE BAY: +${heal} HERO HP`, '#22c55e');
-      };
-    } else if (node.type === 'chop_shop') {
-      stopStubDesc.textContent = `Back-alley vendor — grab a free +1 Base Starting Trooper upgrade (interim stub; full Scrap shop arrives in P2-4).`;
-      pendingStopAction = () => {
-        if (!activeCampaign) return;
-        activeCampaign.baseStartingTroopers += 1;
-        showToast(`CHOP SHOP: BASE PACK → x${activeCampaign.baseStartingTroopers}`, '#fb923c');
-      };
+    if (node.type === 'chop_shop') {
+      openChopShop();
+    } else if (node.type === 'service_bay') {
+      openServiceBay(node.row);
     } else {
-      stopStubDesc.textContent = `Signal glitch intercepted — salvage +35 Run Scrap and press onward. (Full risk/reward events arrive in P2-4.)`;
-      pendingStopAction = () => {
-        if (!activeCampaign) return;
-        activeCampaign.runScrap += 35;
-        activeCampaign.totals.scrapEarned += 35;
-        showToast('GLITCH SIGNAL: +35 SCRAP', '#c084fc');
-      };
+      openGlitchSignal(node.row);
+    }
+  }
+
+  function completeNonCombatStop(): void {
+    if (activeCampaign && activeCampaign.map && pendingNodeId) {
+      const node = getMapNode(activeCampaign.map, pendingNodeId);
+      markMapNodeCleared(activeCampaign.map, pendingNodeId);
+      activeCampaign.depth = Math.min(
+        activeCampaign.map.totalRows,
+        (node?.row ?? activeCampaign.depth) + 1
+      );
+      activeCampaign.totals.nodesCleared += 1;
+      pendingNodeId = null;
+      saveCampaignRun(activeCampaign);
+      refreshResumeButton();
+    }
+    openRouteMap();
+  }
+
+  function renderChopShop(): void {
+    const campaign = activeCampaign;
+    if (!campaign) return;
+    shopScrapVal.textContent = Math.floor(campaign.runScrap).toLocaleString();
+    shopLoadoutMini.textContent = `HP ${Math.ceil(campaign.heroHp)}/${Math.round(campaign.heroMaxHp)} · BASE x${campaign.baseStartingTroopers} · ${campaign.weapon.shortName} ${Math.round(campaign.weapon.dps)} DPS`;
+
+    const hasChip = campaign.rerollCharges > 0;
+    const rerollCost = hasChip ? 0 : SHOP_CONFIG.shopRerollScrapCost;
+    btnShopReroll.textContent = hasChip
+      ? `REROLL (CHIP ×${campaign.rerollCharges})`
+      : `REROLL (⚙ ${rerollCost})`;
+    btnShopReroll.disabled = !hasChip && campaign.runScrap < rerollCost;
+
+    shopItems.innerHTML = '';
+    for (const offer of currentShopOffers) {
+      const meta = RARITY_TABLE[offer.rarity];
+      const affordable = campaign.runScrap >= offer.cost;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `shop-item-card${offer.sold ? ' is-sold' : ''}`;
+      btn.disabled = offer.sold || !affordable;
+      btn.style.borderLeftColor = meta.color;
+      btn.style.borderColor = offer.sold ? 'rgba(148,163,255,0.2)' : meta.bgTint;
+      const statsHtml = offer.stats
+        .map((s) => `<span class="draft-stat-chip">${escapeHtml(s)}</span>`)
+        .join('');
+      btn.innerHTML = `
+        <div class="shop-item-top">
+          <span class="draft-opt-badge" style="color:${escapeHtml(meta.color)};background:${escapeHtml(meta.bgTint)}">${escapeHtml(offer.badge)}</span>
+          <span class="shop-item-cost">${offer.sold ? 'SOLD' : `⚙ ${offer.cost}`}</span>
+        </div>
+        <div class="draft-opt-title" style="color:${escapeHtml(meta.color)}">${escapeHtml(offer.title)}</div>
+        <div class="draft-opt-sub">${escapeHtml(offer.subtitle)}</div>
+        <div class="draft-opt-stats">${statsHtml}</div>
+      `;
+      btn.addEventListener('click', () => {
+        if (!activeCampaign || offer.sold || activeCampaign.runScrap < offer.cost) return;
+        activeCampaign.runScrap -= offer.cost;
+        offer.sold = true;
+        if (offer.kind === 'weapon' && offer.weapon) {
+          applyDraftOptionToCampaign(activeCampaign, {
+            id: offer.id,
+            kind: 'weapon',
+            title: offer.title,
+            subtitle: offer.subtitle,
+            rarity: offer.rarity,
+            badge: offer.badge,
+            stats: offer.stats,
+            weapon: offer.weapon,
+          });
+        } else if (offer.kind === 'wingman' && offer.wingmanId) {
+          applyDraftOptionToCampaign(activeCampaign, {
+            id: offer.id,
+            kind: 'wingman',
+            title: offer.title,
+            subtitle: offer.subtitle,
+            rarity: offer.rarity,
+            badge: offer.badge,
+            stats: offer.stats,
+            wingmanId: offer.wingmanId,
+          });
+        } else if (offer.kind === 'drone' && offer.droneId) {
+          applyDraftOptionToCampaign(activeCampaign, {
+            id: offer.id,
+            kind: 'drone',
+            title: offer.title,
+            subtitle: offer.subtitle,
+            rarity: offer.rarity,
+            badge: offer.badge,
+            stats: offer.stats,
+            droneId: offer.droneId,
+          });
+        } else if (offer.kind === 'augment' && offer.augmentId) {
+          applyDraftOptionToCampaign(activeCampaign, {
+            id: offer.id,
+            kind: 'augment',
+            title: offer.title,
+            subtitle: offer.subtitle,
+            rarity: offer.rarity,
+            badge: offer.badge,
+            stats: offer.stats,
+            augmentId: offer.augmentId,
+          });
+        }
+        saveCampaignRun(activeCampaign);
+        engine.audio.playLootPickup(offer.rarity);
+        showToast(`BOUGHT: ${offer.title.toUpperCase()}`, meta.color);
+        renderChopShop();
+      });
+      shopItems.appendChild(btn);
     }
 
-    overlayMap.classList.add('hidden');
-    overlayStopStub.classList.remove('hidden');
+    // Fixed utility services
+    const baseCost = getBaseTrooperShopCost(campaign);
+    const rerollAffixCost = SHOP_CONFIG.affixRerollCost;
+    const repairCost = SHOP_CONFIG.emergencyRepairCost;
+    const healAmt = Math.round(campaign.heroMaxHp * SHOP_CONFIG.emergencyRepairPct);
+    const canRerollAffix = campaign.weapon.affixes.length > 0 && campaign.runScrap >= rerollAffixCost;
+    const canRepair = campaign.heroHp < campaign.heroMaxHp && campaign.runScrap >= repairCost;
+
+    shopUtils.innerHTML = '';
+    const utils: Array<{ label: string; costText: string; disabled: boolean; onClick: () => void }> = [
+      {
+        label: 'AFFIX REROLL',
+        costText: campaign.weapon.affixes.length > 0 ? `⚙ ${rerollAffixCost}` : '0 AFFIX',
+        disabled: !canRerollAffix,
+        onClick: () => {
+          if (!activeCampaign || activeCampaign.runScrap < rerollAffixCost) return;
+          activeCampaign.runScrap -= rerollAffixCost;
+          activeCampaign.weapon = rerollWeaponAffixes(activeCampaign.weapon);
+          saveCampaignRun(activeCampaign);
+          engine.audio.playLootPickup(activeCampaign.weapon.rarity);
+          showToast(`REROLLED: ${activeCampaign.weapon.dps} DPS`, RARITY_TABLE[activeCampaign.weapon.rarity].color);
+          renderChopShop();
+        },
+      },
+      {
+        label: '+1 BASE PACK',
+        costText: `⚙ ${baseCost}`,
+        disabled: campaign.runScrap < baseCost,
+        onClick: () => {
+          if (!activeCampaign || activeCampaign.runScrap < baseCost) return;
+          activeCampaign.runScrap -= baseCost;
+          activeCampaign.baseStartingTroopers += 1;
+          saveCampaignRun(activeCampaign);
+          engine.audio.playLootPickup('rare');
+          showToast(`BASE PACK → x${activeCampaign.baseStartingTroopers}`, '#22d3ee');
+          renderChopShop();
+        },
+      },
+      {
+        label: `REPAIR +${healAmt}`,
+        costText: campaign.heroHp >= campaign.heroMaxHp ? 'FULL HP' : `⚙ ${repairCost}`,
+        disabled: !canRepair,
+        onClick: () => {
+          if (!activeCampaign || activeCampaign.runScrap < repairCost) return;
+          activeCampaign.runScrap -= repairCost;
+          activeCampaign.heroHp = Math.min(activeCampaign.heroMaxHp, activeCampaign.heroHp + healAmt);
+          saveCampaignRun(activeCampaign);
+          engine.audio.playLootPickup('uncommon');
+          showToast(`REPAIRED +${healAmt} HERO HP`, '#22c55e');
+          renderChopShop();
+        },
+      },
+    ];
+    for (const u of utils) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'shop-util-btn';
+      btn.disabled = u.disabled;
+      btn.innerHTML = `<strong>${escapeHtml(u.label)}</strong><span>${escapeHtml(u.costText)}</span>`;
+      btn.addEventListener('click', u.onClick);
+      shopUtils.appendChild(btn);
+    }
+  }
+
+  function openChopShop(): void {
+    if (!activeCampaign) return;
+    currentShopOffers = generateChopShopInventory(activeCampaign, 0);
+    hideAllOverlays();
+    renderChopShop();
+    overlayChopShop.classList.remove('hidden');
+  }
+
+  function openServiceBay(depthRow: number): void {
+    const campaign = activeCampaign;
+    if (!campaign) return;
+    hideAllOverlays();
+    bayKicker.textContent = `DEPTH ${depthRow}/${campaign.map?.totalRows ?? 10} · SERVICE BAY`;
+    bayChoices.innerHTML = '';
+
+    const heal = Math.round(campaign.heroMaxHp * 0.4);
+    const makeBtn = (
+      title: string,
+      tag: string,
+      tone: 'safe' | 'risky' | 'cost',
+      sub: string,
+      color: string,
+      onClick: () => void
+    ) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'bay-choice-btn';
+      btn.style.borderLeftColor = color;
+      btn.innerHTML = `
+        <div class="bay-choice-head">
+          <span class="bay-choice-title" style="color:${escapeHtml(color)}">${escapeHtml(title)}</span>
+          <span class="bay-choice-tag tone-${tone}">${escapeHtml(tag)}</span>
+        </div>
+        <div class="bay-choice-sub">${escapeHtml(sub)}</div>
+      `;
+      btn.addEventListener('click', onClick);
+      bayChoices.appendChild(btn);
+    };
+
+    makeBtn(
+      'Repair Rig',
+      `+${heal} HP`,
+      'safe',
+      `Restore 40% Max Hero HP (${Math.ceil(campaign.heroHp)}/${Math.round(campaign.heroMaxHp)} → ${Math.min(campaign.heroMaxHp, Math.ceil(campaign.heroHp) + heal)}).`,
+      '#22c55e',
+      () => {
+        if (!activeCampaign) return;
+        activeCampaign.heroHp = Math.min(activeCampaign.heroMaxHp, activeCampaign.heroHp + heal);
+        engine.audio.playLootPickup('uncommon');
+        showToast(`REPAIR RIG: +${heal} HERO HP`, '#22c55e');
+        completeNonCombatStop();
+      }
+    );
+
+    const wMeta = RARITY_TABLE[campaign.weapon.rarity];
+    const wUpgradeLabel =
+      campaign.weapon.rarity === 'common' || campaign.weapon.rarity === 'uncommon'
+        ? '+1 RARITY TIER'
+        : '+1 LV · +12% DMG';
+    makeBtn(
+      `Tune-Up: ${campaign.weapon.name}`,
+      wUpgradeLabel,
+      'cost',
+      `Upgrade equipped ${wMeta.label} ${campaign.weapon.shortName} permanently.`,
+      wMeta.color,
+      () => {
+        if (!activeCampaign) return;
+        const { weapon, summary } = tuneUpWeapon(activeCampaign.weapon);
+        activeCampaign.weapon = weapon;
+        engine.audio.playLootPickup(weapon.rarity);
+        showToast(`TUNE-UP: ${summary}`, RARITY_TABLE[weapon.rarity].color);
+        completeNonCombatStop();
+      }
+    );
+
+    for (const wm of campaign.wingmen) {
+      if (wm.level >= 3) continue;
+      const cfg = WINGMAN_CONFIGS[wm.id];
+      makeBtn(
+        `Tune-Up: ${cfg.name}`,
+        `LV.${wm.level} → LV.${wm.level + 1}`,
+        'cost',
+        cfg.levelStats[(wm.level + 1) as 2 | 3].perkText,
+        cfg.color,
+        () => {
+          wm.level = (wm.level + 1) as 2 | 3;
+          engine.audio.playLootPickup(wm.level === 3 ? 'legendary' : 'epic');
+          showToast(`${cfg.name.toUpperCase()} LV.${wm.level}!`, cfg.overdriveColor);
+          completeNonCombatStop();
+        }
+      );
+    }
+
+    for (const dr of campaign.drones) {
+      if (dr.level >= 3) continue;
+      const cfg = DRONE_CONFIGS[dr.id];
+      makeBtn(
+        `Tune-Up: ${cfg.name}`,
+        `LV.${dr.level} → LV.${dr.level + 1}`,
+        'cost',
+        cfg.levelStats[(dr.level + 1) as 2 | 3].perkText,
+        cfg.color,
+        () => {
+          dr.level = (dr.level + 1) as 2 | 3;
+          engine.audio.playLootPickup(dr.level === 3 ? 'legendary' : 'epic');
+          showToast(`${cfg.name.toUpperCase()} LV.${dr.level}!`, cfg.overdriveColor);
+          completeNonCombatStop();
+        }
+      );
+    }
+
+    makeBtn(
+      'Expand Squad Base',
+      '+1 BASE PACK',
+      'safe',
+      `Increase Base Starting Troopers from x${campaign.baseStartingTroopers} to x${campaign.baseStartingTroopers + 1} every node.`,
+      '#22d3ee',
+      () => {
+        if (!activeCampaign) return;
+        activeCampaign.baseStartingTroopers += 1;
+        engine.audio.playLootPickup('rare');
+        showToast(`BASE PACK → x${activeCampaign.baseStartingTroopers}`, '#22d3ee');
+        completeNonCombatStop();
+      }
+    );
+
+    overlayServiceBay.classList.remove('hidden');
+  }
+
+  function openGlitchSignal(depthRow: number): void {
+    const campaign = activeCampaign;
+    if (!campaign) return;
+    hideAllOverlays();
+    pendingAmbushKind = null;
+
+    const ev = pickGlitchEvent();
+    glitchKicker.textContent = `DEPTH ${depthRow}/${campaign.map?.totalRows ?? 10} · ${ev.kicker}`;
+    glitchTitle.textContent = ev.title.toUpperCase();
+    glitchDesc.textContent = ev.description;
+    glitchChoices.classList.remove('hidden');
+    glitchOutcome.classList.add('hidden');
+    glitchChoices.innerHTML = '';
+
+    ev.choices.forEach((choice, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'bay-choice-btn';
+      const toneColor =
+        choice.riskTone === 'safe' ? '#4ade80' : choice.riskTone === 'risky' ? '#f472b6' : '#fb923c';
+      btn.style.borderLeftColor = toneColor;
+      const cantAfford = choice.scrapCost !== undefined && campaign.runScrap < choice.scrapCost;
+      btn.disabled = cantAfford;
+      btn.innerHTML = `
+        <div class="bay-choice-head">
+          <span class="bay-choice-title" style="color:${cantAfford ? '#94a3b8' : '#f4f7ff'}">${escapeHtml(choice.label)}</span>
+          <span class="bay-choice-tag tone-${choice.riskTone}">${escapeHtml(cantAfford ? 'LOW SCRAP' : choice.tag)}</span>
+        </div>
+      `;
+      btn.addEventListener('click', () => {
+        if (!activeCampaign) return;
+        const res = resolveGlitchChoice(activeCampaign, ev.id, idx);
+        saveCampaignRun(activeCampaign);
+        refreshResumeButton();
+        glitchChoices.classList.add('hidden');
+        glitchOutcome.classList.remove('hidden');
+        glitchOutcomeTitle.textContent = res.title;
+        glitchOutcomeTitle.style.color = res.color;
+        glitchOutcomeText.textContent = res.outcomeText;
+        pendingAmbushKind = res.ambushKind ?? null;
+        btnGlitchContinue.textContent = pendingAmbushKind
+          ? `ENGAGE ${MAP_NODE_META[pendingAmbushKind].label.toUpperCase()}!`
+          : 'RETURN TO HIGHWAY MAP';
+        engine.audio.playLootPickup(pendingAmbushKind ? 'epic' : 'rare');
+      });
+      glitchChoices.appendChild(btn);
+    });
+
+    overlayGlitchSignal.classList.remove('hidden');
   }
 
   let lastBossStats: RunStats | null = null;
@@ -1227,21 +1585,48 @@ function boot(): void {
     openRouteMap();
   });
 
-  btnStopStubClaim.addEventListener('click', () => {
-    if (pendingStopAction) {
-      pendingStopAction();
-      pendingStopAction = null;
+  btnShopReroll.addEventListener('click', () => {
+    if (!activeCampaign) return;
+    if (activeCampaign.rerollCharges > 0) {
+      activeCampaign.rerollCharges -= 1;
+    } else if (activeCampaign.runScrap >= SHOP_CONFIG.shopRerollScrapCost) {
+      activeCampaign.runScrap -= SHOP_CONFIG.shopRerollScrapCost;
+    } else {
+      return;
     }
-    if (activeCampaign && activeCampaign.map && pendingNodeId) {
-      const node = getMapNode(activeCampaign.map, pendingNodeId);
-      markMapNodeCleared(activeCampaign.map, pendingNodeId);
-      activeCampaign.depth = Math.min(activeCampaign.map.totalRows, (node?.row ?? activeCampaign.depth) + 1);
-      activeCampaign.totals.nodesCleared += 1;
-      pendingNodeId = null;
-      saveCampaignRun(activeCampaign);
-      refreshResumeButton();
+    currentShopOffers = generateChopShopInventory(activeCampaign, 0);
+    saveCampaignRun(activeCampaign);
+    engine.audio.playLootPickup('uncommon');
+    showToast('CHOP SHOP RESTOCKED', '#fb923c');
+    renderChopShop();
+  });
+
+  btnShopLeave.addEventListener('click', () => {
+    completeNonCombatStop();
+  });
+
+  btnGlitchContinue.addEventListener('click', () => {
+    if (!activeCampaign) return;
+    if (pendingAmbushKind) {
+      const ambushKind = pendingAmbushKind;
+      pendingAmbushKind = null;
+      lastWeaponAffixKey = '';
+      lastSlotsKey = '';
+      setDebugOpen(false);
+      hideAllOverlays();
+      hudTop.classList.remove('hidden');
+      hudBottom.classList.remove('hidden');
+      lastTrooperCount = activeCampaign.baseStartingTroopers;
+      lastVeteranCount = 0;
+      squadChip.classList.remove('is-gain', 'is-vet-burst');
+      engine.startCombatNode(activeCampaign, {
+        nodeKind: ambushKind,
+        depth: activeCampaign.depth,
+        sector: activeCampaign.sector,
+      });
+      return;
     }
-    openRouteMap();
+    completeNonCombatStop();
   });
 
   function syncMuteButtons(muted: boolean): void {

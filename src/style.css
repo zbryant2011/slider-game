@@ -2018,3 +2018,255 @@ body {
   border-radius: 6px;
   padding: 2px 6px;
 }
+
+/* ---------- Phase 2: Chop Shop, Service Bay & Glitch Signal (P2-4) ---------- */
+
+.shop-card {
+  width: min(94%, 408px);
+  max-height: 90%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  overflow: hidden;
+}
+
+.shop-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.shop-header h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.shop-scrap-badge {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 900;
+  color: var(--solar-orange);
+  background: rgba(255, 123, 0, 0.14);
+  border: 1.5px solid rgba(255, 123, 0, 0.45);
+  border-radius: 10px;
+  padding: 6px 10px;
+  white-space: nowrap;
+}
+
+.shop-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.shop-reroll-btn {
+  padding: 5px 10px;
+  font-size: 10px;
+  width: auto;
+  min-width: 0;
+}
+
+.shop-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  touch-action: pan-y;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+
+.shop-items-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.shop-item-card {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: 11px;
+  border: 1.5px solid rgba(148, 163, 255, 0.25);
+  border-left-width: 4px;
+  background: rgba(20, 14, 44, 0.92);
+  color: var(--text-main);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+.shop-item-card:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.shop-item-card:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.shop-item-card.is-sold {
+  opacity: 0.3;
+  border-style: dashed;
+}
+
+.shop-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.shop-item-cost {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 900;
+  color: var(--solar-orange);
+  white-space: nowrap;
+}
+
+.shop-utils-label {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.shop-utils-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.shop-util-btn {
+  appearance: none;
+  border-radius: 10px;
+  border: 1px solid rgba(34, 211, 238, 0.32);
+  background: rgba(18, 14, 40, 0.92);
+  color: var(--text-main);
+  padding: 7px 5px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  text-align: center;
+  font-family: var(--font-display);
+}
+
+.shop-util-btn strong {
+  font-size: 9.5px;
+  line-height: 1.15;
+}
+
+.shop-util-btn span {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 900;
+  color: var(--solar-orange);
+}
+
+.shop-util-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.bay-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin-top: 6px;
+}
+
+.bay-choice-btn {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(34, 211, 238, 0.35);
+  border-left-width: 4px;
+  background: rgba(20, 14, 44, 0.94);
+  color: var(--text-main);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bay-choice-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.bay-choice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.bay-choice-title {
+  font-size: 13px;
+  font-weight: 900;
+}
+
+.bay-choice-tag {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  white-space: nowrap;
+}
+
+.bay-choice-tag.tone-safe {
+  color: #4ade80;
+}
+
+.bay-choice-tag.tone-risky {
+  color: #f472b6;
+}
+
+.bay-choice-tag.tone-cost {
+  color: #fb923c;
+}
+
+.bay-choice-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+
+.glitch-card {
+  border-color: rgba(192, 132, 252, 0.5);
+  box-shadow: 0 0 32px rgba(192, 132, 252, 0.22);
+}
+
+.glitch-outcome {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  text-align: center;
+}
+
+.glitch-outcome-title {
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+}

@@ -926,3 +926,104 @@ export function pickBossRelicChoices(ownedRelicIds: string[], count = 3): BossRe
   }
   return chosen;
 }
+
+/** Rerolls a weapon's affixes at its current archetype, rarity, and level (Chop Shop service). */
+export function rerollWeaponAffixes(weapon: Weapon): Weapon {
+  const cfg = WEAPON_ARCHETYPES[weapon.archetype];
+  const meta = RARITY_TABLE[weapon.rarity];
+  const rarityIdx = RARITY_ORDER.indexOf(weapon.rarity);
+  const powerLevel = Math.max(0, weapon.level - 1);
+  const powerScale = 1 + powerLevel * 0.22;
+
+  const next: Weapon = {
+    ...weapon,
+    damage: Math.max(4, round1(cfg.baseDamage * meta.damageMult * powerScale)),
+    fireRate: round2(cfg.fireRate * (1 + rarityIdx * 0.04)),
+    pellets: cfg.pellets,
+    spreadRad: cfg.spreadRad,
+    bulletSpeed: cfg.bulletSpeed,
+    pierce: cfg.pierce,
+    piercesShields: cfg.piercesShields,
+    critChance: round3(cfg.critChance + meta.critBonus),
+    critMult: round2(cfg.critMult + rarityIdx * 0.08),
+    blastRadius: cfg.blastRadius,
+    gateFlipMult: cfg.gateFlipMult,
+    vaultBreakerMult: cfg.vaultBreakerMult,
+    squadFireRateBonus: 0,
+    lootLuckBonus: 0,
+    scrapGainBonus: 0,
+    affixes: [],
+    tagBadges: [],
+    legendaryHook: weapon.rarity === 'legendary' ? cfg.legendaryHook : null,
+    legendaryLabel: weapon.rarity === 'legendary' ? cfg.legendaryLabel : null,
+  };
+
+  const rolled = pickDistinctWeightedAffixes(meta.affixSlots);
+  const affixes: AffixRoll[] = [];
+  for (const affixCfg of rolled) {
+    const val = rollInt(affixCfg.minByRarity[next.rarity], affixCfg.maxByRarity[next.rarity]);
+    if (val <= 0) continue;
+    applyAffixToWeapon(next, affixCfg, val);
+    affixes.push({
+      id: affixCfg.id,
+      badge: affixCfg.badge,
+      label: affixCfg.formatLabel(val),
+      value: val,
+    });
+  }
+  if (next.pierce >= 2 || next.archetype === 'volt_rail_lance') {
+    next.piercesShields = true;
+  }
+  next.affixes = affixes;
+  next.tagBadges = buildTagBadges(next);
+  next.dps = computeWeaponDps(next);
+  return next;
+}
+
+/**
+ * Upgrades a weapon's rarity by +1 tier (capped at Legendary), re-rolling stats/affixes/hook
+ * while guaranteeing DPS never regresses below the previous weapon.
+ */
+export function upgradeWeaponRarity(weapon: Weapon): Weapon {
+  const nextRarity = bumpRarity(weapon.rarity, 1);
+  if (nextRarity === weapon.rarity) {
+    const tuned = cloneWeapon(weapon);
+    tuned.level += 1;
+    tuned.damage = round1(tuned.damage * 1.15);
+    tuned.dps = computeWeaponDps(tuned);
+    return tuned;
+  }
+  const rolled = generateWeapon({
+    powerLevel: Math.max(0, weapon.level - 1),
+    forcedArchetype: weapon.archetype,
+    forcedRarity: nextRarity,
+  });
+  if (rolled.dps < weapon.dps) {
+    const boost = (weapon.dps * 1.12) / Math.max(1, rolled.dps);
+    rolled.damage = round1(rolled.damage * boost);
+    rolled.dps = computeWeaponDps(rolled);
+  }
+  return rolled;
+}
+
+/**
+ * Service Bay Tune-Up: bumps Common→Uncommon or Uncommon→Rare once; otherwise
+ * levels the weapon +1 and boosts damage +12%.
+ */
+export function tuneUpWeapon(weapon: Weapon): { weapon: Weapon; summary: string } {
+  if (weapon.rarity === 'common' || weapon.rarity === 'uncommon') {
+    const upgraded = upgradeWeaponRarity(weapon);
+    return {
+      weapon: upgraded,
+      summary: `RARITY → ${RARITY_TABLE[upgraded.rarity].label}`,
+    };
+  }
+  const tuned = cloneWeapon(weapon);
+  tuned.level += 1;
+  tuned.damage = round1(tuned.damage * 1.12);
+  tuned.dps = computeWeaponDps(tuned);
+  return {
+    weapon: tuned,
+    summary: `LV.${tuned.level} · +12% DMG`,
+  };
+}
