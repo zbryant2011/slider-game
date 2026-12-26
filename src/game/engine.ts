@@ -4932,11 +4932,21 @@ export class LootLaneEngine {
     let color = '#22c55e';
 
     if (g.kind === 'troopers') {
-      this.setTrooperCount(this.trooperCount + g.step);
-      callout = `+${g.step} TROOPER!`;
-      color = '#22c55e';
+      if (this.trooperCount >= BALANCE.trooperHardCap) {
+        this.heroShield = Math.min(this.getEffectiveMaxShield(), this.heroShield + 10);
+        callout = 'MAX · +10 SHD';
+        color = '#38bdf8';
+      } else {
+        this.setTrooperCount(this.trooperCount + g.step);
+        callout = `+${g.step} TROOPER!`;
+        color = '#22c55e';
+      }
     } else if (g.kind === 'troopers_mult') {
-      if (g.value >= 2) {
+      if (this.trooperCount >= BALANCE.trooperHardCap) {
+        this.heroShield = Math.min(this.getEffectiveMaxShield(), this.heroShield + 15);
+        callout = 'MAX · +15 SHD';
+        color = '#38bdf8';
+      } else if (g.value >= 2) {
         const added = Math.max(2, this.trooperCount);
         this.setTrooperCount(this.trooperCount + added);
         callout = 'x2 TROOPERS!!';
@@ -7929,7 +7939,13 @@ export class LootLaneEngine {
     forkId: number | null,
     startNegative: boolean
   ): void {
-    const tmpl = GATE_TEMPLATES[kind];
+    let resolvedKind: GateKind = kind;
+    if (resolvedKind === 'troopers' && this.trooperCount >= BALANCE.trooperHardCap) {
+      resolvedKind = this.pickStatGateKind();
+    } else if (resolvedKind === 'troopers_mult' && this.trooperCount >= BALANCE.trooperHardCap - 5) {
+      resolvedKind = this.pickStatGateKind();
+    }
+    const tmpl = GATE_TEMPLATES[resolvedKind];
     const heat = this.getHeatEffects();
     const teamDps = this.getHybridScaleDps();
     const x = getLaneLeft(lane) + 4;
@@ -7961,7 +7977,7 @@ export class LootLaneEngine {
       y: -h - 14,
       w,
       h,
-      kind,
+      kind: resolvedKind,
       value: startVal,
       step: tmpl.step,
       charge: 0,
