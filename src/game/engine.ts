@@ -591,6 +591,23 @@ export class LootLaneEngine {
     this.emitHud();
   }
 
+  public skipDraftForScrap(bonusScrap = 25): void {
+    if (this.state !== 'draft') return;
+    this.audio.unlock();
+    const reward = Math.max(0, Math.round(bonusScrap));
+    if (reward > 0) {
+      this.addScrap(reward);
+      this.spawnFloatingText(this.playerX, PLAYER_Y - 34, `SALVAGED +${reward} ⚙`, '#fde047', 1.05, 1);
+    }
+    this.audio.playSalvage();
+    this.graceTimer = BALANCE.postDraftGraceSeconds;
+    this.heroInvulnTimer = Math.max(this.heroInvulnTimer, BALANCE.postDraftGraceSeconds);
+    this.state = 'playing';
+    this.lastTs = performance.now();
+    this.audio.setMusicMode(this.boss && !this.boss.defeated ? 'boss' : 'highway');
+    this.emitHud();
+  }
+
   public setDraftExtraCardUnlocked(unlocked: boolean): void {
     this.draftExtraCardUnlocked = unlocked;
   }
@@ -1202,24 +1219,31 @@ export class LootLaneEngine {
     return this.hasRelic('swarm_command_relay') ? Math.max(2, base - 2) : base;
   }
 
+  private applyNodeSoftCap(value: number, knee = 0.6): number {
+    if (value <= knee) return value;
+    return knee + (value - knee) * 0.45;
+  }
+
   private getTotalDamageMult(): number {
-    let base = Math.max(0.55, this.mods.damageMult + this.nodeMods.damageAdd);
+    const nodeAdd = this.applyNodeSoftCap(this.nodeMods.damageAdd);
+    let base = Math.max(0.55, this.mods.damageMult + nodeAdd);
     if (this.hasAugment('combo_overdrive') && this.comboOverdriveStacks > 0) {
-      base *= 1 + Math.min(10, this.comboOverdriveStacks) * 0.06;
+      base *= 1 + Math.min(10, this.comboOverdriveStacks) * 0.05;
     }
     if (this.weapon.glitchQuirk === 'scrap_fueled_core') {
-      base *= 1 + Math.min(0.6, Math.floor(this.runScrap / 10) * 0.01);
+      base *= 1 + Math.min(0.45, Math.floor(this.runScrap / 12) * 0.01);
     }
     return base;
   }
 
   private getTotalFireRateMult(): number {
-    let base = Math.max(0.55, this.mods.fireRateMult + this.nodeMods.fireRateAdd);
-    if (this.gateSurgeTimer > 0) base += 0.4;
-    if (this.kineticSalvageTimer > 0) base += 0.18;
-    if (this.feedbackSiphonBuffTimer > 0) base += 0.4;
+    const nodeAdd = this.applyNodeSoftCap(this.nodeMods.fireRateAdd);
+    let base = Math.max(0.55, this.mods.fireRateMult + nodeAdd);
+    if (this.gateSurgeTimer > 0) base += 0.32;
+    if (this.kineticSalvageTimer > 0) base += 0.15;
+    if (this.feedbackSiphonBuffTimer > 0) base += 0.32;
     return this.weapon.manufacturer === 'kestrel'
-      ? base * (1 + this.kestrelSpool * 0.24)
+      ? base * (1 + this.kestrelSpool * 0.2)
       : base;
   }
 
@@ -1279,11 +1303,12 @@ export class LootLaneEngine {
       this.weapon.pellets *
       getMultishotDamageScale(arch.pellets, this.weapon.pellets) *
       this.weapon.fireRate;
-    const rofMult = Math.min(1.85, this.getTotalFireRateMult() * this.getSquadFireRateMult());
-    const trooperFr = Math.max(1.2, Math.min(9.5, 3.6 * rofMult));
-    const dmgFactor = 0.5 + 0.5 * this.getTotalDamageMult();
+    const rofMult = Math.min(1.65, this.getTotalFireRateMult() * this.getSquadFireRateMult());
+    const trooperFr = Math.max(1.2, Math.min(8.0, 3.4 * Math.sqrt(rofMult)));
+    // Dampen weapon multiplier coupling so upgrades don't double-dip exponentially into every trooper.
+    const dmgFactor = 0.55 + 0.45 * Math.sqrt(Math.max(0.25, this.getTotalDamageMult()));
     const perTrooperDps =
-      weaponBaseVolleyDps * (BALANCE.trooperDamageMult * 0.35) * dmgFactor * rofMult;
+      weaponBaseVolleyDps * (BALANCE.trooperDamageMult * 0.32) * dmgFactor * Math.sqrt(rofMult);
     return { trooperFr, perTrooperBaseDmg: perTrooperDps / trooperFr };
   }
 
@@ -1359,35 +1384,33 @@ export class LootLaneEngine {
   }
 
   private getTrooperDisplayUnits(): SquadDisplayUnit[] {
-    const { veteranCount, standardCount } = this.getSquadBreakdown();
     const units: SquadDisplayUnit[] = [];
     const maxVis = Math.max(4, Math.round(BALANCE.maxVisibleTroopers));
+    const tr = this.trooperCount;
+    if (tr <= 0) return units;
 
-    const visVets = Math.min(veteranCount, Math.min(8, maxVis));
-    const visStd = Math.min(standardCount, Math.max(0, maxVis - visVets));
-
-    const total = visVets + visStd;
-    if (total === 0) return units;
-
-    const rowCapacities = [3, 4, 5, 6];
+    const total = Math.min(maxVis, tr);
+    const rowCapacities = [4, 5, 5, 6];
     let idx = 0;
-    const spread = 21 * BALANCE.formationSpread;
+    const spread = 20 * BALANCE.formationSpread;
 
     for (let r = 0; r < rowCapacities.length && idx < total; r++) {
       const cap = rowCapacities[r];
       const countInRow = Math.min(cap, total - idx);
       const rowWidth = (countInRow - 1) * spread;
       const startX = this.playerX - rowWidth / 2;
-      const y = PLAYER_Y + 26 + r * (19 * Math.min(1.2, BALANCE.formationSpread));
+      const y = PLAYER_Y + 25 + r * (17 * Math.min(1.2, BALANCE.formationSpread));
 
       for (let c = 0; c < countInRow; c++) {
-        const isVeteran = idx < visVets;
-        const jitterX = (c - (countInRow - 1) / 2) * 1.2;
+        const tier = Math.min(5, Math.max(1, Math.ceil((tr - idx) / maxVis))) as 1 | 2 | 3 | 4 | 5;
+        const isVeteran = tier >= 2;
+        const jitterX = (c - (countInRow - 1) / 2) * 1.1;
         units.push({
           x: Math.max(ROAD_LEFT + 14, Math.min(ROAD_RIGHT - 14, startX + c * spread + jitterX)),
           y,
           isVeteran,
-          scale: isVeteran ? 1.18 : 0.88,
+          scale: 0.84 + (tier - 1) * 0.08,
+          tier,
         });
         idx++;
       }
@@ -4429,7 +4452,7 @@ export class LootLaneEngine {
         collected: false,
         magnetized: false,
       });
-      for (let k = 0; k < 6; k++) {
+      for (let k = 0; k < 4; k++) {
         this.drops.push({
           id: this.nextEntityId++,
           kind: 'scrap',
@@ -4437,7 +4460,7 @@ export class LootLaneEngine {
           y: e.y + (Math.random() - 0.5) * 30,
           vx: (Math.random() - 0.5) * 90,
           vy: 115 + Math.random() * 45,
-          scrapAmount: Math.round(18 * this.getTotalScrapMult()),
+          scrapAmount: Math.round(10 * this.getTotalScrapMult()),
           rarity: 'legendary',
           pulse: Math.random() * 6,
           collected: false,
@@ -4469,7 +4492,7 @@ export class LootLaneEngine {
 
     // Act 3 Vault Guardian Mech bonus golden Scrap orbs!
     if (e.kind === 'vault_guardian_mech') {
-      const orbAmt = Math.round(10 * this.getTotalScrapMult());
+      const orbAmt = Math.round(4 * this.getTotalScrapMult());
       for (let k = 0; k < 3; k++) {
         this.drops.push({
           id: this.nextEntityId++,
@@ -4934,11 +4957,21 @@ export class LootLaneEngine {
     let color = '#22c55e';
 
     if (g.kind === 'troopers') {
-      this.setTrooperCount(this.trooperCount + g.step);
-      callout = `+${g.step} TROOPER!`;
-      color = '#22c55e';
+      if (this.trooperCount >= BALANCE.trooperHardCap) {
+        this.heroShield = Math.min(this.getEffectiveMaxShield(), this.heroShield + 10);
+        callout = 'MAX · +10 SHD';
+        color = '#38bdf8';
+      } else {
+        this.setTrooperCount(this.trooperCount + g.step);
+        callout = `+${g.step} TROOPER!`;
+        color = '#22c55e';
+      }
     } else if (g.kind === 'troopers_mult') {
-      if (g.value >= 2) {
+      if (this.trooperCount >= BALANCE.trooperHardCap) {
+        this.heroShield = Math.min(this.getEffectiveMaxShield(), this.heroShield + 15);
+        callout = 'MAX · +15 SHD';
+        color = '#38bdf8';
+      } else if (g.value >= 2) {
         const added = Math.max(2, this.trooperCount);
         this.setTrooperCount(this.trooperCount + added);
         callout = 'x2 TROOPERS!!';
@@ -5112,7 +5145,7 @@ export class LootLaneEngine {
 
   // ==================== TWO-LAYER SQUAD ATTRITION (P1-3) ====================
 
-  private applySquadDamage(trooperLoss: number, heroDirectDamage: number, bypassTroopers = false): void {
+  private applySquadDamage(_trooperLoss: number, heroDirectDamage: number, _bypassTroopers = false): void {
     if (
       this.nodeOutroKind !== 'none' ||
       this.heroInvulnTimer > 0 ||
@@ -5122,38 +5155,15 @@ export class LootLaneEngine {
       return;
     }
 
-    const effTrooperLoss =
-      trooperLoss > 0 && this.hasAugment('phantom_squad') && !this.hasRelic('glitch_crown')
-        ? trooperLoss + 1
-        : trooperLoss;
-
-    if (!bypassTroopers && this.trooperCount > 0 && effTrooperLoss > 0) {
-      // Layer 1: Shave Troopers first!
-      const lost = Math.min(this.trooperCount, effTrooperLoss);
-      const overflow = effTrooperLoss - lost;
-      this.setTrooperCount(this.trooperCount - lost);
-      this.audio.playSquadHit(false);
-      this.addShake(6.5, 0.18);
-      this.spawnFloatingText(this.playerX, PLAYER_Y - 26, `-${lost} TROOPERS`, '#ff2e63', 1.15, 1);
-      this.spawnSparks(this.playerX, PLAYER_Y + 20, '#ff2e63', 12);
-
-      if (overflow > 0) {
-        // Excess collision damage spills into Hero Shield -> Hero HP
-        this.applyHeroDamage(Math.round(heroDirectDamage * (overflow / effTrooperLoss)));
-      } else {
-        this.heroInvulnTimer = 0.22;
-      }
-      this.emitHud();
-      return;
-    }
-
-    // Layer 2: Hero Shield -> Hero HP
+    // All combat damage routes straight to Hero Shield -> Hero HP (troops are never lost to combat hits).
     this.applyHeroDamage(heroDirectDamage);
   }
 
   private applyHeroDamage(amount: number): void {
     if (amount <= 0 || this.nodeOutroKind !== 'none') return;
-    let remaining = Math.round(amount * this.getHeatEffects().incomingDamageMult);
+    const phantomMult =
+      this.hasAugment('phantom_squad') && !this.hasRelic('glitch_crown') ? 1.18 : 1.0;
+    let remaining = Math.round(amount * this.getHeatEffects().incomingDamageMult * phantomMult);
     if (remaining <= 0) return;
     this.shieldRegenCooldown = BALANCE.shieldRegenDelay;
 
@@ -5200,7 +5210,7 @@ export class LootLaneEngine {
       }
     }
 
-    this.heroInvulnTimer = 0.35;
+    this.heroInvulnTimer = 0.45;
     this.audio.playSquadHit(true);
     this.addShake(10, 0.24);
     this.emitHud();
@@ -5481,7 +5491,7 @@ export class LootLaneEngine {
         this.setTrooperCount(this.trooperCount + g.value);
         callout = `+${g.value} TROOPERS!`;
       } else if (g.value < 0) {
-        this.applySquadDamage(Math.abs(g.value), Math.abs(g.value) * 6, false);
+        this.setTrooperCount(this.trooperCount + g.value);
         callout = `${g.value} TROOPERS!`;
       } else {
         callout = '0 TROOPERS';
@@ -5497,7 +5507,7 @@ export class LootLaneEngine {
         this.setTrooperCount(this.trooperCount + 2);
         callout = '+2 TROOPERS!';
       } else if (g.value < 0) {
-        this.applySquadDamage(Math.abs(g.value), Math.abs(g.value) * 6, false);
+        this.setTrooperCount(this.trooperCount + g.value);
         callout = `${g.value} TROOPERS!`;
       } else {
         callout = '0 TROOPERS';
@@ -6213,7 +6223,7 @@ export class LootLaneEngine {
     const actInfo = getActConfig(this.currentSector);
     const actBadge = this.formatActBadge(actInfo.act, actInfo.isEndless);
     const bossKind = actInfo.config.bossKind;
-    const bossCfg = getSectorBossHpForSector(this.currentSector);
+    const bossCfg = getSectorBossHpForSector(this.currentSector, this.getEffectiveTeamDps());
     const bossHpMult = this.getHeatEffects().bossHpMult;
     const totalMaxHp = Math.round(bossCfg.totalHp * bossHpMult);
     const scaledShieldHp = Math.round(bossCfg.shieldHp * bossHpMult);
@@ -6966,7 +6976,7 @@ export class LootLaneEngine {
     this.enemies = [];
 
     this.stats.score += boss.kind === 'helios_zero' ? 5000 : boss.kind === 'aegis_carrier' ? 3500 : 2500;
-    this.addScrap(Math.round(120 * this.getTotalScrapMult()));
+    this.addScrap(Math.round(50 * this.getTotalScrapMult()));
     this.audio.playExplosion(true);
     this.addShake(boss.kind === 'helios_zero' ? 18 : 15, 0.45);
 
@@ -6983,10 +6993,10 @@ export class LootLaneEngine {
         maxLife: 0.55,
         lineWidth: 6,
       });
-      // Shower 14 golden Scrap orbs (+25 each) + 1 guaranteed Legendary weapon fountain!
-      const orbScrap = Math.round(25 * this.getTotalScrapMult());
-      for (let k = 0; k < 14; k++) {
-        const angle = (k / 14) * Math.PI * 2;
+      // Shower 8 golden Scrap orbs (+10 each) + 1 guaranteed Legendary weapon fountain!
+      const orbScrap = Math.round(10 * this.getTotalScrapMult());
+      for (let k = 0; k < 8; k++) {
+        const angle = (k / 8) * Math.PI * 2;
         this.drops.push({
           id: this.nextEntityId++,
           kind: 'scrap',
@@ -7651,7 +7661,9 @@ export class LootLaneEngine {
           density.overchargedChance,
           Math.max(0, density.extraBruisers - 1)
         );
-        if (dualLane) {
+        const secondaryOpen = this.isLaneClearForStructure(secondaryLane, -60, 260);
+        const tertiaryOpen = this.isLaneClearForStructure(tertiaryLane, -60, 260);
+        if (dualLane && secondaryOpen) {
           this.spawnHordeColumn(
             secondaryX,
             secondaryCount,
@@ -7661,7 +7673,7 @@ export class LootLaneEngine {
             density.overchargedChance
           );
         }
-        if (tripleLane) {
+        if (tripleLane && tertiaryOpen) {
           this.spawnHordeColumn(tertiaryX, tertiaryCount, enemyLevel, false, false, density.overchargedChance);
         }
       } else if (roll < 0.82) {
@@ -7686,10 +7698,10 @@ export class LootLaneEngine {
           density.overchargedChance,
           density.extraBruisers
         );
-        if (dualLane) {
+        if (dualLane && this.isLaneClearForStructure(secondaryLane, -60, 260)) {
           this.spawnHordeColumn(secondaryX, secondaryCount, enemyLevel, false, false, density.overchargedChance);
         }
-        if (tripleLane) {
+        if (tripleLane && this.isLaneClearForStructure(tertiaryLane, -60, 260)) {
           this.spawnHordeColumn(tertiaryX, tertiaryCount, enemyLevel, false, false, density.overchargedChance);
         }
         if (Math.random() < 0.55) {
@@ -7708,7 +7720,7 @@ export class LootLaneEngine {
           density.overchargedChance,
           density.extraBruisers
         );
-        if (dualLane) {
+        if (dualLane && this.isLaneClearForStructure(secondaryLane, -60, 260)) {
           this.spawnHordeColumn(
             secondaryX,
             secondaryCount,
@@ -7718,7 +7730,7 @@ export class LootLaneEngine {
             density.overchargedChance
           );
         }
-        if (tripleLane) {
+        if (tripleLane && this.isLaneClearForStructure(tertiaryLane, -60, 260)) {
           this.spawnHordeColumn(tertiaryX, tertiaryCount, enemyLevel, false, false, density.overchargedChance);
         }
       }
@@ -7948,18 +7960,43 @@ export class LootLaneEngine {
     return 'crit_chance';
   }
 
+  private isLaneClearForStructure(lane: LaneIndex, targetY: number, minGapPx = 180): boolean {
+    const cx = getLaneCenter(lane);
+    for (const g of this.gates) {
+      if (g.consumed || g.lockedOut || g.lane !== lane) continue;
+      if (Math.abs(g.y - targetY) < minGapPx) return false;
+    }
+    for (const c of this.crates) {
+      if (c.broken) continue;
+      if (Math.abs(c.x - cx) < LANE_W * 0.45 && Math.abs(c.y - targetY) < minGapPx * 0.85) return false;
+    }
+    for (const b of this.barriers) {
+      if (b.broken) continue;
+      if (Math.abs(b.x - cx) < LANE_W * 0.45 && Math.abs(b.y - targetY) < minGapPx * 0.7) return false;
+    }
+    return true;
+  }
+
   private spawnFlipGate(
     lane: LaneIndex,
     kind: GateKind,
     forkId: number | null,
     startNegative: boolean
   ): void {
-    const tmpl = GATE_TEMPLATES[kind];
+    const h = 60;
+    const spawnY = -h - 14;
+    if (!this.isLaneClearForStructure(lane, spawnY, 180)) return;
+    let resolvedKind: GateKind = kind;
+    if (resolvedKind === 'troopers' && this.trooperCount >= BALANCE.trooperHardCap) {
+      resolvedKind = this.pickStatGateKind();
+    } else if (resolvedKind === 'troopers_mult' && this.trooperCount >= BALANCE.trooperHardCap - 5) {
+      resolvedKind = this.pickStatGateKind();
+    }
+    const tmpl = GATE_TEMPLATES[resolvedKind];
     const heat = this.getHeatEffects();
     const teamDps = this.getHybridScaleDps();
     const x = getLaneLeft(lane) + 4;
     const w = LANE_W - 8;
-    const h = 60;
     const penaltySteps =
       heat.gateStartPenalty + (this.hasAugment('corrupted_gate_protocol') ? 1 : 0);
     const effMin = tmpl.startMin - penaltySteps * tmpl.step;
@@ -7986,7 +8023,7 @@ export class LootLaneEngine {
       y: -h - 14,
       w,
       h,
-      kind,
+      kind: resolvedKind,
       value: startVal,
       step: tmpl.step,
       charge: 0,
@@ -8013,6 +8050,7 @@ export class LootLaneEngine {
     forkId: number | null,
     startY = -56
   ): void {
+    if (!this.isLaneClearForStructure(lane, startY, 130)) return;
     const teamDps = this.getHybridScaleDps();
     const cx = getLaneCenter(lane);
     const hasCursedKey = this.hasAugment('cursed_vault_key');
@@ -8046,6 +8084,7 @@ export class LootLaneEngine {
       kind === 'armored' &&
       crateRarity !== 'legendary' &&
       crateRarity !== 'glitched' &&
+      !(this.currentSector <= 1 && crateRarity === 'epic') &&
       Math.random() < crateOverclockChance;
     const overclockNeeded = Math.max(
       45,
@@ -8178,6 +8217,7 @@ export class LootLaneEngine {
     picketCount: number,
     overchargedChance = 0
   ): void {
+    if (BALANCE.powerLanePicketChance <= 0) return;
     const cx = getLaneCenter(lane);
     const count = Math.max(1, Math.round(picketCount * BALANCE.enemyDensityMult));
     const cols = Math.min(3, count);

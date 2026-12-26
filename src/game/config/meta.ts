@@ -78,7 +78,7 @@ export const GARAGE_ARMORY_ITEMS: GarageArmoryItem[] = [
     title: 'Ricochet Disc Launcher',
     subtitle: 'Outrun neon discs that bank diagonally off guardrails. Legendary splits on bounce!',
     badge: 'WEAPON',
-    cost: 60,
+    cost: 120,
     color: '#00f0ff',
     unlocksWeapon: 'ricochet_disc',
   },
@@ -87,7 +87,7 @@ export const GARAGE_ARMORY_ITEMS: GarageArmoryItem[] = [
     title: 'Arc Coil',
     subtitle: 'High-voltage bolts that chain lightning across enemies & explosive barrels.',
     badge: 'WEAPON',
-    cost: 75,
+    cost: 150,
     color: '#a855f7',
     unlocksWeapon: 'arc_coil',
   },
@@ -96,7 +96,7 @@ export const GARAGE_ARMORY_ITEMS: GarageArmoryItem[] = [
     title: 'Overdrive Augment Pack',
     subtitle: 'Unlocks 2 bonus Passive Augments (Voltage Magnet Core & Prism Crit Amp) into run drafts.',
     badge: 'AUGMENTS',
-    cost: 55,
+    cost: 110,
     color: '#fbbf24',
   },
   {
@@ -338,11 +338,11 @@ export const GARAGE_UPGRADES: GarageUpgradeConfig[] = [
 ];
 
 export const SYNTH_CORE_RATES = {
-  perNodeCleared: 6,
-  perElite: 14,
-  perBoss: 35,
-  per100Scrap: 3,
-  extractionBonus: 15,
-  campaignVictoryBonus: 80,
-  minAward: 5,
+  perNodeCleared: 2,
+  perElite: 5,
+  perBoss: 15,
+  per100Scrap: 1,
+  extractionBonus: 8,
+  campaignVictoryBonus: 30,
+  minAward: 3,
 };

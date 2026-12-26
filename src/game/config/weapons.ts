@@ -25,7 +25,7 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     affixSlots: 0,
     damageMult: 1.0,
     critBonus: 0,
-    salvageScrap: 15,
+    salvageScrap: 6,
   },
   uncommon: {
     id: 'uncommon',
@@ -35,9 +35,9 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     beamColor: 'rgba(34, 197, 94, 0.78)',
     glowColor: '#4ade80',
     affixSlots: 1,
-    damageMult: 1.18,
-    critBonus: 0.05,
-    salvageScrap: 30,
+    damageMult: 1.1,
+    critBonus: 0.04,
+    salvageScrap: 12,
   },
   rare: {
     id: 'rare',
@@ -47,9 +47,9 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     beamColor: 'rgba(56, 189, 248, 0.85)',
     glowColor: '#7dd3fc',
     affixSlots: 2,
-    damageMult: 1.38,
-    critBonus: 0.1,
-    salvageScrap: 55,
+    damageMult: 1.22,
+    critBonus: 0.08,
+    salvageScrap: 22,
   },
   epic: {
     id: 'epic',
@@ -59,9 +59,9 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     beamColor: 'rgba(192, 132, 252, 0.9)',
     glowColor: '#e879f9',
     affixSlots: 3,
-    damageMult: 1.62,
-    critBonus: 0.16,
-    salvageScrap: 90,
+    damageMult: 1.36,
+    critBonus: 0.12,
+    salvageScrap: 38,
   },
   legendary: {
     id: 'legendary',
@@ -71,9 +71,9 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     beamColor: 'rgba(255, 136, 0, 0.96)',
     glowColor: '#fbbf24',
     affixSlots: 3,
-    damageMult: 1.88,
-    critBonus: 0.24,
-    salvageScrap: 150,
+    damageMult: 1.52,
+    critBonus: 0.18,
+    salvageScrap: 65,
   },
   glitched: {
     id: 'glitched',
@@ -83,9 +83,9 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     beamColor: 'rgba(255, 30, 86, 0.96)',
     glowColor: '#00f0ff',
     affixSlots: 2,
-    damageMult: 1.72,
-    critBonus: 0.18,
-    salvageScrap: 140,
+    damageMult: 1.42,
+    critBonus: 0.14,
+    salvageScrap: 60,
   },
 };
 
@@ -365,32 +365,32 @@ export const AFFIX_POOL: AffixConfig[] = [
   {
     id: 'damage_pct',
     badge: '+DMG',
-    minByRarity: { common: 0, uncommon: 9, rare: 14, epic: 20, legendary: 26, glitched: 24 },
-    maxByRarity: { common: 0, uncommon: 15, rare: 22, epic: 30, legendary: 38, glitched: 38 },
+    minByRarity: { common: 0, uncommon: 6, rare: 10, epic: 14, legendary: 18, glitched: 16 },
+    maxByRarity: { common: 0, uncommon: 10, rare: 15, epic: 21, legendary: 26, glitched: 26 },
     formatLabel: (v) => `+${v}% Damage`,
     weight: 14,
   },
   {
     id: 'fire_rate_pct',
     badge: '+ROF',
-    minByRarity: { common: 0, uncommon: 8, rare: 12, epic: 17, legendary: 22, glitched: 20 },
-    maxByRarity: { common: 0, uncommon: 14, rare: 19, epic: 25, legendary: 32, glitched: 32 },
+    minByRarity: { common: 0, uncommon: 6, rare: 9, epic: 12, legendary: 16, glitched: 15 },
+    maxByRarity: { common: 0, uncommon: 10, rare: 14, epic: 18, legendary: 24, glitched: 24 },
     formatLabel: (v) => `+${v}% Fire Rate`,
     weight: 13,
   },
   {
     id: 'crit_chance_pct',
     badge: '+CRIT',
-    minByRarity: { common: 0, uncommon: 8, rare: 12, epic: 18, legendary: 24, glitched: 22 },
-    maxByRarity: { common: 0, uncommon: 14, rare: 20, epic: 26, legendary: 36, glitched: 34 },
+    minByRarity: { common: 0, uncommon: 5, rare: 8, epic: 12, legendary: 16, glitched: 15 },
+    maxByRarity: { common: 0, uncommon: 10, rare: 14, epic: 18, legendary: 24, glitched: 24 },
     formatLabel: (v) => `+${v}% Crit Chance`,
     weight: 13,
   },
   {
     id: 'crit_damage_pct',
     badge: '+CRIT DMG',
-    minByRarity: { common: 0, uncommon: 16, rare: 24, epic: 36, legendary: 50, glitched: 44 },
-    maxByRarity: { common: 0, uncommon: 26, rare: 38, epic: 52, legendary: 75, glitched: 72 },
+    minByRarity: { common: 0, uncommon: 12, rare: 18, epic: 26, legendary: 36, glitched: 32 },
+    maxByRarity: { common: 0, uncommon: 20, rare: 28, epic: 38, legendary: 52, glitched: 50 },
     formatLabel: (v) => `+${v}% Crit Damage`,
     weight: 11,
   },
@@ -479,11 +479,11 @@ export const DEPTH_BAND_BOUNDS = {
 
 /** Standard-drop rarity weights per depth band (each row sums to 100; Glitched rolls via wildcard/events). */
 export const DEPTH_BAND_RARITY_WEIGHTS: Record<DepthBand, Record<Rarity, number>> = {
-  act1_early: { common: 44, uncommon: 40, rare: 13.75, epic: 2.0, legendary: 0.25, glitched: 0 },
-  act1_late: { common: 24, uncommon: 39, rare: 27.0, epic: 9.0, legendary: 1.0, glitched: 0 },
-  act2: { common: 10, uncommon: 25, rare: 38.0, epic: 22.5, legendary: 4.5, glitched: 0 },
-  act3: { common: 3, uncommon: 14, rare: 34.0, epic: 38.0, legendary: 11.0, glitched: 0 },
-  endless: { common: 1, uncommon: 9, rare: 30.0, epic: 42.0, legendary: 18.0, glitched: 0 },
+  act1_early: { common: 62, uncommon: 30, rare: 7.5, epic: 0.5, legendary: 0, glitched: 0 },
+  act1_late: { common: 38, uncommon: 40, rare: 19.0, epic: 2.8, legendary: 0.2, glitched: 0 },
+  act2: { common: 18, uncommon: 34, rare: 36.0, epic: 10.5, legendary: 1.5, glitched: 0 },
+  act3: { common: 6, uncommon: 18, rare: 40.0, epic: 30.0, legendary: 6.0, glitched: 0 },
+  endless: { common: 2, uncommon: 10, rare: 34.0, epic: 40.0, legendary: 14.0, glitched: 0 },
 };
 
 export interface DropSourceBandModifier {
@@ -495,8 +495,7 @@ export interface DropSourceBandModifier {
 
 /**
  * Drop source modifiers across the 5 Phase 3 bands.
- * Vaults boost Epic/Legendary weights without hard-forcing early Legendaries;
- * Elites floor Rare (Act 1–2) / Epic (Act 3+); Bosses floor Rare (Act 1) / Epic (Act 2+).
+ * Act 1 Vaults/Elites/Bosses boost Uncommon/Rare cleanly without flooding Epics/Legendaries early.
  */
 export const DROP_SOURCE_MODIFIERS: Record<DropSource, Record<DepthBand, DropSourceBandModifier>> = {
   standard: {
@@ -507,25 +506,25 @@ export const DROP_SOURCE_MODIFIERS: Record<DropSource, Record<DepthBand, DropSou
     endless: { floor: 'common', weightMult: {} },
   },
   vault: {
-    act1_early: { floor: 'uncommon', weightMult: { uncommon: 0.9, rare: 1.3, epic: 2.2, legendary: 5.0 } },
-    act1_late: { floor: 'uncommon', weightMult: { uncommon: 0.85, rare: 1.2, epic: 1.8, legendary: 3.0 } },
-    act2: { floor: 'rare', weightMult: { rare: 1.0, epic: 1.4, legendary: 2.0 } },
-    act3: { floor: 'rare', weightMult: { rare: 0.9, epic: 1.3, legendary: 1.75 } },
-    endless: { floor: 'rare', weightMult: { rare: 0.85, epic: 1.25, legendary: 1.6 } },
+    act1_early: { floor: 'uncommon', weightMult: { uncommon: 1.0, rare: 1.35, epic: 1.4, legendary: 0 } },
+    act1_late: { floor: 'uncommon', weightMult: { uncommon: 0.9, rare: 1.25, epic: 1.4, legendary: 1.2 } },
+    act2: { floor: 'rare', weightMult: { rare: 1.0, epic: 1.35, legendary: 1.5 } },
+    act3: { floor: 'rare', weightMult: { rare: 0.9, epic: 1.25, legendary: 1.5 } },
+    endless: { floor: 'rare', weightMult: { rare: 0.85, epic: 1.2, legendary: 1.4 } },
   },
   elite: {
-    act1_early: { floor: 'rare', weightMult: { legendary: 1.1 } },
-    act1_late: { floor: 'rare', weightMult: { legendary: 1.5 } },
-    act2: { floor: 'rare', weightMult: { epic: 1.2, legendary: 1.75 } },
-    act3: { floor: 'epic', weightMult: { legendary: 0.9 } },
+    act1_early: { floor: 'uncommon', weightMult: { rare: 1.5, epic: 1.4, legendary: 0 } },
+    act1_late: { floor: 'rare', weightMult: { epic: 1.25, legendary: 1.1 } },
+    act2: { floor: 'rare', weightMult: { epic: 1.2, legendary: 1.4 } },
+    act3: { floor: 'rare', weightMult: { epic: 1.25, legendary: 1.1 } },
     endless: { floor: 'epic', weightMult: { legendary: 1.0 } },
   },
   boss: {
-    act1_early: { floor: 'rare', weightMult: { epic: 1.3, legendary: 1.6 } },
-    act1_late: { floor: 'rare', weightMult: { epic: 1.25, legendary: 2.0 } },
-    act2: { floor: 'epic', weightMult: { legendary: 1.15 } },
+    act1_early: { floor: 'rare', weightMult: { epic: 1.3, legendary: 0 } },
+    act1_late: { floor: 'rare', weightMult: { epic: 1.25, legendary: 1.25 } },
+    act2: { floor: 'rare', weightMult: { epic: 1.3, legendary: 1.2 } },
     act3: { floor: 'epic', weightMult: { legendary: 1.2 } },
-    endless: { floor: 'epic', weightMult: { legendary: 1.3 } },
+    endless: { floor: 'epic', weightMult: { legendary: 1.25 } },
   },
 };
 
@@ -535,27 +534,26 @@ export const DROP_SOURCE_MODIFIERS: Record<DropSource, Record<DepthBand, DropSou
  */
 export const LOOT_LUCK_RARITY_SCALING = {
   maxLuck: 1.5,
-  coef: { common: -1.2, uncommon: -0.2, rare: 1.0, epic: 2.0, legendary: 3.0, glitched: 0 } as Record<Rarity, number>,
+  coef: { common: -1.0, uncommon: -0.15, rare: 0.85, epic: 1.1, legendary: 1.4, glitched: 0 } as Record<Rarity, number>,
   minMult: 0.2,
 };
 
 /**
- * Synth-Terminal curated weapon card floor for Act 1 (`uncommon` D1–2 → `rare` D3–8).
+ * Synth-Terminal curated weapon card floor for Act 1 (`uncommon` D1–4 → `rare` D5–8).
  * Act 2 returns `rare`; Act 3 & Endless return `epic` (see `getCuratedCardFloor` in loot.ts).
  */
 export const CURATED_CARD_FLOOR_BY_DEPTH: Array<{ maxDepth: number; floor: Rarity }> = [
-  { maxDepth: 2, floor: 'uncommon' },
+  { maxDepth: 4, floor: 'uncommon' },
   { maxDepth: MAX_MAP_DEPTH, floor: 'rare' },
 ];
 
 /**
  * Highest floor a curated card may push to when "upgrading" the current archetype (+1 tier),
- * so a lucky early Rare can't snowball into a guaranteed Node 1 Epic and late Epics don't force
- * guaranteed Legendaries.
+ * so early Act 1 stays grounded and late Epics don't force guaranteed Legendaries.
  */
 export const CURATED_UPGRADE_FLOOR_CAP: Record<DepthBand, Rarity> = {
-  act1_early: 'rare',
-  act1_late: 'epic',
+  act1_early: 'uncommon',
+  act1_late: 'rare',
   act2: 'epic',
   act3: 'epic',
   endless: 'epic',
@@ -587,7 +585,7 @@ export const LOOT_ANTI_DROUGHT = {
  * equipped weapon switch into golden Auto-Scrap mode (touch or pass off-screen -> Run Scrap).
  * Drops within 20% lower (or higher) stay equippable for archetype sidegrades and upgrades.
  */
-export const AUTO_SCRAP_DPS_DROP_THRESHOLD = 0.2;
+export const AUTO_SCRAP_DPS_DROP_THRESHOLD = 0.15;
 
 /**
  * Returns bonus pellets granted for a given number of multishot ranks, keeping spray

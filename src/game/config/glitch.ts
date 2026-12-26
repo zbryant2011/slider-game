@@ -104,11 +104,11 @@ export const GLITCH_AUGMENTS: PassiveAugment[] = [
   {
     id: 'phantom_squad',
     title: 'Phantom Squad',
-    description: 'Spawn +3 extra Troopers every node start, but incoming Trooper loss is +1.',
+    description: 'Spawn +3 extra Troopers every node start, but incoming damage is +18%.',
     rarity: 'glitched',
     isGlitched: true,
     contractUnlockId: 'embrace_the_glitch',
-    stats: ['+3 BASE TROOPERS', '+1 COLLISION LOSS'],
+    stats: ['+3 BASE TROOPERS', '+18% DMG TAKEN'],
   },
   {
     id: 'chromatic_instability',

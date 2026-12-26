@@ -880,6 +880,20 @@ function boot(): void {
       : `${upperSource} // SYNTH-TERMINAL`;
 
     renderDraftCards(options);
+    let skipBtn = overlayDraft.querySelector<HTMLButtonElement>('.draft-skip-scrap-btn');
+    if (!skipBtn) {
+      skipBtn = document.createElement('button');
+      skipBtn.type = 'button';
+      skipBtn.className = 'draft-skip-scrap-btn';
+      skipBtn.style.cssText =
+        'margin-top:10px;width:100%;padding:9px 12px;border-radius:10px;border:1px solid rgba(250,204,21,0.45);background:rgba(15,23,42,0.85);color:#fde047;font-family:var(--font-mono,monospace);font-weight:800;font-size:12px;letter-spacing:0.06em;cursor:pointer;';
+      skipBtn.addEventListener('click', () => {
+        overlayDraft.classList.add('hidden');
+        engine.skipDraftForScrap(25);
+      });
+      draftChoices.parentElement?.appendChild(skipBtn);
+    }
+    skipBtn.textContent = 'KEEP CURRENT WEAPON · SALVAGE +25 ⚙';
     overlayDraft.classList.remove('hidden');
   }
 
