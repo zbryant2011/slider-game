@@ -34,6 +34,7 @@ import {
   generateChopShopInventory,
   getBaseTrooperShopCost,
   getShopPrice,
+  getShopRerollCost,
   SHOP_CONFIG,
   type ShopOffer,
 } from './game/config/shop';
@@ -442,6 +443,7 @@ function boot(): void {
   let selectedMapNodeId: string | null = null;
   let inspectedMapNodeId: string | null = null;
   let currentShopOffers: ShopOffer[] = [];
+  let shopPaidRerollsThisVisit = 0;
   let currentDraftOptions: DraftOption[] = [];
   let currentDraftSourceLabel = 'VAULT CRATE CRACKED // SYNTH-TERMINAL';
   let garageProfile: GarageProfile = loadGarageProfile();
@@ -2347,7 +2349,7 @@ function boot(): void {
     shopLoadoutMini.textContent = `HP ${Math.ceil(campaign.heroHp)}/${Math.round(campaign.heroMaxHp)} · BASE x${campaign.baseStartingTroopers} · ${campaign.weapon.shortName} ${Math.round(campaign.weapon.dps)} DPS`;
 
     const hasChip = campaign.rerollCharges > 0;
-    const rerollCost = hasChip ? 0 : getShopPrice(SHOP_CONFIG.shopRerollScrapCost, heat);
+    const rerollCost = hasChip ? 0 : getShopRerollCost(shopPaidRerollsThisVisit, heat);
     btnShopReroll.textContent = hasChip
       ? `REROLL (CHIP ×${campaign.rerollCharges})`
       : `REROLL (⚙ ${rerollCost})`;
@@ -2564,6 +2566,7 @@ function boot(): void {
 
   function openChopShop(): void {
     if (!activeCampaign) return;
+    shopPaidRerollsThisVisit = 0;
     currentShopOffers = generateChopShopInventory(
       activeCampaign,
       garageProfile.upgrades.shop_extra_slot ?? 0,
@@ -3392,13 +3395,14 @@ function boot(): void {
   btnShopReroll.addEventListener('click', () => {
     if (!activeCampaign) return;
     const heat = activeCampaign.heatLevel ?? 0;
-    const rerollCost = getShopPrice(SHOP_CONFIG.shopRerollScrapCost, heat);
+    const rerollCost = getShopRerollCost(shopPaidRerollsThisVisit, heat);
     if (activeCampaign.rerollCharges > 0) {
       activeCampaign.rerollCharges -= 1;
     } else if (activeCampaign.runScrap >= rerollCost) {
       activeCampaign.runScrap -= rerollCost;
       activeCampaign.totals.scrapSpentAtShop =
         (activeCampaign.totals.scrapSpentAtShop ?? 0) + rerollCost;
+      shopPaidRerollsThisVisit += 1;
     } else {
       return;
     }
