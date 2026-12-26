@@ -25,8 +25,8 @@ export const ENEMY_CONFIGS: Record<EnemyKind, EnemyArchetypeConfig> = {
     speedY: 88,
     radius: 17,
     trooperDamage: 1,
-    heroDamage: 10,
-    scrapReward: 2,
+    heroDamage: 7,
+    scrapReward: 0,
     score: 35,
     primaryColor: '#ff2e63',
     accentColor: '#ff9a3c',
@@ -39,8 +39,8 @@ export const ENEMY_CONFIGS: Record<EnemyKind, EnemyArchetypeConfig> = {
     speedY: 58,
     radius: 27,
     trooperDamage: 2,
-    heroDamage: 20,
-    scrapReward: 16,
+    heroDamage: 14,
+    scrapReward: 8,
     score: 120,
     primaryColor: '#7c3aed',
     accentColor: '#38bdf8',
@@ -53,8 +53,8 @@ export const ENEMY_CONFIGS: Record<EnemyKind, EnemyArchetypeConfig> = {
     speedY: 84,
     radius: 20,
     trooperDamage: 3,
-    heroDamage: 24,
-    scrapReward: 8,
+    heroDamage: 16,
+    scrapReward: 4,
     score: 65,
     primaryColor: '#f97316',
     accentColor: '#facc15',
@@ -67,8 +67,8 @@ export const ENEMY_CONFIGS: Record<EnemyKind, EnemyArchetypeConfig> = {
     speedY: 82,
     radius: 22,
     trooperDamage: 2,
-    heroDamage: 22,
-    scrapReward: 14,
+    heroDamage: 16,
+    scrapReward: 7,
     score: 110,
     primaryColor: '#ec4899',
     accentColor: '#fdf4ff',
@@ -82,7 +82,7 @@ export const ENEMY_CONFIGS: Record<EnemyKind, EnemyArchetypeConfig> = {
     radius: 28,
     trooperDamage: 0,
     heroDamage: 0,
-    scrapReward: 65,
+    scrapReward: 30,
     score: 450,
     primaryColor: '#ff7b00',
     accentColor: '#00f0ff',
@@ -95,8 +95,8 @@ export const ENEMY_CONFIGS: Record<EnemyKind, EnemyArchetypeConfig> = {
     speedY: 40,
     radius: 38,
     trooperDamage: 4,
-    heroDamage: 30,
-    scrapReward: 55,
+    heroDamage: 22,
+    scrapReward: 28,
     score: 420,
     primaryColor: '#e11d48',
     accentColor: '#fbbf24',
@@ -109,8 +109,8 @@ export const ENEMY_CONFIGS: Record<EnemyKind, EnemyArchetypeConfig> = {
     speedY: 46,
     radius: 20,
     trooperDamage: 1,
-    heroDamage: 14,
-    scrapReward: 18,
+    heroDamage: 10,
+    scrapReward: 8,
     score: 140,
     primaryColor: '#0ea5e9',
     accentColor: '#5eead4',
@@ -123,8 +123,8 @@ export const ENEMY_CONFIGS: Record<EnemyKind, EnemyArchetypeConfig> = {
     speedY: 64,
     radius: 22,
     trooperDamage: 2,
-    heroDamage: 24,
-    scrapReward: 22,
+    heroDamage: 17,
+    scrapReward: 10,
     score: 165,
     primaryColor: '#f59e0b',
     accentColor: '#fde047',
@@ -137,8 +137,8 @@ export const ENEMY_CONFIGS: Record<EnemyKind, EnemyArchetypeConfig> = {
     speedY: 48,
     radius: 30,
     trooperDamage: 3,
-    heroDamage: 26,
-    scrapReward: 34,
+    heroDamage: 18,
+    scrapReward: 16,
     score: 240,
     primaryColor: '#d97706',
     accentColor: '#e879f9',
@@ -176,7 +176,7 @@ export const GATE_TEMPLATES: Record<GateKind, GateTemplate> = {
     startMin: -10,
     startMax: -5,
     step: 5,
-    maxValue: 20,
+    maxValue: 15,
     dpsChargeSeconds: 0.42,
   },
   damage: {
@@ -184,7 +184,7 @@ export const GATE_TEMPLATES: Record<GateKind, GateTemplate> = {
     startMin: -10,
     startMax: -5,
     step: 5,
-    maxValue: 20,
+    maxValue: 15,
     dpsChargeSeconds: 0.44,
   },
   crit_chance: {
@@ -192,7 +192,7 @@ export const GATE_TEMPLATES: Record<GateKind, GateTemplate> = {
     startMin: -10,
     startMax: 0,
     step: 5,
-    maxValue: 20,
+    maxValue: 15,
     dpsChargeSeconds: 0.44,
   },
 };
@@ -648,9 +648,9 @@ export const OVERCLOCK_CONFIG = {
   /** Fraction of Flip-Gates that expose a push-your-luck Overclock meter once flipped positive. */
   gateChance: 0.72,
   /** Fraction of Common/Uncommon/Rare Armored Crates that enter Overclock charge mode once cracked. */
-  crateChance: 0.68,
+  crateChance: 0.45,
   /** Reduced Overclock chance for Epic crates so Epic→Legendary promotions stay rare. */
-  epicCrateChance: 0.25,
+  epicCrateChance: 0.08,
   /** Team DPS-seconds needed to push an unlocked green Flip-Gate from 0% → 100% Overclock. */
   gateChargeSeconds: 0.85,
   /** Fraction of crate maxHp needed to push a cracked Armored Crate from 0% → 100% Overclock. */
@@ -757,54 +757,54 @@ export function getEnemyStatsForLevel(
   switch (kind) {
     case 'swarm_runner':
       hpBase = 28;
-      hpRateS1 = 1.28;
-      hpRateS2 = 1.13;
+      hpRateS1 = 1.16;
+      hpRateS2 = 1.1;
       break;
     case 'bomb_bot':
       hpBase = 42;
-      hpRateS1 = 1.28;
-      hpRateS2 = 1.13;
+      hpRateS1 = 1.16;
+      hpRateS2 = 1.1;
       break;
     case 'lane_sniper':
       hpBase = 74;
-      hpRateS1 = 1.46;
-      hpRateS2 = 1.13;
+      hpRateS1 = 1.22;
+      hpRateS2 = 1.11;
       break;
     case 'barrier_bruiser':
       hpBase = 115;
       shieldBase = 75;
-      hpRateS1 = 1.48;
-      hpRateS2 = 1.13;
+      hpRateS1 = 1.24;
+      hpRateS2 = 1.11;
       break;
     case 'shield_pylon_drone':
       hpBase = 62;
       shieldBase = 45;
-      hpRateS1 = 1.38;
-      hpRateS2 = 1.13;
+      hpRateS1 = 1.2;
+      hpRateS2 = 1.1;
       break;
     case 'solar_prism_turret':
       hpBase = 112;
       shieldBase = 35;
-      hpRateS1 = 1.42;
-      hpRateS2 = 1.13;
+      hpRateS1 = 1.22;
+      hpRateS2 = 1.1;
       break;
     case 'vault_guardian_mech':
       hpBase = 185;
       shieldBase = 120;
-      hpRateS1 = 1.46;
-      hpRateS2 = 1.13;
+      hpRateS1 = 1.24;
+      hpRateS2 = 1.11;
       break;
     case 'mini_boss':
       hpBase = 1350;
       shieldBase = 420;
-      hpRateS1 = 1.46;
-      hpRateS2 = 1.13;
+      hpRateS1 = 1.24;
+      hpRateS2 = 1.11;
       break;
     case 'loot_speeder':
       hpBase = 520;
       shieldBase = 0;
-      hpRateS1 = 1.5;
-      hpRateS2 = 1.13;
+      hpRateS1 = 1.24;
+      hpRateS2 = 1.11;
       break;
   }
 
@@ -829,11 +829,18 @@ export function getExpectedDepthDps(depth: number, sector: number): number {
   const s = Math.max(1, Math.round(sector));
   const d = Math.max(1, Math.min(8, Math.round(depth)));
   const lv = (s - 1) * 8 + d;
-  return Math.round(240 * getEnemyLevelHpMult(lv, 1.54, 1.13));
+  return Math.round(240 * getEnemyLevelHpMult(lv, 1.22, 1.11));
 }
 
-/** Deterministic Act Boss HP/shield split targeting ~19-24s for an average Depth 8 build. */
-export function getSectorBossHpForSector(sector: number): {
+/**
+ * Dynamic hybrid Act Boss HP/shield split:
+ * baseline fight time (40s A1 / 44s A2 / 48s A3) scaled sublinearly by (liveDps / baseDps)^0.62
+ * so strong builds clearly kill faster while preventing 2-second melts.
+ */
+export function getSectorBossHpForSector(
+  sector: number,
+  liveTeamDps?: number
+): {
   totalHp: number;
   hullHp: number;
   turretHp: number;
@@ -845,13 +852,17 @@ export function getSectorBossHpForSector(sector: number): {
 } {
   const s = Math.max(1, Math.round(sector));
   const actInfo = getActConfig(s);
-  const mult =
+  const targetSeconds =
     actInfo.config.bossKind === 'helios_zero'
-      ? 24
+      ? 48
       : actInfo.config.bossKind === 'aegis_carrier'
-        ? 21
-        : 19;
-  const totalHp = Math.round(getExpectedDepthDps(8, s) * mult);
+        ? 44
+        : 40;
+  const baseDps = getExpectedDepthDps(8, s);
+  const ratio =
+    liveTeamDps && liveTeamDps > 0 ? Math.max(1, liveTeamDps / Math.max(1, baseDps)) : 1;
+  const dynamicScale = Math.pow(ratio, 0.62);
+  const totalHp = Math.round(baseDps * targetSeconds * dynamicScale);
   const hullHp = Math.round(totalHp * 0.38);
   const turretHp = Math.round(totalHp * 0.12);
   const armorHp = Math.round(totalHp * 0.16);
@@ -893,7 +904,7 @@ export function getWaveDensityProfile(
   const dualLaneChance =
     lv <= 1 ? 0.25 : lv <= 4 ? 0.5 : lv <= 8 ? 0.72 : lv <= 14 ? 0.88 : 0.96;
   const tripleLaneChance = lv < 8 ? 0 : lv < 14 ? 0.28 : lv < 20 ? 0.45 : 0.62;
-  const picketChance = Math.min(0.95, 0.65 + (lv - 1) * 0.03);
+  const picketChance = 0;
   const picketCount = lv <= 2 ? 4 : lv <= 6 ? 6 : lv <= 11 ? 8 : lv <= 17 ? 10 : 12;
   const overchargedChance = lv < 4 ? 0 : Math.min(0.38, (lv - 3) * 0.035);
   const extraBruisers = lv < 4 ? 0 : lv < 10 ? 1 : lv < 17 ? 2 : 3;

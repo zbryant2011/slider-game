@@ -2,11 +2,12 @@ import { DRONE_CONFIGS, DRONE_IDS, WINGMAN_CONFIGS, WINGMAN_IDS } from './classe
 import { BALANCE } from './balance';
 import { ELEMENT_META } from './elements';
 import { getHeatEffects } from './heat';
-import { MANUFACTURER_TABLE } from './weapons';
+import { DEPTH_BAND_RARITY_WEIGHTS, MANUFACTURER_TABLE } from './weapons';
 import {
   generateWeapon,
   getActiveAugmentPool,
   getActiveGlitchedAugmentPool,
+  getDepthBand,
   RARITY_TABLE,
 } from '../loot';
 import type { CampaignRunState, DroneId, Rarity, Weapon, WingmanId } from '../types';
@@ -242,10 +243,27 @@ function makeClassOffer(campaign: CampaignRunState): ShopOffer | null {
   };
 }
 
-function makeAugmentOffer(usedIds: Set<string>, heatLevel: number): ShopOffer {
+function makeAugmentOffer(
+  usedIds: Set<string>,
+  heatLevel: number,
+  depth = 1,
+  sector = 1
+): ShopOffer {
   const augPool = getActiveAugmentPool();
   const pool = augPool.filter((a) => !usedIds.has(a.id));
-  const aug = pickOne(pool.length > 0 ? pool : augPool);
+  const candidates = pool.length > 0 ? pool : augPool;
+  const bandWeights = DEPTH_BAND_RARITY_WEIGHTS[getDepthBand(depth, sector)];
+  const weights = candidates.map((a) => Math.max(0.35, bandWeights[a.rarity] ?? 5));
+  const totalW = weights.reduce((s, w) => s + w, 0);
+  let r = Math.random() * totalW;
+  let aug = candidates[candidates.length - 1];
+  for (let i = 0; i < candidates.length; i++) {
+    r -= weights[i];
+    if (r <= 0) {
+      aug = candidates[i];
+      break;
+    }
+  }
   usedIds.add(aug.id);
   return {
     id: `shop-${shopOfferUid++}`,
@@ -298,12 +316,14 @@ export function generateChopShopInventory(
   offers.push(makeWeaponOffer(campaign));
 
   const classOffer = makeClassOffer(campaign);
-  offers.push(classOffer ?? makeAugmentOffer(usedAugIds, heatLevel));
-  offers.push(makeAugmentOffer(usedAugIds, heatLevel));
+  offers.push(classOffer ?? makeAugmentOffer(usedAugIds, heatLevel, campaign.depth, campaign.sector));
+  offers.push(makeAugmentOffer(usedAugIds, heatLevel, campaign.depth, campaign.sector));
 
   for (let i = 0; i < extraSlots; i++) {
     offers.push(
-      Math.random() < 0.55 ? makeWeaponOffer(campaign) : makeAugmentOffer(usedAugIds, heatLevel)
+      Math.random() < 0.55
+        ? makeWeaponOffer(campaign)
+        : makeAugmentOffer(usedAugIds, heatLevel, campaign.depth, campaign.sector)
     );
   }
 

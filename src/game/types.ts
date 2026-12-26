@@ -816,6 +816,7 @@ export interface SquadDisplayUnit {
   y: number;
   isVeteran: boolean;
   scale: number;
+  tier?: 1 | 2 | 3 | 4 | 5;
 }
 
 export interface HudSnapshot {

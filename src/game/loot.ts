@@ -1118,7 +1118,9 @@ function pickDroneOption(
 function pickAugmentOption(
   usedKeys: Set<string>,
   preferHighTier: boolean,
-  legendaryOnly = false
+  legendaryOnly = false,
+  depth = 1,
+  sector = 1
 ): { option: DraftOption; key: string } | null {
   const activePool = getActiveAugmentPool();
   const unowned = activePool.filter((a) => !usedKeys.has(`augment:${a.id}`));
@@ -1133,15 +1135,24 @@ function pickAugmentOption(
     }
   }
 
-  if (preferHighTier) {
-    const highTier = available.filter((a) => a.rarity === 'legendary' || a.rarity === 'epic');
-    if (highTier.length > 0 && Math.random() < 0.78) {
-      const chosen = pick(highTier);
-      return { option: makeAugmentCard(chosen), key: `augment:${chosen.id}` };
+  // Weight candidates by the depth-band rarity table so Act 1 drafts aren't flooded with Epic/Legendary mods.
+  const band = getDepthBand(depth, sector);
+  const bandWeights = DEPTH_BAND_RARITY_WEIGHTS[band];
+  const weights = available.map((a) => {
+    const w = bandWeights[a.rarity] ?? 5;
+    const base = Math.max(0.35, w);
+    return preferHighTier && (a.rarity === 'epic' || a.rarity === 'legendary') ? base * 1.15 : base;
+  });
+  const totalW = weights.reduce((s, w) => s + w, 0);
+  let r = Math.random() * totalW;
+  let chosen = available[available.length - 1];
+  for (let i = 0; i < available.length; i++) {
+    r -= weights[i];
+    if (r <= 0) {
+      chosen = available[i];
+      break;
     }
   }
-
-  const chosen = pick(available);
   return { option: makeAugmentCard(chosen), key: `augment:${chosen.id}` };
 }
 
@@ -1174,7 +1185,8 @@ function generateCuratedWeaponCard(ctx: SynthDraftContext, excludedKeys?: Set<st
     minRarity = higherRarity(baseFloor, RARITY_ORDER[bumpedIdx]);
   }
 
-  const weapon = generateWeapon({
+  const minAcceptableDps = Math.round(ctx.currentWeapon.dps * (1 - AUTO_SCRAP_DPS_DROP_THRESHOLD));
+  let weapon = generateWeapon({
     powerLevel: ctx.powerLevel + 0.25,
     forcedArchetype,
     minRarity,
@@ -1184,6 +1196,25 @@ function generateCuratedWeaponCard(ctx: SynthDraftContext, excludedKeys?: Set<st
     source,
     lootGuard: ctx.lootGuard,
   });
+
+  // Re-roll up to 4 times to avoid offering steep downgrades; clamp damage to the 15% floor if needed.
+  for (let attempt = 0; attempt < 4 && weapon.dps < minAcceptableDps; attempt++) {
+    const candidate = generateWeapon({
+      powerLevel: ctx.powerLevel + 0.25,
+      forcedArchetype,
+      minRarity,
+      lootLuckBonus: ctx.lootLuckBonus,
+      depth,
+      sector,
+      source,
+    });
+    if (candidate.dps > weapon.dps) weapon = candidate;
+  }
+  if (weapon.dps < minAcceptableDps && weapon.dps > 0) {
+    const scale = minAcceptableDps / weapon.dps;
+    weapon.damage = round1(weapon.damage * scale);
+    weapon.dps = computeWeaponDps(weapon);
+  }
 
   return makeWeaponCard(weapon, ctx.currentWeapon);
 }
@@ -1242,7 +1273,7 @@ export function generateSynthTerminalDraft(ctx: SynthDraftContext): DraftOption[
   } else if (card1Category === 'drone') {
     pushEntry(pickDroneOption(ctx.drones, usedKeys));
   } else {
-    pushEntry(pickAugmentOption(usedKeys, true, true));
+    pushEntry(pickAugmentOption(usedKeys, true, true, depth, sector));
   }
 
   // --- Card 2: Opposite Class Slot OR Passive Augment ---
@@ -1267,7 +1298,7 @@ export function generateSynthTerminalDraft(ctx: SynthDraftContext): DraftOption[
   }
 
   if (!addedCard2) {
-    addedCard2 = pushEntry(pickAugmentOption(usedKeys, preferHighTier, false));
+    addedCard2 = pushEntry(pickAugmentOption(usedKeys, preferHighTier, false, depth, sector));
   }
   if (!addedCard2) {
     pushEntry(pickWingmanOption(ctx.wingmen, usedKeys) ?? pickDroneOption(ctx.drones, usedKeys));
@@ -1282,7 +1313,7 @@ export function generateSynthTerminalDraft(ctx: SynthDraftContext): DraftOption[
     usedKeys.add(`weapon:${weaponCard.weapon?.id ?? weaponCard.id}`);
     cards.push(weaponCard);
   } else {
-    const augEntry = pickAugmentOption(usedKeys, preferHighTier, false);
+    const augEntry = pickAugmentOption(usedKeys, preferHighTier, false, depth, sector);
     if (!pushEntry(augEntry)) {
       const weaponCard = generateCuratedWeaponCard(ctx, usedKeys);
       cards.push(weaponCard);
@@ -1293,14 +1324,14 @@ export function generateSynthTerminalDraft(ctx: SynthDraftContext): DraftOption[
   while (cards.length < targetCount) {
     const roll = Math.random();
     if (roll < 0.5) {
-      const augEntry = pickAugmentOption(usedKeys, preferHighTier, false);
+      const augEntry = pickAugmentOption(usedKeys, preferHighTier, false, depth, sector);
       if (pushEntry(augEntry)) continue;
     } else if (roll < 0.78) {
       const slotEntry =
         pickWingmanOption(ctx.wingmen, usedKeys) ?? pickDroneOption(ctx.drones, usedKeys);
       if (pushEntry(slotEntry)) continue;
     }
-    const fallbackAug = pickAugmentOption(usedKeys, false, false);
+    const fallbackAug = pickAugmentOption(usedKeys, false, false, depth, sector);
     if (pushEntry(fallbackAug)) continue;
     const fallbackWeapon = generateCuratedWeaponCard(ctx, usedKeys);
     cards.push(fallbackWeapon);
@@ -1329,7 +1360,7 @@ export function generateReplacementDraftOption(
     if (c.droneId) usedKeys.add(`drone:${c.droneId}`);
   }
 
-  const aug = pickAugmentOption(usedKeys, preferHighTier, false);
+  const aug = pickAugmentOption(usedKeys, preferHighTier, false, depth, sector);
   if (aug && Math.random() < 0.55) return aug.option;
   const slot = pickWingmanOption(ctx.wingmen, usedKeys) ?? pickDroneOption(ctx.drones, usedKeys);
   if (slot && Math.random() < 0.65) return slot.option;
