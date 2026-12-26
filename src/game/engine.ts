@@ -5112,7 +5112,7 @@ export class LootLaneEngine {
 
   // ==================== TWO-LAYER SQUAD ATTRITION (P1-3) ====================
 
-  private applySquadDamage(trooperLoss: number, heroDirectDamage: number, bypassTroopers = false): void {
+  private applySquadDamage(_trooperLoss: number, heroDirectDamage: number, _bypassTroopers = false): void {
     if (
       this.nodeOutroKind !== 'none' ||
       this.heroInvulnTimer > 0 ||
@@ -5122,38 +5122,15 @@ export class LootLaneEngine {
       return;
     }
 
-    const effTrooperLoss =
-      trooperLoss > 0 && this.hasAugment('phantom_squad') && !this.hasRelic('glitch_crown')
-        ? trooperLoss + 1
-        : trooperLoss;
-
-    if (!bypassTroopers && this.trooperCount > 0 && effTrooperLoss > 0) {
-      // Layer 1: Shave Troopers first!
-      const lost = Math.min(this.trooperCount, effTrooperLoss);
-      const overflow = effTrooperLoss - lost;
-      this.setTrooperCount(this.trooperCount - lost);
-      this.audio.playSquadHit(false);
-      this.addShake(6.5, 0.18);
-      this.spawnFloatingText(this.playerX, PLAYER_Y - 26, `-${lost} TROOPERS`, '#ff2e63', 1.15, 1);
-      this.spawnSparks(this.playerX, PLAYER_Y + 20, '#ff2e63', 12);
-
-      if (overflow > 0) {
-        // Excess collision damage spills into Hero Shield -> Hero HP
-        this.applyHeroDamage(Math.round(heroDirectDamage * (overflow / effTrooperLoss)));
-      } else {
-        this.heroInvulnTimer = 0.22;
-      }
-      this.emitHud();
-      return;
-    }
-
-    // Layer 2: Hero Shield -> Hero HP
+    // All combat damage routes straight to Hero Shield -> Hero HP (troops are never lost to combat hits).
     this.applyHeroDamage(heroDirectDamage);
   }
 
   private applyHeroDamage(amount: number): void {
     if (amount <= 0 || this.nodeOutroKind !== 'none') return;
-    let remaining = Math.round(amount * this.getHeatEffects().incomingDamageMult);
+    const phantomMult =
+      this.hasAugment('phantom_squad') && !this.hasRelic('glitch_crown') ? 1.18 : 1.0;
+    let remaining = Math.round(amount * this.getHeatEffects().incomingDamageMult * phantomMult);
     if (remaining <= 0) return;
     this.shieldRegenCooldown = BALANCE.shieldRegenDelay;
 
@@ -5200,7 +5177,7 @@ export class LootLaneEngine {
       }
     }
 
-    this.heroInvulnTimer = 0.35;
+    this.heroInvulnTimer = 0.45;
     this.audio.playSquadHit(true);
     this.addShake(10, 0.24);
     this.emitHud();
@@ -5481,7 +5458,7 @@ export class LootLaneEngine {
         this.setTrooperCount(this.trooperCount + g.value);
         callout = `+${g.value} TROOPERS!`;
       } else if (g.value < 0) {
-        this.applySquadDamage(Math.abs(g.value), Math.abs(g.value) * 6, false);
+        this.setTrooperCount(this.trooperCount + g.value);
         callout = `${g.value} TROOPERS!`;
       } else {
         callout = '0 TROOPERS';
@@ -5497,7 +5474,7 @@ export class LootLaneEngine {
         this.setTrooperCount(this.trooperCount + 2);
         callout = '+2 TROOPERS!';
       } else if (g.value < 0) {
-        this.applySquadDamage(Math.abs(g.value), Math.abs(g.value) * 6, false);
+        this.setTrooperCount(this.trooperCount + g.value);
         callout = `${g.value} TROOPERS!`;
       } else {
         callout = '0 TROOPERS';
