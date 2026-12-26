@@ -39,6 +39,7 @@ export const SHOP_CONFIG = {
   baseTrooperBaseCost: 90,
   baseTrooperCostStep: 55,
   shopRerollScrapCost: 45,
+  shopRerollCostStep: 25,
 };
 
 export interface ShopOffer {
@@ -69,6 +70,15 @@ function pickOne<T>(arr: readonly T[]): T {
 export function getShopPrice(baseCost: number, heatLevel = 0): number {
   if (baseCost <= 0) return 0;
   return Math.round(baseCost * getHeatEffects(heatLevel).shopPriceMult);
+}
+
+/** Escalating Scrap price for each paid Chop Shop reroll during the current shop visit. */
+export function getShopRerollCost(paidRerollsUsed: number, heatLevel = 0): number {
+  const count = Math.max(0, Math.floor(paidRerollsUsed));
+  return getShopPrice(
+    SHOP_CONFIG.shopRerollScrapCost + count * SHOP_CONFIG.shopRerollCostStep,
+    heatLevel
+  );
 }
 
 /** Escalating Scrap price for +1 Base Starting Trooper at the Chop Shop. */
