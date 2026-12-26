@@ -6223,7 +6223,7 @@ export class LootLaneEngine {
     const actInfo = getActConfig(this.currentSector);
     const actBadge = this.formatActBadge(actInfo.act, actInfo.isEndless);
     const bossKind = actInfo.config.bossKind;
-    const bossCfg = getSectorBossHpForSector(this.currentSector);
+    const bossCfg = getSectorBossHpForSector(this.currentSector, this.getEffectiveTeamDps());
     const bossHpMult = this.getHeatEffects().bossHpMult;
     const totalMaxHp = Math.round(bossCfg.totalHp * bossHpMult);
     const scaledShieldHp = Math.round(bossCfg.shieldHp * bossHpMult);

@@ -832,8 +832,15 @@ export function getExpectedDepthDps(depth: number, sector: number): number {
   return Math.round(240 * getEnemyLevelHpMult(lv, 1.22, 1.11));
 }
 
-/** Deterministic Act Boss HP/shield split targeting ~19-24s for an average Depth 8 build. */
-export function getSectorBossHpForSector(sector: number): {
+/**
+ * Dynamic hybrid Act Boss HP/shield split:
+ * baseline fight time (40s A1 / 44s A2 / 48s A3) scaled sublinearly by (liveDps / baseDps)^0.62
+ * so strong builds clearly kill faster while preventing 2-second melts.
+ */
+export function getSectorBossHpForSector(
+  sector: number,
+  liveTeamDps?: number
+): {
   totalHp: number;
   hullHp: number;
   turretHp: number;
@@ -845,13 +852,17 @@ export function getSectorBossHpForSector(sector: number): {
 } {
   const s = Math.max(1, Math.round(sector));
   const actInfo = getActConfig(s);
-  const mult =
+  const targetSeconds =
     actInfo.config.bossKind === 'helios_zero'
-      ? 24
+      ? 48
       : actInfo.config.bossKind === 'aegis_carrier'
-        ? 21
-        : 19;
-  const totalHp = Math.round(getExpectedDepthDps(8, s) * mult);
+        ? 44
+        : 40;
+  const baseDps = getExpectedDepthDps(8, s);
+  const ratio =
+    liveTeamDps && liveTeamDps > 0 ? Math.max(1, liveTeamDps / Math.max(1, baseDps)) : 1;
+  const dynamicScale = Math.pow(ratio, 0.62);
+  const totalHp = Math.round(baseDps * targetSeconds * dynamicScale);
   const hullHp = Math.round(totalHp * 0.38);
   const turretHp = Math.round(totalHp * 0.12);
   const armorHp = Math.round(totalHp * 0.16);
