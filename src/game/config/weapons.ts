@@ -25,7 +25,7 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     affixSlots: 0,
     damageMult: 1.0,
     critBonus: 0,
-    salvageScrap: 15,
+    salvageScrap: 6,
   },
   uncommon: {
     id: 'uncommon',
@@ -37,7 +37,7 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     affixSlots: 1,
     damageMult: 1.1,
     critBonus: 0.04,
-    salvageScrap: 30,
+    salvageScrap: 12,
   },
   rare: {
     id: 'rare',
@@ -49,7 +49,7 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     affixSlots: 2,
     damageMult: 1.22,
     critBonus: 0.08,
-    salvageScrap: 55,
+    salvageScrap: 22,
   },
   epic: {
     id: 'epic',
@@ -61,7 +61,7 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     affixSlots: 3,
     damageMult: 1.36,
     critBonus: 0.12,
-    salvageScrap: 90,
+    salvageScrap: 38,
   },
   legendary: {
     id: 'legendary',
@@ -73,7 +73,7 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     affixSlots: 3,
     damageMult: 1.52,
     critBonus: 0.18,
-    salvageScrap: 150,
+    salvageScrap: 65,
   },
   glitched: {
     id: 'glitched',
@@ -85,7 +85,7 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     affixSlots: 2,
     damageMult: 1.42,
     critBonus: 0.14,
-    salvageScrap: 140,
+    salvageScrap: 60,
   },
 };
 

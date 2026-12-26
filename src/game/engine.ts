@@ -4452,7 +4452,7 @@ export class LootLaneEngine {
         collected: false,
         magnetized: false,
       });
-      for (let k = 0; k < 6; k++) {
+      for (let k = 0; k < 4; k++) {
         this.drops.push({
           id: this.nextEntityId++,
           kind: 'scrap',
@@ -4460,7 +4460,7 @@ export class LootLaneEngine {
           y: e.y + (Math.random() - 0.5) * 30,
           vx: (Math.random() - 0.5) * 90,
           vy: 115 + Math.random() * 45,
-          scrapAmount: Math.round(18 * this.getTotalScrapMult()),
+          scrapAmount: Math.round(10 * this.getTotalScrapMult()),
           rarity: 'legendary',
           pulse: Math.random() * 6,
           collected: false,
@@ -4492,7 +4492,7 @@ export class LootLaneEngine {
 
     // Act 3 Vault Guardian Mech bonus golden Scrap orbs!
     if (e.kind === 'vault_guardian_mech') {
-      const orbAmt = Math.round(10 * this.getTotalScrapMult());
+      const orbAmt = Math.round(4 * this.getTotalScrapMult());
       for (let k = 0; k < 3; k++) {
         this.drops.push({
           id: this.nextEntityId++,
@@ -6976,7 +6976,7 @@ export class LootLaneEngine {
     this.enemies = [];
 
     this.stats.score += boss.kind === 'helios_zero' ? 5000 : boss.kind === 'aegis_carrier' ? 3500 : 2500;
-    this.addScrap(Math.round(120 * this.getTotalScrapMult()));
+    this.addScrap(Math.round(50 * this.getTotalScrapMult()));
     this.audio.playExplosion(true);
     this.addShake(boss.kind === 'helios_zero' ? 18 : 15, 0.45);
 
@@ -6993,10 +6993,10 @@ export class LootLaneEngine {
         maxLife: 0.55,
         lineWidth: 6,
       });
-      // Shower 14 golden Scrap orbs (+25 each) + 1 guaranteed Legendary weapon fountain!
-      const orbScrap = Math.round(25 * this.getTotalScrapMult());
-      for (let k = 0; k < 14; k++) {
-        const angle = (k / 14) * Math.PI * 2;
+      // Shower 8 golden Scrap orbs (+10 each) + 1 guaranteed Legendary weapon fountain!
+      const orbScrap = Math.round(10 * this.getTotalScrapMult());
+      for (let k = 0; k < 8; k++) {
+        const angle = (k / 8) * Math.PI * 2;
         this.drops.push({
           id: this.nextEntityId++,
           kind: 'scrap',
