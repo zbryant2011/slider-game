@@ -4273,16 +4273,51 @@ export class SynthwaveRenderer {
   // =========================================================================
 
   private drawSquad(ctx: CanvasRenderingContext2D, state: RenderState): void {
-    // 1. Standard troopers behind veterans
-    for (const unit of state.trooperUnits) {
-      if (!unit.isVeteran) {
-        this.drawTrooperUnit(ctx, unit, state.time);
-      }
+    // 0. Subtle heat-gradient troop formation backdrop behind the Hero & squad
+    if (state.trooperCount > 0) {
+      const maxTier = Math.min(5, Math.max(1, Math.ceil(state.trooperCount / 20))) as 1 | 2 | 3 | 4 | 5;
+      const tierColors: Record<1 | 2 | 3 | 4 | 5, string> = {
+        1: '#38bdf8', // Cool Cyan
+        2: '#14b8a6', // Teal
+        3: '#facc15', // Yellow
+        4: '#fb923c', // Orange
+        5: '#ff2bd6', // Hot Magenta
+      };
+      const accent = tierColors[maxTier];
+      const fillRatio = Math.min(1, state.trooperCount / 100);
+      const halfW = 30 + fillRatio * 48;
+      const topY = PLAYER_Y + 8;
+      const botY = PLAYER_Y + 34 + Math.min(4, Math.ceil(state.trooperCount / 5)) * 13;
+      const pulse = 0.78 + 0.22 * Math.sin(state.time * (4 + maxTier * 1.1));
+
+      ctx.save();
+      const grad = ctx.createLinearGradient(state.playerX, topY, state.playerX, botY + 12);
+      grad.addColorStop(0, this.hexToRgba(accent, (0.08 + fillRatio * 0.14) * pulse));
+      grad.addColorStop(0.65, this.hexToRgba(accent, (0.14 + fillRatio * 0.18) * pulse));
+      grad.addColorStop(1, 'rgba(9, 7, 24, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(state.playerX, topY);
+      ctx.lineTo(state.playerX + halfW, botY);
+      ctx.lineTo(state.playerX, botY - 8);
+      ctx.lineTo(state.playerX - halfW, botY);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = this.hexToRgba(accent, (0.28 + fillRatio * 0.35) * pulse);
+      ctx.lineWidth = 1.2 + maxTier * 0.22;
+      ctx.beginPath();
+      ctx.moveTo(state.playerX - halfW * 0.85, botY - 6);
+      ctx.lineTo(state.playerX, topY + 6);
+      ctx.lineTo(state.playerX + halfW * 0.85, botY - 6);
+      ctx.stroke();
+      ctx.restore();
     }
-    for (const unit of state.trooperUnits) {
-      if (unit.isVeteran) {
-        this.drawTrooperUnit(ctx, unit, state.time);
-      }
+
+    // 1. Draw lower-tier troopers behind higher-tier troopers
+    const sorted = [...state.trooperUnits].sort((a, b) => (a.tier ?? 1) - (b.tier ?? 1));
+    for (const unit of sorted) {
+      this.drawTrooperUnit(ctx, unit, state.time);
     }
 
     // 2. Flanking Wingmen (left & right of Hero)
@@ -4309,78 +4344,88 @@ export class SynthwaveRenderer {
   ): void {
     ctx.save();
     ctx.translate(unit.x, unit.y);
+    const tier = (unit.tier ?? (unit.isVeteran ? 5 : 1)) as 1 | 2 | 3 | 4 | 5;
     const s = unit.scale;
+    const palettes: Record<
+      1 | 2 | 3 | 4 | 5,
+      { body: string; main: string; visor: string; glow: string }
+    > = {
+      1: { body: '#1e1b4b', main: '#38bdf8', visor: '#e0f2fe', glow: '#22d3ee' }, // Cool Cyan
+      2: { body: '#0f2f2f', main: '#14b8a6', visor: '#ccfbf1', glow: '#2dd4bf' }, // Teal
+      3: { body: '#312308', main: '#facc15', visor: '#fef9c3', glow: '#fde047' }, // Yellow
+      4: { body: '#361708', main: '#fb923c', visor: '#ffedd5', glow: '#f97316' }, // Orange
+      5: { body: '#3b0a33', main: '#ff2bd6', visor: '#ffffff', glow: '#f43f8e' }, // Hot Magenta
+    };
+    const pal = palettes[tier];
 
-    if (unit.isVeteran) {
-      // VETERAN TROOPER (condensed from 10 standard troopers): larger solar-gold/magenta elite
-      const pulse = 0.8 + 0.2 * Math.sin(time * 9 + unit.x);
-      const r = 9.5 * s;
+    if (tier >= 2) {
+      const pulse = 0.8 + 0.2 * Math.sin(time * (6 + tier * 1.2) + unit.x);
+      const r = 7.4 * s;
 
-      // Golden elite aura ring
-      ctx.fillStyle = `rgba(251, 191, 36, ${0.26 * pulse})`;
+      // Tier glow aura ring (stronger on higher tiers)
+      ctx.fillStyle = this.hexToRgba(pal.glow, (0.14 + (tier - 2) * 0.05) * pulse);
       ctx.beginPath();
-      ctx.arc(0, 0, r * 1.45, 0, Math.PI * 2);
+      ctx.arc(0, 0, r * (1.28 + tier * 0.05), 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = `rgba(255, 43, 214, ${0.65 * pulse})`;
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 1.25, 0, Math.PI * 2);
-      ctx.stroke();
+      if (tier >= 4) {
+        ctx.strokeStyle = this.hexToRgba(pal.main, 0.58 * pulse);
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 1.22, 0, Math.PI * 2);
+        ctx.stroke();
+      }
 
       // Forward blaster barrel
-      ctx.fillStyle = '#fbbf24';
-      ctx.fillRect(-2, -r * 1.45, 4, r * 0.8);
+      ctx.fillStyle = pal.main;
+      ctx.fillRect(-1.8, -r * 1.42, 3.6, r * 0.78);
 
-      // Elite shoulder armor
-      ctx.fillStyle = '#4c1d95';
-      this.chamferRect(ctx, -r, -r * 0.55, r * 2, r * 1.25, 4);
+      // Shoulder armor
+      ctx.fillStyle = pal.body;
+      this.chamferRect(ctx, -r, -r * 0.55, r * 2, r * 1.22, 3.5);
       ctx.fill();
       ctx.strokeStyle = INK_DARK;
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 2.0;
       ctx.stroke();
 
-      // Solar-gold crown/helmet & glowing magenta visor
-      ctx.fillStyle = '#fbbf24';
+      // Angled helmet crest
+      ctx.fillStyle = pal.main;
       ctx.beginPath();
-      ctx.moveTo(0, -r * 1.1);
-      ctx.lineTo(r * 0.72, -r * 0.25);
-      ctx.lineTo(r * 0.5, r * 0.55);
-      ctx.lineTo(-r * 0.5, r * 0.55);
-      ctx.lineTo(-r * 0.72, -r * 0.25);
+      ctx.moveTo(0, -r * 1.05);
+      ctx.lineTo(r * 0.7, -r * 0.22);
+      ctx.lineTo(r * 0.48, r * 0.52);
+      ctx.lineTo(-r * 0.48, r * 0.52);
+      ctx.lineTo(-r * 0.7, -r * 0.22);
       ctx.closePath();
       ctx.fill();
       ctx.strokeStyle = INK_DARK;
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 1.6;
       ctx.stroke();
 
-      // Visor + elite chevron crest
-      ctx.fillStyle = '#ff2bd6';
-      ctx.fillRect(-r * 0.45, -r * 0.35, r * 0.9, 2.8);
-
-      // Tiny star/crown dot at apex
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, -r * 0.72, 1.8, 0, Math.PI * 2);
-      ctx.fill();
+      // Visor + apex pip for Tier 5
+      ctx.fillStyle = pal.visor;
+      ctx.fillRect(-r * 0.42, -r * 0.34, r * 0.84, 2.4);
+      if (tier >= 5) {
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(0, -r * 0.72, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
     } else {
-      // Standard compact neon-cyan/indigo armored trooper
+      // Tier 1 compact Cool Cyan trooper
       const r = 6.6 * s;
 
-      // Tiny forward pulse carbine
-      ctx.fillStyle = '#38bdf8';
+      ctx.fillStyle = pal.main;
       ctx.fillRect(-1.4, -r * 1.35, 2.8, r * 0.75);
 
-      // Compact indigo armored shoulders
-      ctx.fillStyle = '#1e1b4b';
+      ctx.fillStyle = pal.body;
       this.roundRect(ctx, -r, -r * 0.5, r * 2, r * 1.15, 3);
       ctx.fill();
       ctx.strokeStyle = INK_DARK;
       ctx.lineWidth = 1.8;
       ctx.stroke();
 
-      // Helmet + cyan visor
-      ctx.fillStyle = '#38bdf8';
+      ctx.fillStyle = pal.main;
       ctx.beginPath();
       ctx.arc(0, -r * 0.1, r * 0.62, 0, Math.PI * 2);
       ctx.fill();
@@ -4388,7 +4433,7 @@ export class SynthwaveRenderer {
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      ctx.fillStyle = '#e0f2fe';
+      ctx.fillStyle = pal.visor;
       ctx.fillRect(-r * 0.38, -r * 0.32, r * 0.76, 2.2);
     }
 
@@ -4769,11 +4814,21 @@ export class SynthwaveRenderer {
     ctx: CanvasRenderingContext2D,
     playerX: number,
     trooperCount: number,
-    veteranCount: number,
+    _veteranCount: number,
   ): void {
     ctx.save();
-    const hasVets = veteranCount > 0;
-    const pillW = hasVets ? 82 : 48;
+    const maxTier = Math.min(5, Math.max(1, Math.ceil(trooperCount / 20))) as 1 | 2 | 3 | 4 | 5;
+    const tierColors: Record<1 | 2 | 3 | 4 | 5, string> = {
+      1: '#38bdf8',
+      2: '#14b8a6',
+      3: '#facc15',
+      4: '#fb923c',
+      5: '#ff2bd6',
+    };
+    const accent = tierColors[maxTier];
+    const hasTier = trooperCount > 0;
+    const isMax = trooperCount >= 100;
+    const pillW = isMax ? 88 : hasTier ? 74 : 48;
     const pillH = 18;
     const cx = Math.max(
       ROAD_LEFT + pillW / 2 + 6,
@@ -4784,20 +4839,20 @@ export class SynthwaveRenderer {
     ctx.fillStyle = 'rgba(9, 7, 24, 0.9)';
     this.roundRect(ctx, cx - pillW / 2, cy - pillH / 2, pillW, pillH, 9);
     ctx.fill();
-    ctx.strokeStyle = hasVets ? '#fbbf24' : '#38bdf8';
+    ctx.strokeStyle = hasTier ? accent : '#38bdf8';
     ctx.lineWidth = 1.4;
     ctx.stroke();
 
     ctx.textBaseline = 'middle';
     ctx.font = `900 10.5px ${FONT_MONO}`;
 
-    if (hasVets) {
+    if (hasTier) {
       ctx.textAlign = 'right';
       ctx.fillStyle = '#f8fafc';
-      ctx.fillText(`x${trooperCount}`, cx - 2, cy + 0.5);
+      ctx.fillText(`x${trooperCount}`, cx + (isMax ? 0 : 2), cy + 0.5);
       ctx.textAlign = 'left';
-      ctx.fillStyle = '#fde047';
-      ctx.fillText(` ★${veteranCount}`, cx - 1, cy + 0.5);
+      ctx.fillStyle = accent;
+      ctx.fillText(isMax ? ' MAX' : ` T${maxTier}`, cx + (isMax ? 1 : 3), cy + 0.5);
     } else {
       ctx.textAlign = 'center';
       ctx.fillStyle = '#f8fafc';

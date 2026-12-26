@@ -1359,35 +1359,33 @@ export class LootLaneEngine {
   }
 
   private getTrooperDisplayUnits(): SquadDisplayUnit[] {
-    const { veteranCount, standardCount } = this.getSquadBreakdown();
     const units: SquadDisplayUnit[] = [];
     const maxVis = Math.max(4, Math.round(BALANCE.maxVisibleTroopers));
+    const tr = this.trooperCount;
+    if (tr <= 0) return units;
 
-    const visVets = Math.min(veteranCount, Math.min(8, maxVis));
-    const visStd = Math.min(standardCount, Math.max(0, maxVis - visVets));
-
-    const total = visVets + visStd;
-    if (total === 0) return units;
-
-    const rowCapacities = [3, 4, 5, 6];
+    const total = Math.min(maxVis, tr);
+    const rowCapacities = [4, 5, 5, 6];
     let idx = 0;
-    const spread = 21 * BALANCE.formationSpread;
+    const spread = 20 * BALANCE.formationSpread;
 
     for (let r = 0; r < rowCapacities.length && idx < total; r++) {
       const cap = rowCapacities[r];
       const countInRow = Math.min(cap, total - idx);
       const rowWidth = (countInRow - 1) * spread;
       const startX = this.playerX - rowWidth / 2;
-      const y = PLAYER_Y + 26 + r * (19 * Math.min(1.2, BALANCE.formationSpread));
+      const y = PLAYER_Y + 25 + r * (17 * Math.min(1.2, BALANCE.formationSpread));
 
       for (let c = 0; c < countInRow; c++) {
-        const isVeteran = idx < visVets;
-        const jitterX = (c - (countInRow - 1) / 2) * 1.2;
+        const tier = Math.min(5, Math.max(1, Math.ceil((tr - idx) / maxVis))) as 1 | 2 | 3 | 4 | 5;
+        const isVeteran = tier >= 2;
+        const jitterX = (c - (countInRow - 1) / 2) * 1.1;
         units.push({
           x: Math.max(ROAD_LEFT + 14, Math.min(ROAD_RIGHT - 14, startX + c * spread + jitterX)),
           y,
           isVeteran,
-          scale: isVeteran ? 1.18 : 0.88,
+          scale: 0.84 + (tier - 1) * 0.08,
+          tier,
         });
         idx++;
       }
