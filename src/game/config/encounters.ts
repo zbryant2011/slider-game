@@ -648,9 +648,9 @@ export const OVERCLOCK_CONFIG = {
   /** Fraction of Flip-Gates that expose a push-your-luck Overclock meter once flipped positive. */
   gateChance: 0.72,
   /** Fraction of Common/Uncommon/Rare Armored Crates that enter Overclock charge mode once cracked. */
-  crateChance: 0.68,
+  crateChance: 0.45,
   /** Reduced Overclock chance for Epic crates so Epic→Legendary promotions stay rare. */
-  epicCrateChance: 0.25,
+  epicCrateChance: 0.08,
   /** Team DPS-seconds needed to push an unlocked green Flip-Gate from 0% → 100% Overclock. */
   gateChargeSeconds: 0.85,
   /** Fraction of crate maxHp needed to push a cracked Armored Crate from 0% → 100% Overclock. */

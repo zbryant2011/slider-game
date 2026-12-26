@@ -8084,6 +8084,7 @@ export class LootLaneEngine {
       kind === 'armored' &&
       crateRarity !== 'legendary' &&
       crateRarity !== 'glitched' &&
+      !(this.currentSector <= 1 && crateRarity === 'epic') &&
       Math.random() < crateOverclockChance;
     const overclockNeeded = Math.max(
       45,

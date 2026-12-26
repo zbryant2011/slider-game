@@ -479,11 +479,11 @@ export const DEPTH_BAND_BOUNDS = {
 
 /** Standard-drop rarity weights per depth band (each row sums to 100; Glitched rolls via wildcard/events). */
 export const DEPTH_BAND_RARITY_WEIGHTS: Record<DepthBand, Record<Rarity, number>> = {
-  act1_early: { common: 44, uncommon: 40, rare: 13.75, epic: 2.0, legendary: 0.25, glitched: 0 },
-  act1_late: { common: 24, uncommon: 39, rare: 27.0, epic: 9.0, legendary: 1.0, glitched: 0 },
-  act2: { common: 10, uncommon: 25, rare: 38.0, epic: 22.5, legendary: 4.5, glitched: 0 },
-  act3: { common: 3, uncommon: 14, rare: 34.0, epic: 38.0, legendary: 11.0, glitched: 0 },
-  endless: { common: 1, uncommon: 9, rare: 30.0, epic: 42.0, legendary: 18.0, glitched: 0 },
+  act1_early: { common: 62, uncommon: 30, rare: 7.5, epic: 0.5, legendary: 0, glitched: 0 },
+  act1_late: { common: 38, uncommon: 40, rare: 19.0, epic: 2.8, legendary: 0.2, glitched: 0 },
+  act2: { common: 18, uncommon: 34, rare: 36.0, epic: 10.5, legendary: 1.5, glitched: 0 },
+  act3: { common: 6, uncommon: 18, rare: 40.0, epic: 30.0, legendary: 6.0, glitched: 0 },
+  endless: { common: 2, uncommon: 10, rare: 34.0, epic: 40.0, legendary: 14.0, glitched: 0 },
 };
 
 export interface DropSourceBandModifier {
@@ -495,8 +495,7 @@ export interface DropSourceBandModifier {
 
 /**
  * Drop source modifiers across the 5 Phase 3 bands.
- * Vaults boost Epic/Legendary weights without hard-forcing early Legendaries;
- * Elites floor Rare (Act 1–2) / Epic (Act 3+); Bosses floor Rare (Act 1) / Epic (Act 2+).
+ * Act 1 Vaults/Elites/Bosses boost Uncommon/Rare cleanly without flooding Epics/Legendaries early.
  */
 export const DROP_SOURCE_MODIFIERS: Record<DropSource, Record<DepthBand, DropSourceBandModifier>> = {
   standard: {
@@ -507,25 +506,25 @@ export const DROP_SOURCE_MODIFIERS: Record<DropSource, Record<DepthBand, DropSou
     endless: { floor: 'common', weightMult: {} },
   },
   vault: {
-    act1_early: { floor: 'uncommon', weightMult: { uncommon: 0.9, rare: 1.3, epic: 2.2, legendary: 5.0 } },
-    act1_late: { floor: 'uncommon', weightMult: { uncommon: 0.85, rare: 1.2, epic: 1.8, legendary: 3.0 } },
-    act2: { floor: 'rare', weightMult: { rare: 1.0, epic: 1.4, legendary: 2.0 } },
-    act3: { floor: 'rare', weightMult: { rare: 0.9, epic: 1.3, legendary: 1.75 } },
-    endless: { floor: 'rare', weightMult: { rare: 0.85, epic: 1.25, legendary: 1.6 } },
+    act1_early: { floor: 'uncommon', weightMult: { uncommon: 1.0, rare: 1.35, epic: 1.4, legendary: 0 } },
+    act1_late: { floor: 'uncommon', weightMult: { uncommon: 0.9, rare: 1.25, epic: 1.4, legendary: 1.2 } },
+    act2: { floor: 'rare', weightMult: { rare: 1.0, epic: 1.35, legendary: 1.5 } },
+    act3: { floor: 'rare', weightMult: { rare: 0.9, epic: 1.25, legendary: 1.5 } },
+    endless: { floor: 'rare', weightMult: { rare: 0.85, epic: 1.2, legendary: 1.4 } },
   },
   elite: {
-    act1_early: { floor: 'rare', weightMult: { legendary: 1.1 } },
-    act1_late: { floor: 'rare', weightMult: { legendary: 1.5 } },
-    act2: { floor: 'rare', weightMult: { epic: 1.2, legendary: 1.75 } },
-    act3: { floor: 'epic', weightMult: { legendary: 0.9 } },
+    act1_early: { floor: 'uncommon', weightMult: { rare: 1.5, epic: 1.4, legendary: 0 } },
+    act1_late: { floor: 'rare', weightMult: { epic: 1.25, legendary: 1.1 } },
+    act2: { floor: 'rare', weightMult: { epic: 1.2, legendary: 1.4 } },
+    act3: { floor: 'rare', weightMult: { epic: 1.25, legendary: 1.1 } },
     endless: { floor: 'epic', weightMult: { legendary: 1.0 } },
   },
   boss: {
-    act1_early: { floor: 'rare', weightMult: { epic: 1.3, legendary: 1.6 } },
-    act1_late: { floor: 'rare', weightMult: { epic: 1.25, legendary: 2.0 } },
-    act2: { floor: 'epic', weightMult: { legendary: 1.15 } },
+    act1_early: { floor: 'rare', weightMult: { epic: 1.3, legendary: 0 } },
+    act1_late: { floor: 'rare', weightMult: { epic: 1.25, legendary: 1.25 } },
+    act2: { floor: 'rare', weightMult: { epic: 1.3, legendary: 1.2 } },
     act3: { floor: 'epic', weightMult: { legendary: 1.2 } },
-    endless: { floor: 'epic', weightMult: { legendary: 1.3 } },
+    endless: { floor: 'epic', weightMult: { legendary: 1.25 } },
   },
 };
 
@@ -535,27 +534,26 @@ export const DROP_SOURCE_MODIFIERS: Record<DropSource, Record<DepthBand, DropSou
  */
 export const LOOT_LUCK_RARITY_SCALING = {
   maxLuck: 1.5,
-  coef: { common: -1.2, uncommon: -0.2, rare: 1.0, epic: 2.0, legendary: 3.0, glitched: 0 } as Record<Rarity, number>,
+  coef: { common: -1.0, uncommon: -0.15, rare: 0.85, epic: 1.1, legendary: 1.4, glitched: 0 } as Record<Rarity, number>,
   minMult: 0.2,
 };
 
 /**
- * Synth-Terminal curated weapon card floor for Act 1 (`uncommon` D1–2 → `rare` D3–8).
+ * Synth-Terminal curated weapon card floor for Act 1 (`uncommon` D1–4 → `rare` D5–8).
  * Act 2 returns `rare`; Act 3 & Endless return `epic` (see `getCuratedCardFloor` in loot.ts).
  */
 export const CURATED_CARD_FLOOR_BY_DEPTH: Array<{ maxDepth: number; floor: Rarity }> = [
-  { maxDepth: 2, floor: 'uncommon' },
+  { maxDepth: 4, floor: 'uncommon' },
   { maxDepth: MAX_MAP_DEPTH, floor: 'rare' },
 ];
 
 /**
  * Highest floor a curated card may push to when "upgrading" the current archetype (+1 tier),
- * so a lucky early Rare can't snowball into a guaranteed Node 1 Epic and late Epics don't force
- * guaranteed Legendaries.
+ * so early Act 1 stays grounded and late Epics don't force guaranteed Legendaries.
  */
 export const CURATED_UPGRADE_FLOOR_CAP: Record<DepthBand, Rarity> = {
-  act1_early: 'rare',
-  act1_late: 'epic',
+  act1_early: 'uncommon',
+  act1_late: 'rare',
   act2: 'epic',
   act3: 'epic',
   endless: 'epic',
