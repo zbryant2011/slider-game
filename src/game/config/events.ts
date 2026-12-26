@@ -3,7 +3,9 @@ import { GLITCH_AUGMENTS } from './glitch';
 import { getHeatEffects } from './heat';
 import { applyPassiveAugmentStats } from '../campaign';
 import {
+  AUTO_SCRAP_DPS_DROP_THRESHOLD,
   bumpRarity,
+  computeWeaponDps,
   corruptWeaponToGlitched,
   generateWeapon,
   getActiveAugmentPool,
@@ -757,12 +759,17 @@ export function resolveGlitchChoice(
             ? 'rare'
             : bumpRarity(campaign.weapon.rarity, 1);
         const prevDps = Math.round(campaign.weapon.dps);
+        const minDps = Math.round(campaign.weapon.dps * (1 - AUTO_SCRAP_DPS_DROP_THRESHOLD));
         const rolled = generateWeapon({
           depth: campaign.depth,
           sector: campaign.sector,
           forcedRarity: nextRarity,
           lootLuckBonus: campaign.mods.lootLuckAdd,
         });
+        if (rolled.dps < minDps && rolled.dps > 0) {
+          rolled.damage = Math.round(rolled.damage * (minDps / rolled.dps) * 10) / 10;
+          rolled.dps = computeWeaponDps(rolled);
+        }
         campaign.weapon = rolled;
         return {
           title: 'PROTOTYPE ACQUIRED!',
@@ -994,12 +1001,17 @@ export function resolveGlitchChoice(
       }
       if (choiceIdx === 1 && campaign.runScrap >= 50) {
         campaign.runScrap -= 50;
+        const minDps = Math.round(campaign.weapon.dps * (1 - AUTO_SCRAP_DPS_DROP_THRESHOLD));
         const glitched = generateWeapon({
           depth: campaign.depth,
           sector: campaign.sector,
           forcedRarity: 'glitched',
           lootLuckBonus: campaign.mods.lootLuckAdd,
         });
+        if (glitched.dps < minDps && glitched.dps > 0) {
+          glitched.damage = Math.round(glitched.damage * (minDps / glitched.dps) * 10) / 10;
+          glitched.dps = computeWeaponDps(glitched);
+        }
         campaign.weapon = glitched;
         campaign.totals.weaponsLooted += 1;
         return {

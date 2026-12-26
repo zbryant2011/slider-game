@@ -1174,7 +1174,8 @@ function generateCuratedWeaponCard(ctx: SynthDraftContext, excludedKeys?: Set<st
     minRarity = higherRarity(baseFloor, RARITY_ORDER[bumpedIdx]);
   }
 
-  const weapon = generateWeapon({
+  const minAcceptableDps = Math.round(ctx.currentWeapon.dps * (1 - AUTO_SCRAP_DPS_DROP_THRESHOLD));
+  let weapon = generateWeapon({
     powerLevel: ctx.powerLevel + 0.25,
     forcedArchetype,
     minRarity,
@@ -1184,6 +1185,25 @@ function generateCuratedWeaponCard(ctx: SynthDraftContext, excludedKeys?: Set<st
     source,
     lootGuard: ctx.lootGuard,
   });
+
+  // Re-roll up to 4 times to avoid offering steep downgrades; clamp damage to the 15% floor if needed.
+  for (let attempt = 0; attempt < 4 && weapon.dps < minAcceptableDps; attempt++) {
+    const candidate = generateWeapon({
+      powerLevel: ctx.powerLevel + 0.25,
+      forcedArchetype,
+      minRarity,
+      lootLuckBonus: ctx.lootLuckBonus,
+      depth,
+      sector,
+      source,
+    });
+    if (candidate.dps > weapon.dps) weapon = candidate;
+  }
+  if (weapon.dps < minAcceptableDps && weapon.dps > 0) {
+    const scale = minAcceptableDps / weapon.dps;
+    weapon.damage = round1(weapon.damage * scale);
+    weapon.dps = computeWeaponDps(weapon);
+  }
 
   return makeWeaponCard(weapon, ctx.currentWeapon);
 }

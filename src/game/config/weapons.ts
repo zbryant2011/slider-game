@@ -587,7 +587,7 @@ export const LOOT_ANTI_DROUGHT = {
  * equipped weapon switch into golden Auto-Scrap mode (touch or pass off-screen -> Run Scrap).
  * Drops within 20% lower (or higher) stay equippable for archetype sidegrades and upgrades.
  */
-export const AUTO_SCRAP_DPS_DROP_THRESHOLD = 0.2;
+export const AUTO_SCRAP_DPS_DROP_THRESHOLD = 0.15;
 
 /**
  * Returns bonus pellets granted for a given number of multishot ranks, keeping spray

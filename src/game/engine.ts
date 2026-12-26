@@ -591,6 +591,23 @@ export class LootLaneEngine {
     this.emitHud();
   }
 
+  public skipDraftForScrap(bonusScrap = 25): void {
+    if (this.state !== 'draft') return;
+    this.audio.unlock();
+    const reward = Math.max(0, Math.round(bonusScrap));
+    if (reward > 0) {
+      this.addScrap(reward);
+      this.spawnFloatingText(this.playerX, PLAYER_Y - 34, `SALVAGED +${reward} ⚙`, '#fde047', 1.05, 1);
+    }
+    this.audio.playSalvage();
+    this.graceTimer = BALANCE.postDraftGraceSeconds;
+    this.heroInvulnTimer = Math.max(this.heroInvulnTimer, BALANCE.postDraftGraceSeconds);
+    this.state = 'playing';
+    this.lastTs = performance.now();
+    this.audio.setMusicMode(this.boss && !this.boss.defeated ? 'boss' : 'highway');
+    this.emitHud();
+  }
+
   public setDraftExtraCardUnlocked(unlocked: boolean): void {
     this.draftExtraCardUnlocked = unlocked;
   }
