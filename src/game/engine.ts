@@ -1219,24 +1219,31 @@ export class LootLaneEngine {
     return this.hasRelic('swarm_command_relay') ? Math.max(2, base - 2) : base;
   }
 
+  private applyNodeSoftCap(value: number, knee = 0.6): number {
+    if (value <= knee) return value;
+    return knee + (value - knee) * 0.45;
+  }
+
   private getTotalDamageMult(): number {
-    let base = Math.max(0.55, this.mods.damageMult + this.nodeMods.damageAdd);
+    const nodeAdd = this.applyNodeSoftCap(this.nodeMods.damageAdd);
+    let base = Math.max(0.55, this.mods.damageMult + nodeAdd);
     if (this.hasAugment('combo_overdrive') && this.comboOverdriveStacks > 0) {
-      base *= 1 + Math.min(10, this.comboOverdriveStacks) * 0.06;
+      base *= 1 + Math.min(10, this.comboOverdriveStacks) * 0.05;
     }
     if (this.weapon.glitchQuirk === 'scrap_fueled_core') {
-      base *= 1 + Math.min(0.6, Math.floor(this.runScrap / 10) * 0.01);
+      base *= 1 + Math.min(0.45, Math.floor(this.runScrap / 12) * 0.01);
     }
     return base;
   }
 
   private getTotalFireRateMult(): number {
-    let base = Math.max(0.55, this.mods.fireRateMult + this.nodeMods.fireRateAdd);
-    if (this.gateSurgeTimer > 0) base += 0.4;
-    if (this.kineticSalvageTimer > 0) base += 0.18;
-    if (this.feedbackSiphonBuffTimer > 0) base += 0.4;
+    const nodeAdd = this.applyNodeSoftCap(this.nodeMods.fireRateAdd);
+    let base = Math.max(0.55, this.mods.fireRateMult + nodeAdd);
+    if (this.gateSurgeTimer > 0) base += 0.32;
+    if (this.kineticSalvageTimer > 0) base += 0.15;
+    if (this.feedbackSiphonBuffTimer > 0) base += 0.32;
     return this.weapon.manufacturer === 'kestrel'
-      ? base * (1 + this.kestrelSpool * 0.24)
+      ? base * (1 + this.kestrelSpool * 0.2)
       : base;
   }
 
@@ -1296,11 +1303,12 @@ export class LootLaneEngine {
       this.weapon.pellets *
       getMultishotDamageScale(arch.pellets, this.weapon.pellets) *
       this.weapon.fireRate;
-    const rofMult = Math.min(1.85, this.getTotalFireRateMult() * this.getSquadFireRateMult());
-    const trooperFr = Math.max(1.2, Math.min(9.5, 3.6 * rofMult));
-    const dmgFactor = 0.5 + 0.5 * this.getTotalDamageMult();
+    const rofMult = Math.min(1.65, this.getTotalFireRateMult() * this.getSquadFireRateMult());
+    const trooperFr = Math.max(1.2, Math.min(8.0, 3.4 * Math.sqrt(rofMult)));
+    // Dampen weapon multiplier coupling so upgrades don't double-dip exponentially into every trooper.
+    const dmgFactor = 0.55 + 0.45 * Math.sqrt(Math.max(0.25, this.getTotalDamageMult()));
     const perTrooperDps =
-      weaponBaseVolleyDps * (BALANCE.trooperDamageMult * 0.35) * dmgFactor * rofMult;
+      weaponBaseVolleyDps * (BALANCE.trooperDamageMult * 0.32) * dmgFactor * Math.sqrt(rofMult);
     return { trooperFr, perTrooperBaseDmg: perTrooperDps / trooperFr };
   }
 

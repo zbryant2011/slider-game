@@ -176,7 +176,7 @@ export const GATE_TEMPLATES: Record<GateKind, GateTemplate> = {
     startMin: -10,
     startMax: -5,
     step: 5,
-    maxValue: 20,
+    maxValue: 15,
     dpsChargeSeconds: 0.42,
   },
   damage: {
@@ -184,7 +184,7 @@ export const GATE_TEMPLATES: Record<GateKind, GateTemplate> = {
     startMin: -10,
     startMax: -5,
     step: 5,
-    maxValue: 20,
+    maxValue: 15,
     dpsChargeSeconds: 0.44,
   },
   crit_chance: {
@@ -192,7 +192,7 @@ export const GATE_TEMPLATES: Record<GateKind, GateTemplate> = {
     startMin: -10,
     startMax: 0,
     step: 5,
-    maxValue: 20,
+    maxValue: 15,
     dpsChargeSeconds: 0.44,
   },
 };
@@ -757,54 +757,54 @@ export function getEnemyStatsForLevel(
   switch (kind) {
     case 'swarm_runner':
       hpBase = 28;
-      hpRateS1 = 1.28;
-      hpRateS2 = 1.13;
+      hpRateS1 = 1.16;
+      hpRateS2 = 1.1;
       break;
     case 'bomb_bot':
       hpBase = 42;
-      hpRateS1 = 1.28;
-      hpRateS2 = 1.13;
+      hpRateS1 = 1.16;
+      hpRateS2 = 1.1;
       break;
     case 'lane_sniper':
       hpBase = 74;
-      hpRateS1 = 1.46;
-      hpRateS2 = 1.13;
+      hpRateS1 = 1.22;
+      hpRateS2 = 1.11;
       break;
     case 'barrier_bruiser':
       hpBase = 115;
       shieldBase = 75;
-      hpRateS1 = 1.48;
-      hpRateS2 = 1.13;
+      hpRateS1 = 1.24;
+      hpRateS2 = 1.11;
       break;
     case 'shield_pylon_drone':
       hpBase = 62;
       shieldBase = 45;
-      hpRateS1 = 1.38;
-      hpRateS2 = 1.13;
+      hpRateS1 = 1.2;
+      hpRateS2 = 1.1;
       break;
     case 'solar_prism_turret':
       hpBase = 112;
       shieldBase = 35;
-      hpRateS1 = 1.42;
-      hpRateS2 = 1.13;
+      hpRateS1 = 1.22;
+      hpRateS2 = 1.1;
       break;
     case 'vault_guardian_mech':
       hpBase = 185;
       shieldBase = 120;
-      hpRateS1 = 1.46;
-      hpRateS2 = 1.13;
+      hpRateS1 = 1.24;
+      hpRateS2 = 1.11;
       break;
     case 'mini_boss':
       hpBase = 1350;
       shieldBase = 420;
-      hpRateS1 = 1.46;
-      hpRateS2 = 1.13;
+      hpRateS1 = 1.24;
+      hpRateS2 = 1.11;
       break;
     case 'loot_speeder':
       hpBase = 520;
       shieldBase = 0;
-      hpRateS1 = 1.5;
-      hpRateS2 = 1.13;
+      hpRateS1 = 1.24;
+      hpRateS2 = 1.11;
       break;
   }
 
@@ -829,7 +829,7 @@ export function getExpectedDepthDps(depth: number, sector: number): number {
   const s = Math.max(1, Math.round(sector));
   const d = Math.max(1, Math.min(8, Math.round(depth)));
   const lv = (s - 1) * 8 + d;
-  return Math.round(240 * getEnemyLevelHpMult(lv, 1.54, 1.13));
+  return Math.round(240 * getEnemyLevelHpMult(lv, 1.22, 1.11));
 }
 
 /** Deterministic Act Boss HP/shield split targeting ~19-24s for an average Depth 8 build. */
