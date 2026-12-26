@@ -7950,12 +7950,32 @@ export class LootLaneEngine {
     return 'crit_chance';
   }
 
+  private isLaneClearForStructure(lane: LaneIndex, targetY: number, minGapPx = 180): boolean {
+    const cx = getLaneCenter(lane);
+    for (const g of this.gates) {
+      if (g.consumed || g.lockedOut || g.lane !== lane) continue;
+      if (Math.abs(g.y - targetY) < minGapPx) return false;
+    }
+    for (const c of this.crates) {
+      if (c.broken) continue;
+      if (Math.abs(c.x - cx) < LANE_W * 0.45 && Math.abs(c.y - targetY) < minGapPx * 0.85) return false;
+    }
+    for (const b of this.barriers) {
+      if (b.broken) continue;
+      if (Math.abs(b.x - cx) < LANE_W * 0.45 && Math.abs(b.y - targetY) < minGapPx * 0.7) return false;
+    }
+    return true;
+  }
+
   private spawnFlipGate(
     lane: LaneIndex,
     kind: GateKind,
     forkId: number | null,
     startNegative: boolean
   ): void {
+    const h = 60;
+    const spawnY = -h - 14;
+    if (!this.isLaneClearForStructure(lane, spawnY, 180)) return;
     let resolvedKind: GateKind = kind;
     if (resolvedKind === 'troopers' && this.trooperCount >= BALANCE.trooperHardCap) {
       resolvedKind = this.pickStatGateKind();
@@ -7967,7 +7987,6 @@ export class LootLaneEngine {
     const teamDps = this.getHybridScaleDps();
     const x = getLaneLeft(lane) + 4;
     const w = LANE_W - 8;
-    const h = 60;
     const penaltySteps =
       heat.gateStartPenalty + (this.hasAugment('corrupted_gate_protocol') ? 1 : 0);
     const effMin = tmpl.startMin - penaltySteps * tmpl.step;
@@ -8021,6 +8040,7 @@ export class LootLaneEngine {
     forkId: number | null,
     startY = -56
   ): void {
+    if (!this.isLaneClearForStructure(lane, startY, 130)) return;
     const teamDps = this.getHybridScaleDps();
     const cx = getLaneCenter(lane);
     const hasCursedKey = this.hasAugment('cursed_vault_key');
