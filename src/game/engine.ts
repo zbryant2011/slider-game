@@ -7653,7 +7653,9 @@ export class LootLaneEngine {
           density.overchargedChance,
           Math.max(0, density.extraBruisers - 1)
         );
-        if (dualLane) {
+        const secondaryOpen = this.isLaneClearForStructure(secondaryLane, -60, 260);
+        const tertiaryOpen = this.isLaneClearForStructure(tertiaryLane, -60, 260);
+        if (dualLane && secondaryOpen) {
           this.spawnHordeColumn(
             secondaryX,
             secondaryCount,
@@ -7663,7 +7665,7 @@ export class LootLaneEngine {
             density.overchargedChance
           );
         }
-        if (tripleLane) {
+        if (tripleLane && tertiaryOpen) {
           this.spawnHordeColumn(tertiaryX, tertiaryCount, enemyLevel, false, false, density.overchargedChance);
         }
       } else if (roll < 0.82) {
@@ -7688,10 +7690,10 @@ export class LootLaneEngine {
           density.overchargedChance,
           density.extraBruisers
         );
-        if (dualLane) {
+        if (dualLane && this.isLaneClearForStructure(secondaryLane, -60, 260)) {
           this.spawnHordeColumn(secondaryX, secondaryCount, enemyLevel, false, false, density.overchargedChance);
         }
-        if (tripleLane) {
+        if (tripleLane && this.isLaneClearForStructure(tertiaryLane, -60, 260)) {
           this.spawnHordeColumn(tertiaryX, tertiaryCount, enemyLevel, false, false, density.overchargedChance);
         }
         if (Math.random() < 0.55) {
@@ -7710,7 +7712,7 @@ export class LootLaneEngine {
           density.overchargedChance,
           density.extraBruisers
         );
-        if (dualLane) {
+        if (dualLane && this.isLaneClearForStructure(secondaryLane, -60, 260)) {
           this.spawnHordeColumn(
             secondaryX,
             secondaryCount,
@@ -7720,7 +7722,7 @@ export class LootLaneEngine {
             density.overchargedChance
           );
         }
-        if (tripleLane) {
+        if (tripleLane && this.isLaneClearForStructure(tertiaryLane, -60, 260)) {
           this.spawnHordeColumn(tertiaryX, tertiaryCount, enemyLevel, false, false, density.overchargedChance);
         }
       }
@@ -8206,6 +8208,7 @@ export class LootLaneEngine {
     picketCount: number,
     overchargedChance = 0
   ): void {
+    if (BALANCE.powerLanePicketChance <= 0) return;
     const cx = getLaneCenter(lane);
     const count = Math.max(1, Math.round(picketCount * BALANCE.enemyDensityMult));
     const cols = Math.min(3, count);

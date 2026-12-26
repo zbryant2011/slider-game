@@ -893,7 +893,7 @@ export function getWaveDensityProfile(
   const dualLaneChance =
     lv <= 1 ? 0.25 : lv <= 4 ? 0.5 : lv <= 8 ? 0.72 : lv <= 14 ? 0.88 : 0.96;
   const tripleLaneChance = lv < 8 ? 0 : lv < 14 ? 0.28 : lv < 20 ? 0.45 : 0.62;
-  const picketChance = Math.min(0.95, 0.65 + (lv - 1) * 0.03);
+  const picketChance = 0;
   const picketCount = lv <= 2 ? 4 : lv <= 6 ? 6 : lv <= 11 ? 8 : lv <= 17 ? 10 : 12;
   const overchargedChance = lv < 4 ? 0 : Math.min(0.38, (lv - 3) * 0.035);
   const extraBruisers = lv < 4 ? 0 : lv < 10 ? 1 : lv < 17 ? 2 : 3;

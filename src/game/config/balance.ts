@@ -15,7 +15,7 @@ export const DEFAULT_BALANCE_CONFIG: BalanceConfig = {
   maxActiveEnemies: 40,
   fillerIntervalScale: 0.75,
   fillerMinInterval: 1.15,
-  powerLanePicketChance: 0.75,
+  powerLanePicketChance: 0,
   enemyBreachInterval: 2.4,
   enemyBreachDamageMult: 0.45,
   heroBaseHp: 120,
