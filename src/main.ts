@@ -1,5 +1,6 @@
 import './style.css';
 import { LootLaneEngine } from './game/engine';
+import type { QualityOverride, RendererMode } from './game/render/types';
 import { initAutoUpdater } from './updater';
 import { MANUFACTURER_TABLE, RARITY_TABLE, WEAPON_ARCHETYPES } from './game/config/weapons';
 import { getActConfig } from './game/config/acts';
@@ -3543,6 +3544,119 @@ function boot(): void {
   debugPanel.addEventListener('touchstart', (e) => {
     e.stopPropagation();
   });
+
+  // Phase 0/2/3 PERF TELEMETRY & Renderer Controls (4 Hz DOM update only while DEV panel is open)
+  const perfFpsEl = document.getElementById('perf-fps');
+  const perfP95El = document.getElementById('perf-p95');
+  const perfBltEl = document.getElementById('perf-blt');
+  const perfEnmEl = document.getElementById('perf-enm');
+  const perfPrtEl = document.getElementById('perf-prt');
+  const perfDmgEl = document.getElementById('perf-dmg');
+  const perfRngEl = document.getElementById('perf-rng');
+  const perfDprEl = document.getElementById('perf-dpr');
+  const perfRndrEl = document.getElementById('perf-rndr');
+  const perfTierEl = document.getElementById('perf-tier');
+  const perfPoolEl = document.getElementById('perf-pool');
+  const perfDrawEl = document.getElementById('perf-draw');
+
+  const syncRendererPills = () => {
+    const mode = engine.getRendererMode();
+    debugPanel.querySelectorAll<HTMLButtonElement>('[data-dbg-renderer]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.dbgRenderer === mode);
+    });
+  };
+
+  const syncQualityPills = () => {
+    const ov = engine.getQualityOverride();
+    debugPanel.querySelectorAll<HTMLButtonElement>('[data-dbg-quality]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.dbgQuality === ov);
+    });
+  };
+
+  syncRendererPills();
+  syncQualityPills();
+
+  debugPanel.querySelectorAll<HTMLButtonElement>('[data-dbg-renderer]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.dbgRenderer as RendererMode | undefined;
+      if (!mode) return;
+      void engine.setRendererMode(mode).then(() => {
+        syncRendererPills();
+      });
+    });
+  });
+
+  debugPanel.querySelectorAll<HTMLButtonElement>('[data-dbg-quality]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ov = btn.dataset.dbgQuality as QualityOverride | undefined;
+      if (!ov) return;
+      engine.setQualityOverride(ov);
+      syncQualityPills();
+    });
+  });
+
+  const btnChaosStress = document.getElementById('btn-dbg-chaos-stress');
+  btnChaosStress?.addEventListener('click', () => {
+    [
+      overlayStart,
+      overlayMap,
+      overlayChopShop,
+      overlayServiceBay,
+      overlayGlitchSignal,
+      overlayDraft,
+      overlayPause,
+      overlaySummary,
+      overlayGarage,
+      overlayDossier,
+    ].forEach((ov) => ov.classList.add('hidden'));
+    engine.runChaosStress();
+  });
+
+  const btnSimContextLoss = document.getElementById('btn-dbg-context-loss');
+  btnSimContextLoss?.addEventListener('click', () => {
+    const ok = engine.simulateContextLoss();
+    if (!ok) {
+      console.info('[DEV] Context loss simulation only available when Pixi WebGL renderer is active.');
+    }
+  });
+
+  const chkAggRapid = document.getElementById('dbg-aggregate-rapid') as HTMLInputElement | null;
+  if (chkAggRapid) {
+    chkAggRapid.checked = BALANCE.aggregateRapidHits;
+    chkAggRapid.addEventListener('change', () => {
+      applyBalancePatch({ aggregateRapidHits: chkAggRapid.checked });
+    });
+  }
+
+  window.setInterval(() => {
+    if (debugPanel.classList.contains('hidden')) return;
+    const t = engine.getPerfTelemetry();
+    if (perfFpsEl) {
+      perfFpsEl.textContent = `${Math.round(t.fps)}`;
+      perfFpsEl.classList.remove('perf-fps-good', 'perf-fps-warn', 'perf-fps-bad');
+      perfFpsEl.classList.add(
+        t.fps >= 55 ? 'perf-fps-good' : t.fps >= 40 ? 'perf-fps-warn' : 'perf-fps-bad'
+      );
+    }
+    if (perfP95El) perfP95El.textContent = `${t.p95Ms.toFixed(1)} / ${t.maxMs.toFixed(1)}ms`;
+    if (perfBltEl) perfBltEl.textContent = `${t.bulletsActive} / ${t.bulletsCap}`;
+    if (perfEnmEl) perfEnmEl.textContent = `${t.enemiesCount}`;
+    if (perfPrtEl) perfPrtEl.textContent = `${t.particlesCount}`;
+    if (perfDmgEl) perfDmgEl.textContent = `${t.dmgNumbersCount}`;
+    if (perfRngEl) perfRngEl.textContent = `${t.ringsCount} / ${t.zapsCount}`;
+    if (perfDprEl) perfDprEl.textContent = t.dpr.toFixed(2);
+    if (perfRndrEl) perfRndrEl.textContent = t.rendererMode === 'pixi' ? 'PIXI' : '2D';
+    if (perfTierEl) perfTierEl.textContent = t.qualityTier.toUpperCase();
+    if (perfPoolEl) {
+      perfPoolEl.textContent =
+        t.maxPooledSprites > 0 ? `${t.activePooledSprites}/${t.maxPooledSprites}` : '--';
+    }
+    if (perfDrawEl) {
+      perfDrawEl.textContent = t.estimatedDrawCalls > 0 ? `~${t.estimatedDrawCalls}` : '--';
+    }
+    syncRendererPills();
+    syncQualityPills();
+  }, 250);
 
   // Debug rarity selector
   const rarityPills = Array.from(

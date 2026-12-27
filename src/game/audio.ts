@@ -24,6 +24,9 @@ export class SoundFX {
   private lastElementProcAt = 0;
   private lastDeflectAt = 0;
   private lastComboAt = 0;
+  private lastGateBumpAt = 0;
+  private lastOvercritAt = 0;
+  private activeVoices = 0;
   private critStreak = 0;
 
   // Background music graph
@@ -320,6 +323,11 @@ export class SoundFX {
     gain.gain.exponentialRampToValueAtTime(0.0008, startTime + duration);
     osc.connect(gain);
     gain.connect(ctx.destination);
+    if (this.activeVoices >= 24) return;
+    this.activeVoices++;
+    osc.onended = () => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+    };
     osc.start(startTime);
     osc.stop(startTime + duration + 0.015);
   }
@@ -354,11 +362,16 @@ export class SoundFX {
     filter.connect(gain);
     gain.connect(ctx.destination);
 
+    if (this.activeVoices >= 24) return;
+    this.activeVoices++;
+    src.onended = () => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+    };
     src.start(startTime);
     src.stop(startTime + duration + 0.015);
   }
 
-  public playShot(archetype: WeaponArchetypeId): void {
+  public playShot(archetype: WeaponArchetypeId, element: ElementId | null = null): void {
     const ctx = this.readyCtx;
     if (!ctx) return;
 
@@ -409,6 +422,24 @@ export class SoundFX {
         break;
       }
     }
+
+    // Phase 3: Subtle 1-node elemental texture accent (skipped under heavy voice load)
+    if (element && this.activeVoices < 18) {
+      switch (element) {
+        case 'cryo':
+          this.playTone(ctx, 'sine', 3800, 3400, now, 0.03, 0.014);
+          break;
+        case 'shock':
+          this.playNoise(ctx, now, 0.025, 0.015, 'bandpass', 2800, 2200, 2.6);
+          break;
+        case 'plasma':
+          this.playTone(ctx, 'sawtooth', 600, 280, now, 0.035, 0.014);
+          break;
+        case 'corrosive':
+          this.playTone(ctx, 'triangle', 480, 820, now, 0.03, 0.014);
+          break;
+      }
+    }
   }
 
   public playHit(critTier: 0 | 1 | 2 = 0): void {
@@ -441,11 +472,16 @@ export class SoundFX {
     }
 
     // critTier === 2: OVERCRIT! Huge harmonically stacked synth-bell / arpeggio punch
-    if (now - this.lastCritAt < 0.035) return;
+    if (now - this.lastOvercritAt < 0.085) return;
+    this.lastOvercritAt = now;
     this.lastCritAt = now;
 
-    // Punchy sub-hit + shimmering 3-note neon synth-bell stack
+    // Punchy sub-hit + shimmering synth-bell stack (2 voices under heavy load)
     this.playTone(ctx, 'triangle', 190, 62, now, 0.09, 0.075);
+    if (this.activeVoices >= 18) {
+      this.playTone(ctx, 'sine', 2093.0, 2155.0, now + 0.02, 0.12, 0.055);
+      return;
+    }
     const arp = [1046.5, 1318.5, 1567.98, 2093.0];
     arp.forEach((freq, i) => {
       const t = now + i * 0.026;
@@ -457,6 +493,8 @@ export class SoundFX {
     const ctx = this.readyCtx;
     if (!ctx) return;
     const now = ctx.currentTime;
+    if (now - this.lastGateBumpAt < 0.045) return;
+    this.lastGateBumpAt = now;
     if (positive) {
       this.playTone(ctx, 'triangle', 540, 840, now, 0.068, 0.058);
       this.playTone(ctx, 'sine', 810, 1080, now + 0.015, 0.055, 0.03);

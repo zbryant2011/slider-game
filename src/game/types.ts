@@ -686,6 +686,7 @@ export type BulletSource = 'hero' | 'trooper' | 'veteran' | 'wingman' | 'drone';
 
 export interface Bullet {
   active: boolean;
+  poolIndex?: number;
   source: BulletSource;
   archetype: WeaponArchetypeId;
   rarity: Rarity;
@@ -766,6 +767,15 @@ export interface LaserZap {
   y2: number;
   color: string;
   width: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface ComboBurst {
+  comboId: ComboId;
+  x: number;
+  y: number;
+  radius: number;
   life: number;
   maxLife: number;
 }
@@ -919,6 +929,7 @@ export interface BalanceConfig {
   veteranDamageBonus: number;
   maxActiveBullets: number;
   aggregateTrooperDamageNumbers: boolean;
+  aggregateRapidHits: boolean;
   trooperDmgThrottleMs: number;
   postDraftGraceSeconds: number;
   zoneDurationSeconds: number;
@@ -974,6 +985,7 @@ export interface RenderState {
   particles: Particle[];
   rings: EffectRing[];
   zaps: LaserZap[];
+  comboBursts: ComboBurst[];
   bannerText: string;
   bannerSubtext: string;
   bannerColor: string;

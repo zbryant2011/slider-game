@@ -58,4 +58,6 @@ Rather than dusty post-apocalyptic scrap, the visual identity blends **sleek, hi
 - [x] `../epics/phase-2-progression-and-map.md` — **Phase 2 Implementation Epic** (`P2-1` through `P2-8`) *(Implemented)*
 - [x] `../epics/phase-3-depth-and-campaign.md` — **Phase 3 Implementation Epic** (`P3-1` through `P3-12`, Milestones `G–J`) *(Active)*
 - [x] `phase-3-backlog.md` — Graduated Phase 3 planning archive.
+- [x] `visual-identity-and-vfx.md` — **Phase 4 Art & VFX Style Guide:** Top-down 2.5D camera/linework rules, 4-tier visual readability hierarchy, locked element/weapon palettes, Core-vs-Rim tinting, and PixiJS v8 atlas pipeline.
+- [x] `../epics/phase-4-pixijs-migration-and-visual-plan.md` — **Phase 4 PixiJS/WebGL Migration & Visual Overhaul Epic** *(Implemented)*
 - [ ] `phase-4-backlog.md` — Deferred Phase 4+ ideas (Daily Runs & seeded challenges, shareable build codes, per-Act adaptive synthwave BGM).

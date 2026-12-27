@@ -33,6 +33,7 @@ export const DEFAULT_BALANCE_CONFIG: BalanceConfig = {
   veteranDamageBonus: 1.12,
   maxActiveBullets: 560,
   aggregateTrooperDamageNumbers: true,
+  aggregateRapidHits: true,
   trooperDmgThrottleMs: 110,
   postDraftGraceSeconds: 0.6,
   zoneDurationSeconds: 185, // ~3m 05s highway + ~30-50s boss fight = ~3.5-4 min full zone run

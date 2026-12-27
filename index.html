@@ -163,6 +163,42 @@
           </div>
 
           <div class="debug-body">
+            <div class="debug-section" id="perf-telemetry-section">
+              <div class="debug-section-label">PERF TELEMETRY</div>
+              <div class="perf-telemetry-grid">
+                <div class="perf-stat-row"><span class="perf-stat-label">FPS</span><span class="perf-stat-val" id="perf-fps">--</span></div>
+                <div class="perf-stat-row"><span class="perf-stat-label">P95/MAX</span><span class="perf-stat-val" id="perf-p95">-- / --</span></div>
+                <div class="perf-stat-row"><span class="perf-stat-label">BLT</span><span class="perf-stat-val" id="perf-blt">0 / 560</span></div>
+                <div class="perf-stat-row"><span class="perf-stat-label">ENM</span><span class="perf-stat-val" id="perf-enm">0</span></div>
+                <div class="perf-stat-row"><span class="perf-stat-label">PRT</span><span class="perf-stat-val" id="perf-prt">0</span></div>
+                <div class="perf-stat-row"><span class="perf-stat-label">DMG</span><span class="perf-stat-val" id="perf-dmg">0</span></div>
+                <div class="perf-stat-row"><span class="perf-stat-label">RNG/ZAP</span><span class="perf-stat-val" id="perf-rng">0 / 0</span></div>
+                <div class="perf-stat-row"><span class="perf-stat-label">DPR</span><span class="perf-stat-val" id="perf-dpr">1.0</span></div>
+                <div class="perf-stat-row"><span class="perf-stat-label">RNDR</span><span class="perf-stat-val" id="perf-rndr">PIXI</span></div>
+                <div class="perf-stat-row"><span class="perf-stat-label">TIER</span><span class="perf-stat-val" id="perf-tier">HIGH</span></div>
+                <div class="perf-stat-row"><span class="perf-stat-label">POOL</span><span class="perf-stat-val" id="perf-pool">--</span></div>
+                <div class="perf-stat-row"><span class="perf-stat-label">DRAW</span><span class="perf-stat-val" id="perf-draw">--</span></div>
+              </div>
+              <div class="debug-pill-row" id="dbg-renderer-bar">
+                <button type="button" class="debug-pill-btn is-active" data-dbg-renderer="pixi">PIXI</button>
+                <button type="button" class="debug-pill-btn" data-dbg-renderer="canvas">2D</button>
+              </div>
+              <div class="debug-pill-row" id="dbg-quality-bar">
+                <button type="button" class="debug-pill-btn is-active" data-dbg-quality="auto">AUTO</button>
+                <button type="button" class="debug-pill-btn" data-dbg-quality="high">HIGH</button>
+                <button type="button" class="debug-pill-btn" data-dbg-quality="balanced">BAL</button>
+                <button type="button" class="debug-pill-btn" data-dbg-quality="battery">BAT</button>
+              </div>
+              <div class="debug-btn-grid debug-grid-2">
+                <button type="button" class="debug-btn" id="btn-dbg-chaos-stress">Run Chaos Stress</button>
+                <button type="button" class="debug-btn" id="btn-dbg-context-loss">Sim Context Loss</button>
+              </div>
+              <label class="debug-check-row" style="margin-top: 4px;">
+                <input type="checkbox" id="dbg-aggregate-rapid" checked />
+                <span>Aggregate Rapid Non-Crit Hits</span>
+              </label>
+            </div>
+
             <div class="debug-section">
               <div class="debug-section-label">SPAWN &amp; EQUIP WEAPON</div>
               <div class="debug-rarity-bar" id="debug-rarity-bar" role="radiogroup" aria-label="Weapon rarity">
