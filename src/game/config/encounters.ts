@@ -154,10 +154,85 @@ export interface GateTemplate {
   dpsChargeSeconds: number;
 }
 
+export interface GateStageProfile {
+  trooperStartMin: number;
+  trooperStartMax: number;
+  multStartMin: number;
+  multStartMax: number;
+  statStartMin: number;
+  statStartMax: number;
+  chargeMult: number;
+  maxActiveGates: number;
+  gateWaveCooldown: number;
+  singleGateFiller: boolean;
+}
+
+/**
+ * Scales Flip-Gate starting penalties, flip speed, and active gate caps by enemy level.
+ * Early runs (Lv.1-2) start neutral/positive with low congestion so Lv.1 guns can engage cleanly.
+ */
+export function getGateStageProfile(enemyLevel: number): GateStageProfile {
+  const lv = Math.max(1, Math.round(enemyLevel));
+  if (lv <= 2) {
+    return {
+      trooperStartMin: 0,
+      trooperStartMax: 1,
+      multStartMin: 0,
+      multStartMax: 0,
+      statStartMin: 0,
+      statStartMax: 5,
+      chargeMult: 0.78,
+      maxActiveGates: 2,
+      gateWaveCooldown: 7.2,
+      singleGateFiller: true,
+    };
+  }
+  if (lv <= 4) {
+    return {
+      trooperStartMin: -1,
+      trooperStartMax: 0,
+      multStartMin: -1,
+      multStartMax: 0,
+      statStartMin: -5,
+      statStartMax: 0,
+      chargeMult: 0.86,
+      maxActiveGates: 2,
+      gateWaveCooldown: 6.4,
+      singleGateFiller: true,
+    };
+  }
+  if (lv <= 7) {
+    return {
+      trooperStartMin: -2,
+      trooperStartMax: -1,
+      multStartMin: -2,
+      multStartMax: -1,
+      statStartMin: -5,
+      statStartMax: -5,
+      chargeMult: 0.94,
+      maxActiveGates: 3,
+      gateWaveCooldown: 5.5,
+      singleGateFiller: false,
+    };
+  }
+  return {
+    trooperStartMin: lv >= 12 ? -4 : -3,
+    trooperStartMax: -2,
+    multStartMin: -3,
+    multStartMax: -2,
+    statStartMin: -10,
+    statStartMax: -5,
+    chargeMult: 1.0,
+    maxActiveGates: 3,
+    gateWaveCooldown: 4.8,
+    singleGateFiller: false,
+  };
+}
+
 export const GATE_TEMPLATES: Record<GateKind, GateTemplate> = {
   troopers: {
     kind: 'troopers',
-    startMin: -5,
+    startMin: -4,
     startMax: -2,
     step: 1,
     maxValue: 8,
@@ -884,24 +959,25 @@ export function getWaveDensityProfile(
   heatDensityMult = 1
 ): WaveDensityProfile {
   const lv = getEnemyLevel(depth, sector, nodeKind);
-  const baseRunners = (8 + (lv - 1) * 1.85) * heatDensityMult;
+  const baseRunners = (7 + (lv - 1) * 1.8) * heatDensityMult;
   const nodeRunnerMult =
     nodeKind === 'vault_heist' ? 0.72 : nodeKind === 'elite_convoy' ? 1.22 : 1.0;
   const runnersPerWave = Math.min(58, Math.max(5, Math.round(baseRunners * nodeRunnerMult)));
-  const maxActiveEnemies = Math.min(120, Math.round((38 + (lv - 1) * 4.4) * heatDensityMult));
-  const baseInterval = Math.max(1.25, 3.15 - (lv - 1) * 0.11);
+  const maxActiveEnemies = Math.min(120, Math.round((36 + (lv - 1) * 4.4) * heatDensityMult));
+  const baseInterval = Math.max(1.35, 3.45 - (lv - 1) * 0.11);
   const fillerInterval = Number(
     Math.max(
-      1.15,
+      1.2,
       (baseInterval + (nodeKind === 'vault_heist' ? 0.55 : nodeKind === 'elite_convoy' ? -0.2 : 0)) /
         Math.sqrt(heatDensityMult)
     ).toFixed(2)
   );
+  // Keep early runs concentrated in the dedicated Horde lane so enemies don't scatter across power-up lanes
   const dualLaneChance =
-    lv <= 1 ? 0.25 : lv <= 4 ? 0.5 : lv <= 8 ? 0.72 : lv <= 14 ? 0.88 : 0.96;
-  const tripleLaneChance = lv < 8 ? 0 : lv < 14 ? 0.28 : lv < 20 ? 0.45 : 0.62;
+    lv <= 4 ? 0 : lv <= 8 ? 0.22 : lv <= 14 ? 0.45 : 0.65;
+  const tripleLaneChance = lv < 12 ? 0 : lv < 18 ? 0.2 : 0.38;
   const picketChance = 0;
-  const picketCount = lv <= 2 ? 4 : lv <= 6 ? 6 : lv <= 11 ? 8 : lv <= 17 ? 10 : 12;
+  const picketCount = lv <= 4 ? 0 : lv <= 8 ? 3 : lv <= 14 ? 5 : 7;
   const overchargedChance = lv < 4 ? 0 : Math.min(0.38, (lv - 3) * 0.035);
   const extraBruisers = lv < 4 ? 0 : lv < 10 ? 1 : lv < 17 ? 2 : 3;
   const bombBotChance = Math.min(0.55, 0.12 + (lv - 1) * 0.025);
