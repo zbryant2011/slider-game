@@ -74,7 +74,17 @@ import {
   rollGlitchedWildcard,
   rollRarity,
 } from './loot';
-import { SynthwaveRenderer } from './renderer';
+import { CanvasGameRenderer } from './render/canvasRenderer';
+import { PixiGameRenderer } from './render/pixiRenderer';
+import { PerfMonitor } from './render/perfMonitor';
+import type {
+  GameRenderer,
+  PerfTelemetrySnapshot,
+  QualityOverride,
+  QualityTier,
+  RendererMode,
+} from './render/types';
+import { COMBO_VFX_PROFILES, QUALITY_PRESETS } from './config/vfx';
 import type {
   AcidPoolZone,
   BalanceConfig,
@@ -85,6 +95,7 @@ import type {
   CombatNodeKind,
   CombatNodeParams,
   CombatNodeResult,
+  ComboBurst,
   ComboId,
   CrateKind,
   DamageNumber,
@@ -142,8 +153,17 @@ export interface EngineCallbacks {
 
 export class LootLaneEngine {
   private canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
-  private renderer = new SynthwaveRenderer();
+  private renderer: GameRenderer;
+  private rendererMode: RendererMode = 'pixi';
+  private rendererReady = false;
+  private readonly perfMonitor = new PerfMonitor();
+  private comboBursts: ComboBurst[] = [];
+  private bulletFreeStack: number[] = [];
+  private readonly enemyById = new Map<number, Enemy>();
+  private lastDmgPruneClock = 0;
+  private dmgOverflowCursor = 0;
+  private particleOverflowCursor = 0;
+  private heroDmgBuffer = new Map<number, { x: number; y: number; sum: number; lastEmitAt: number }>();
   public audio = new SoundFX();
   private callbacks: EngineCallbacks;
 
@@ -284,22 +304,184 @@ export class LootLaneEngine {
 
   constructor(canvas: HTMLCanvasElement, callbacks: EngineCallbacks) {
     this.canvas = canvas;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('2D Canvas context unavailable');
-    this.ctx = ctx;
     this.callbacks = callbacks;
+    this.rendererMode = this.resolveInitialRendererMode();
+    this.renderer =
+      this.rendererMode === 'canvas' ? new CanvasGameRenderer() : new PixiGameRenderer();
 
     this.initBulletPool();
-    this.handleResize();
     window.addEventListener('resize', this.handleResize);
     this.bindInputs();
+    void this.initActiveRenderer();
+  }
+
+  private resolveInitialRendererMode(): RendererMode {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const q = params.get('renderer');
+      if (q === 'canvas' || q === 'pixi') return q;
+      const saved = localStorage.getItem('lootlane_renderer');
+      if (saved === 'canvas' || saved === 'pixi') return saved;
+    } catch {
+      // Ignore storage / URL restrictions
+    }
+    return 'pixi';
+  }
+
+  private getCurrentDprCap(): number {
+    const preset = QUALITY_PRESETS[this.perfMonitor.getQualityTier()];
+    const isMobile = typeof window !== 'undefined' && window.innerWidth <= 640;
+    return isMobile ? preset.mobileDprCap : preset.desktopDprCap;
+  }
+
+  private async initActiveRenderer(): Promise<void> {
+    this.rendererReady = false;
+    const rect = this.canvas.getBoundingClientRect();
+    const cssW = Math.max(1, Math.round(rect.width || 420));
+    const cssH = Math.max(1, Math.round(rect.height || 760));
+    const dprCap = this.getCurrentDprCap();
+    const targetRenderer = this.renderer;
+    targetRenderer.setQualityTier(this.perfMonitor.getQualityTier());
+    try {
+      await targetRenderer.init(this.canvas, cssW, cssH, dprCap);
+      if (this.renderer === targetRenderer) {
+        this.rendererReady = true;
+      }
+    } catch (err) {
+      console.warn('[LootLaneEngine] Renderer init failed, falling back to Canvas 2D:', err);
+      if (this.renderer === targetRenderer && this.rendererMode !== 'canvas') {
+        await this.setRendererMode('canvas');
+      }
+    }
+  }
+
+  public async setRendererMode(mode: RendererMode): Promise<void> {
+    if (this.rendererMode === mode && this.rendererReady) return;
+    this.rendererReady = false;
+    this.renderer.dispose();
+
+    // Clean <canvas> DOM replacement so WebGL & 2D contexts never collide
+    const oldCanvas = this.canvas;
+    const freshCanvas = document.createElement('canvas');
+    freshCanvas.id = oldCanvas.id;
+    freshCanvas.className = oldCanvas.className;
+    freshCanvas.setAttribute('aria-label', oldCanvas.getAttribute('aria-label') ?? 'Loot Lane Canvas');
+    if (oldCanvas.parentElement) {
+      oldCanvas.parentElement.replaceChild(freshCanvas, oldCanvas);
+    }
+    this.canvas = freshCanvas;
+
+    this.rendererMode = mode;
+    try {
+      localStorage.setItem('lootlane_renderer', mode);
+    } catch {
+      // Ignore storage errors
+    }
+    this.renderer = mode === 'canvas' ? new CanvasGameRenderer() : new PixiGameRenderer();
+    await this.initActiveRenderer();
+  }
+
+  public getRendererMode(): RendererMode {
+    return this.rendererMode;
+  }
+
+  public setQualityOverride(override: QualityOverride): QualityTier {
+    const tier = this.perfMonitor.setQualityOverride(override);
+    this.renderer.setQualityTier(tier);
+    this.handleResize();
+    return tier;
+  }
+
+  public getQualityOverride(): QualityOverride {
+    return this.perfMonitor.getQualityOverride();
+  }
+
+  public simulateContextLoss(): boolean {
+    return this.renderer.simulateContextLoss?.() ?? false;
+  }
+
+  public getPerfTelemetry(): PerfTelemetrySnapshot {
+    const { p95Ms, maxMs } = this.perfMonitor.getP95AndMaxMs();
+    const rStats = this.renderer.getPerfStats();
+    return {
+      fps: this.perfMonitor.getFps(),
+      p95Ms,
+      maxMs,
+      bulletsActive: this.activeBullets.length,
+      bulletsCap: this.bulletPool.length,
+      enemiesCount: this.enemies.length,
+      particlesCount: this.particles.length,
+      dmgNumbersCount: this.dmgNumbers.length,
+      ringsCount: this.rings.length,
+      zapsCount: this.zaps.length,
+      dpr: rStats.effectiveDpr || Math.min(window.devicePixelRatio || 1, this.getCurrentDprCap()),
+      rendererMode: this.rendererMode,
+      qualityTier: this.perfMonitor.getQualityTier(),
+      qualityOverride: this.perfMonitor.getQualityOverride(),
+      activePooledSprites: rStats.activePooledSprites,
+      maxPooledSprites: rStats.maxPooledSprites,
+      estimatedDrawCalls: rStats.estimatedDrawCalls,
+      textureCount: rStats.textureCount,
+    };
+  }
+
+  /** One-click Phase 0/2/3/4 Chaos Stress Preset: Act 3 + 100 troopers + 2x density + Legendary Shock Disc + 4 Lv.3 allies. */
+  public runChaosStress(): void {
+    BALANCE.enemyDensityMult = 2.0;
+    if (this.state !== 'playing') {
+      this.startNewRun();
+    }
+    this.currentSector = 3;
+    this.trooperCount = 100;
+    this.debugSpawnWeapon('ricochet_disc', 'legendary', 'shock');
+    this.wingmen = [
+      { id: 'vanguard_bruiser', level: 3, side: 'left', cooldown: 0, muzzleFlash: 0 },
+      { id: 'breacher_mech', level: 3, side: 'right', cooldown: 0, muzzleFlash: 0 },
+    ];
+    this.drones = [
+      {
+        id: 'tesla_sentinel',
+        level: 3,
+        slotIndex: 0,
+        x: this.playerX - 38,
+        y: PLAYER_Y - 40,
+        cooldown: 0,
+        beamTimer: 0,
+        beamTargetX: this.playerX,
+        beamTargetY: 200,
+        beamColor: '#c084fc',
+      },
+      {
+        id: 'lockon_sniper',
+        level: 3,
+        slotIndex: 1,
+        x: this.playerX + 38,
+        y: PLAYER_Y - 40,
+        cooldown: 0,
+        beamTimer: 0,
+        beamTargetX: this.playerX,
+        beamTargetY: 200,
+        beamColor: '#fde047',
+      },
+    ];
+    // Spawn dense mixed Act 3 enemy pack immediately for instant benchmark load
+    for (let i = 0; i < 6; i++) {
+      this.debugSpawnBiomeEnemy('solar_prism_turret');
+      this.debugSpawnBiomeEnemy('vault_guardian_mech');
+    }
+    this.debugSpawnElementalBarrel('plasma');
+    this.debugSpawnElementalBarrel('corrosive');
+    this.emitHud();
   }
 
   private initBulletPool(): void {
+    const cap = Math.max(BALANCE.maxActiveBullets, 560);
     this.bulletPool = [];
-    for (let i = 0; i < 480; i++) {
+    this.bulletFreeStack = [];
+    for (let i = 0; i < cap; i++) {
       this.bulletPool.push({
         active: false,
+        poolIndex: i,
         source: 'hero',
         archetype: 'pulse_repeater',
         rarity: 'common',
@@ -325,36 +507,85 @@ export class LootLaneEngine {
         hitIds: new Set<number>(),
         legendaryHook: null,
       });
+      this.bulletFreeStack.push(cap - 1 - i);
     }
   }
 
   private acquireBullet(): Bullet | null {
     if (this.activeBullets.length >= BALANCE.maxActiveBullets) return null;
-    for (let i = 0; i < this.bulletPool.length; i++) {
-      const b = this.bulletPool[i];
-      if (!b.active) {
-        b.active = true;
-        b.element = null;
-        b.manufacturer = undefined;
-        b.bounceStacks = 0;
-        b.hitIds.clear();
-        b.homingTargetId = undefined;
-        b.bouncesLeft = 0;
-        b.hasSplit = false;
-        b.chainCount = 0;
-        this.activeBullets.push(b);
-        return b;
+    const idx = this.bulletFreeStack.pop();
+    if (idx === undefined) return null;
+    const b = this.bulletPool[idx];
+    b.active = true;
+    b.element = null;
+    b.manufacturer = undefined;
+    b.bounceStacks = 0;
+    b.hitIds.clear();
+    b.homingTargetId = undefined;
+    b.bouncesLeft = 0;
+    b.hasSplit = false;
+    b.chainCount = 0;
+    this.activeBullets.push(b);
+    return b;
+  }
+
+  private releaseBulletAt(activeIdx: number): void {
+    const b = this.activeBullets[activeIdx];
+    if (b.active) {
+      b.active = false;
+      if (b.poolIndex !== undefined) {
+        this.bulletFreeStack.push(b.poolIndex);
       }
     }
-    return null;
+    const last = this.activeBullets.length - 1;
+    if (activeIdx !== last) {
+      this.activeBullets[activeIdx] = this.activeBullets[last];
+    }
+    this.activeBullets.pop();
+  }
+
+  private compactInPlace<T>(arr: T[], keep: (item: T) => boolean): void {
+    let write = 0;
+    for (let i = 0; i < arr.length; i++) {
+      const item = arr[i];
+      if (keep(item)) {
+        arr[write++] = item;
+      }
+    }
+    arr.length = write;
+  }
+
+  private pickOtherElement(exclude: ElementId | null): ElementId {
+    const start = Math.floor(Math.random() * ELEMENT_IDS.length);
+    for (let i = 0; i < ELEMENT_IDS.length; i++) {
+      const el = ELEMENT_IDS[(start + i) % ELEMENT_IDS.length];
+      if (el !== exclude) return el;
+    }
+    return ELEMENT_IDS[0];
+  }
+
+  private pushComboBurst(comboId: ComboId, x: number, y: number, radius: number): void {
+    const prof = COMBO_VFX_PROFILES[comboId];
+    const maxLife = prof?.duration ?? 0.38;
+    if (this.comboBursts.length >= 12) {
+      this.comboBursts[0] = this.comboBursts[this.comboBursts.length - 1];
+      this.comboBursts.pop();
+    }
+    this.comboBursts.push({ comboId, x, y, radius, life: maxLife, maxLife });
   }
 
   public startLoop(): void {
     if (this.rafId) return;
     this.lastTs = performance.now();
     const tick = (now: number) => {
-      const dt = Math.min((now - this.lastTs) / 1000, 0.05);
+      const rawDtMs = now - this.lastTs;
+      const dt = Math.min(rawDtMs / 1000, 0.05);
       this.lastTs = now;
+      if (this.perfMonitor.recordFrame(rawDtMs, this.state === 'playing')) {
+        const tier = this.perfMonitor.getQualityTier();
+        this.renderer.setQualityTier(tier);
+        this.handleResize();
+      }
       try {
         this.update(dt);
         this.renderFrame();
@@ -494,6 +725,13 @@ export class LootLaneEngine {
     this.phaseLabel = `${actBadge} D${this.currentDepth} · ${actInfo.config.name.toUpperCase()} · LV.${this.getCurrentEnemyLevel()}`;
     this.bannerTimer = 0;
     this.trooperDmgBuffer.clear();
+    this.heroDmgBuffer.clear();
+    this.comboBursts = [];
+    this.bulletFreeStack.length = 0;
+    for (let i = this.bulletPool.length - 1; i >= 0; i--) {
+      this.bulletPool[i].active = false;
+      this.bulletFreeStack.push(i);
+    }
 
     for (const b of this.bulletPool) b.active = false;
     this.activeBullets = [];
@@ -1030,9 +1268,9 @@ export class LootLaneEngine {
 
   private handleResize = (): void => {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.canvas.width = Math.max(1, Math.round(rect.width * dpr));
-    this.canvas.height = Math.max(1, Math.round(rect.height * dpr));
+    const cssW = Math.max(1, Math.round(rect.width || 420));
+    const cssH = Math.max(1, Math.round(rect.height || 760));
+    this.renderer.resize(cssW, cssH, this.getCurrentDprCap());
   };
 
   private bindInputs(): void {
@@ -1918,7 +2156,7 @@ export class LootLaneEngine {
       b.volatileSplash = isVolatile || undefined;
     }
 
-    this.audio.playShot(this.weapon.archetype);
+    this.audio.playShot(this.weapon.archetype, this.weapon.element);
   }
 
   private updateTrooperShooting(dt: number): void {
@@ -2419,6 +2657,11 @@ export class LootLaneEngine {
 
   private updateBullets(dt: number): void {
     let triggerMiniBossDraft = false;
+    this.enemyById.clear();
+    for (let k = 0; k < this.enemies.length; k++) {
+      const en = this.enemies[k];
+      if (!en.dead && en.hp > 0) this.enemyById.set(en.id, en);
+    }
 
     for (let i = this.activeBullets.length - 1; i >= 0; i--) {
       const b = this.activeBullets[i];
@@ -2429,7 +2672,7 @@ export class LootLaneEngine {
 
       // Optional homing steering (Legendary Hydra Gyro mini-rockets)
       if (b.homingTargetId !== undefined) {
-        const target = this.enemies.find((e) => e.id === b.homingTargetId && !e.dead && e.hp > 0);
+        const target = this.enemyById.get(b.homingTargetId);
         if (target) {
           const desiredAngle = Math.atan2(target.x - b.x, -(target.y - b.y));
           const speed = Math.hypot(b.vx, b.vy);
@@ -2485,8 +2728,7 @@ export class LootLaneEngine {
       }
 
       if (b.life <= 0 || b.y < -40 || b.x < ROAD_LEFT - 24 || b.x > ROAD_RIGHT + 24) {
-        b.active = false;
-        this.activeBullets.splice(i, 1);
+        this.releaseBulletAt(i);
         continue;
       }
 
@@ -2530,8 +2772,7 @@ export class LootLaneEngine {
         }
       }
       if (consumed) {
-        b.active = false;
-        this.activeBullets.splice(i, 1);
+        this.releaseBulletAt(i);
         continue;
       }
 
@@ -2551,8 +2792,7 @@ export class LootLaneEngine {
         }
       }
       if (consumed) {
-        b.active = false;
-        this.activeBullets.splice(i, 1);
+        this.releaseBulletAt(i);
         continue;
       }
 
@@ -2594,8 +2834,7 @@ export class LootLaneEngine {
         }
       }
       if (consumed) {
-        b.active = false;
-        this.activeBullets.splice(i, 1);
+        this.releaseBulletAt(i);
         continue;
       }
 
@@ -2640,8 +2879,7 @@ export class LootLaneEngine {
         }
       }
       if (consumed) {
-        b.active = false;
-        this.activeBullets.splice(i, 1);
+        this.releaseBulletAt(i);
         continue;
       }
 
@@ -2780,8 +3018,7 @@ export class LootLaneEngine {
         }
       }
       if (consumed) {
-        b.active = false;
-        this.activeBullets.splice(i, 1);
+        this.releaseBulletAt(i);
         continue;
       }
 
@@ -2837,8 +3074,7 @@ export class LootLaneEngine {
             const triggerPrismatic =
               this.hasRelic('prismatic_core') && hasExistingStatus && Math.random() < 0.35;
             if (triggerChromatic || triggerPrismatic) {
-              const alts = ELEMENT_IDS.filter((el) => el !== b.element);
-              const bonusEl = alts[Math.floor(Math.random() * alts.length)];
+              const bonusEl = this.pickOtherElement(b.element);
               if (
                 this.applyElementalStatus(
                   e,
@@ -2864,15 +3100,15 @@ export class LootLaneEngine {
             this.weapon.element
           ) {
             const splashEl = this.weapon.element;
-            const nearby = this.enemies
-              .filter(
-                (o) =>
-                  !o.dead &&
-                  o.hp > 0 &&
-                  o.id !== e.id &&
-                  Math.hypot(o.x - e.x, o.y - e.y) <= 120
-              )
-              .slice(0, 2);
+            const nearby: Enemy[] = [];
+            for (let oi = 0; oi < this.enemies.length && nearby.length < 2; oi++) {
+              const o = this.enemies[oi];
+              if (!o.dead && o.hp > 0 && o.id !== e.id) {
+                const dx = o.x - e.x;
+                const dy = o.y - e.y;
+                if (dx * dx + dy * dy <= 14400) nearby.push(o);
+              }
+            }
             for (const o of nearby) {
               this.pushZap({
                 x1: e.x,
@@ -2963,16 +3199,29 @@ export class LootLaneEngine {
       }
 
       if (consumed) {
-        b.active = false;
-        this.activeBullets.splice(i, 1);
+        this.releaseBulletAt(i);
       }
     }
 
     // Safe single-pass sweeps
-    this.enemies = this.enemies.filter((e) => !e.dead);
-    this.crates = this.crates.filter((c) => !c.broken);
-    this.barrels = this.barrels.filter((bar) => !bar.detonated);
-    this.barriers = this.barriers.filter((bar) => !bar.broken);
+    this.compactInPlace(this.enemies, (e) => {
+      if (e.dead) {
+        this.trooperDmgBuffer.delete(e.id);
+        this.heroDmgBuffer.delete(e.id);
+        return false;
+      }
+      return true;
+    });
+    this.compactInPlace(this.crates, (c) => {
+      if (c.broken) {
+        this.trooperDmgBuffer.delete(c.id);
+        this.heroDmgBuffer.delete(c.id);
+        return false;
+      }
+      return true;
+    });
+    this.compactInPlace(this.barrels, (bar) => !bar.detonated);
+    this.compactInPlace(this.barriers, (bar) => !bar.broken);
 
     if (triggerMiniBossDraft && this.state === 'playing') {
       this.openSynthTerminalDraft('MINI-BOSS DEFEATED // SYNTH-TERMINAL', 'elite');
@@ -3479,6 +3728,7 @@ export class LootLaneEngine {
         this.stats.combosByType[matchedCombo] += 1;
         this.triggerComboReactiveHooks(true);
         this.audio.playComboStinger(matchedCombo);
+        this.pushComboBurst(matchedCombo, target.x, target.y, Math.round(COMBO_VFX_PROFILES[matchedCombo].ringRadius * this.getComboRadiusMult()));
 
         const refDmg = this.getExpectedComboRefDmg(hitDmg);
         const comboMult = this.getComboBurstMult();
@@ -3848,6 +4098,7 @@ export class LootLaneEngine {
         this.stats.combosByType[matchedCombo] += 1;
         this.triggerComboReactiveHooks(true);
         this.audio.playComboStinger(matchedCombo);
+        this.pushComboBurst(matchedCombo, boss.x, boss.y, Math.round(COMBO_VFX_PROFILES[matchedCombo].ringRadius * this.getComboRadiusMult()));
 
         const refDmg = this.getExpectedComboRefDmg(hitDmg);
         const comboScale = this.getComboBurstMult() * COMBO_BOSS_HULL_SCALE;
@@ -8402,7 +8653,23 @@ export class LootLaneEngine {
     source: BulletSource,
     overrideColor?: string
   ): void {
-    // Always display Hero hits and Crits/Overcrits immediately; optionally aggregate Trooper Pack hits (P1-4)
+    // Phase 3: Optional rapid non-crit Hero multi-pellet aggregation (55ms window; crits/overcrits stay immediate)
+    if (BALANCE.aggregateRapidHits && source === 'hero' && critTier === 0) {
+      const nowMs = this.clock * 1000;
+      const entry = this.heroDmgBuffer.get(targetId);
+      if (entry && nowMs - entry.lastEmitAt < 55) {
+        entry.sum += amount;
+        entry.x = x;
+        entry.y = y;
+        return;
+      }
+      const total = entry ? entry.sum + amount : amount;
+      this.heroDmgBuffer.set(targetId, { x, y, sum: 0, lastEmitAt: nowMs });
+      this.spawnDamageNumber(x, y, total, 0, overrideColor);
+      return;
+    }
+
+    // Optionally aggregate Trooper Pack non-crit hits (P1-4)
     if (
       BALANCE.aggregateTrooperDamageNumbers &&
       (source === 'trooper' || source === 'veteran') &&
@@ -8433,7 +8700,12 @@ export class LootLaneEngine {
     overrideColor?: string,
     scaleMult = 1
   ): void {
-    if (this.dmgNumbers.length > 84) this.dmgNumbers.shift();
+    if (this.dmgNumbers.length > 84) {
+      const slot = this.dmgOverflowCursor % this.dmgNumbers.length;
+      this.dmgOverflowCursor++;
+      this.dmgNumbers[slot] = this.dmgNumbers[this.dmgNumbers.length - 1];
+      this.dmgNumbers.pop();
+    }
 
     const color =
       overrideColor ??
@@ -8487,7 +8759,12 @@ export class LootLaneEngine {
 
   private spawnSparks(x: number, y: number, color: string, count: number): void {
     for (let i = 0; i < count; i++) {
-      if (this.particles.length > 220) this.particles.shift();
+      if (this.particles.length > 220) {
+        const slot = this.particleOverflowCursor % this.particles.length;
+        this.particleOverflowCursor++;
+        this.particles[slot] = this.particles[this.particles.length - 1];
+        this.particles.pop();
+      }
       const angle = Math.random() * Math.PI * 2;
       const speed = 55 + Math.random() * 185;
       const life = 0.18 + Math.random() * 0.25;
@@ -8512,7 +8789,10 @@ export class LootLaneEngine {
       d.y += d.vy * dt;
       d.vy += 175 * dt;
       d.life -= dt;
-      if (d.life <= 0) this.dmgNumbers.splice(i, 1);
+      if (d.life <= 0) {
+        this.dmgNumbers[i] = this.dmgNumbers[this.dmgNumbers.length - 1];
+        this.dmgNumbers.pop();
+      }
     }
 
     for (let i = this.particles.length - 1; i >= 0; i--) {
@@ -8521,7 +8801,10 @@ export class LootLaneEngine {
       p.y += p.vy * dt;
       p.vy += p.gravity * dt;
       p.life -= dt;
-      if (p.life <= 0) this.particles.splice(i, 1);
+      if (p.life <= 0) {
+        this.particles[i] = this.particles[this.particles.length - 1];
+        this.particles.pop();
+      }
     }
 
     for (let i = this.rings.length - 1; i >= 0; i--) {
@@ -8529,12 +8812,38 @@ export class LootLaneEngine {
       r.life -= dt;
       const t = 1 - Math.max(0, r.life / r.maxLife);
       r.radius = r.maxRadius * t;
-      if (r.life <= 0) this.rings.splice(i, 1);
+      if (r.life <= 0) {
+        this.rings[i] = this.rings[this.rings.length - 1];
+        this.rings.pop();
+      }
     }
 
     for (let i = this.zaps.length - 1; i >= 0; i--) {
       this.zaps[i].life -= dt;
-      if (this.zaps[i].life <= 0) this.zaps.splice(i, 1);
+      if (this.zaps[i].life <= 0) {
+        this.zaps[i] = this.zaps[this.zaps.length - 1];
+        this.zaps.pop();
+      }
+    }
+
+    for (let i = this.comboBursts.length - 1; i >= 0; i--) {
+      this.comboBursts[i].life -= dt;
+      if (this.comboBursts[i].life <= 0) {
+        this.comboBursts[i] = this.comboBursts[this.comboBursts.length - 1];
+        this.comboBursts.pop();
+      }
+    }
+
+    // Periodic 1s prune of stale damage aggregation entries (> 2000ms)
+    if (this.clock - this.lastDmgPruneClock >= 1.0) {
+      this.lastDmgPruneClock = this.clock;
+      const cutoff = this.clock * 1000 - 2000;
+      for (const [id, entry] of this.trooperDmgBuffer) {
+        if (entry.lastEmitAt < cutoff) this.trooperDmgBuffer.delete(id);
+      }
+      for (const [id, entry] of this.heroDmgBuffer) {
+        if (entry.lastEmitAt < cutoff) this.heroDmgBuffer.delete(id);
+      }
     }
   }
 
@@ -8603,6 +8912,7 @@ export class LootLaneEngine {
       particles: this.particles,
       rings: this.rings,
       zaps: this.zaps,
+      comboBursts: this.comboBursts,
       bannerText: this.bannerText,
       bannerSubtext: this.bannerSubtext,
       bannerColor: this.bannerColor,
@@ -8619,6 +8929,6 @@ export class LootLaneEngine {
       dysonSweepMax: 0.72,
     };
 
-    this.renderer.render(this.ctx, this.canvas.width, this.canvas.height, renderState);
+    if (this.rendererReady) this.renderer.render(renderState);
   }
 }
