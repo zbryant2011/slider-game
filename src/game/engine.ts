@@ -37,6 +37,7 @@ import {
   getEnemyTier,
   getExpectedDepthDps,
   getSectorBossHpForSector,
+  getGateStageProfile,
   getWaveDensityProfile,
   OVERCLOCK_CONFIG,
   SECTOR_BOSS_CONFIG,
@@ -245,6 +246,7 @@ export class LootLaneEngine {
   private timelineIndex = 0;
   private fillerCooldown = 3.5;
   private armoredCrateCooldown = 10.0;
+  private gateWaveCooldown = 0;
   private activeHordeLane: LaneIndex = 2;
   private laneWaveCounter = 0;
   private phaseLabel = 'BEAT 1 · NEON ON-RAMP';
@@ -720,6 +722,7 @@ export class LootLaneEngine {
     this.timelineIndex = 0;
     this.fillerCooldown = Math.max(1.05, startDensity.fillerInterval * 0.65);
     this.armoredCrateCooldown = 12.0;
+    this.gateWaveCooldown = 0;
     this.biomeHazardCooldown = 4.6 / this.getHeatEffects().hazardRateMult;
     this.mirrorDeflectToastCooldown = 0;
     this.aegisShieldBreachTimer = 0;
@@ -2780,10 +2783,9 @@ export class LootLaneEngine {
         continue;
       }
 
-      // 2. Flip-Gates
+      // 2. Flip-Gates (energy fields charge on pass-through so enemies behind gates are never shielded from gunfire)
       for (const g of this.gates) {
         if (g.consumed || g.lockedOut || b.hitIds.has(g.id)) continue;
-        // Let bullets pass cleanly through fully Overclocked gates so players pivot DPS elsewhere
         if (g.overclocked && (BALANCE.gateClaimMode === 'on_pass' || g.value >= g.maxValue)) {
           continue;
         }
@@ -2791,13 +2793,8 @@ export class LootLaneEngine {
           b.hitIds.add(g.id);
           this.damageGate(g, b.damage * b.gateFlipMult);
           this.spawnSparks(b.x, b.y, g.overclocked ? '#ff2bd6' : g.value >= 0 ? '#22c55e' : '#ff2e63', 2);
-          consumed = true;
           break;
         }
-      }
-      if (consumed) {
-        this.releaseBulletAt(i);
-        continue;
       }
 
       // 3. Explosive Barrels
@@ -7758,13 +7755,49 @@ export class LootLaneEngine {
     };
   }
 
+  private hasActiveStructureInLane(lane: LaneIndex): boolean {
+    const cx = getLaneCenter(lane);
+    for (const g of this.gates) {
+      if (!g.consumed && !g.lockedOut && g.lane === lane && g.y < PLAYER_Y - 16) return true;
+    }
+    for (const c of this.crates) {
+      if (!c.broken && Math.abs(c.x - cx) < LANE_W * 0.45 && c.y < PLAYER_Y - 16) return true;
+    }
+    for (const b of this.barriers) {
+      if (!b.broken && Math.abs(b.x - cx) < LANE_W * 0.45 && b.y < PLAYER_Y - 16) return true;
+    }
+    return false;
+  }
+
+  private hasUpperHighwayGate(yThreshold = 310): boolean {
+    for (const g of this.gates) {
+      if (!g.consumed && !g.lockedOut && g.y < yThreshold) return true;
+    }
+    return false;
+  }
+
+  private getActiveGateCount(): number {
+    let count = 0;
+    for (const g of this.gates) {
+      if (!g.consumed && !g.lockedOut) count += 1;
+    }
+    return count;
+  }
+
   private advanceLaneRotation(): void {
     this.laneWaveCounter += 1;
-    // Hold the Horde lane steady for 3 waves so lane-reading feels clear, then rotate cleanly
-    if (this.laneWaveCounter % 3 === 0) {
+    // Hold the Horde lane steady for 5 waves and only rotate into a lane that has no active gates/crates
+    if (this.laneWaveCounter >= 5) {
       const rotation: LaneIndex[] = [2, 0, 1];
-      const nextIdx = (rotation.indexOf(this.activeHordeLane) + 1) % rotation.length;
-      this.activeHordeLane = rotation[nextIdx];
+      const curIdx = rotation.indexOf(this.activeHordeLane);
+      for (let step = 1; step < rotation.length; step++) {
+        const candidate = rotation[(curIdx + step) % rotation.length];
+        if (!this.hasActiveStructureInLane(candidate)) {
+          this.activeHordeLane = candidate;
+          this.laneWaveCounter = 0;
+          break;
+        }
+      }
     }
   }
 
@@ -7850,6 +7883,9 @@ export class LootLaneEngine {
     if (this.armoredCrateCooldown > 0) {
       this.armoredCrateCooldown = Math.max(0, this.armoredCrateCooldown - dt);
     }
+    if (this.gateWaveCooldown > 0) {
+      this.gateWaveCooldown = Math.max(0, this.gateWaveCooldown - dt);
+    }
     if (
       this.fillerCooldown <= 0 &&
       this.enemies.length < activeCap &&
@@ -7889,24 +7925,30 @@ export class LootLaneEngine {
         this.spawnShieldBarrier(Math.random() < 0.5 ? powerAX : powerBX, -30, scale);
       }
 
+      const gateStage = getGateStageProfile(enemyLevel);
+      const allowFillerGates = this.gateWaveCooldown <= 0 && !this.hasUpperHighwayGate(320);
+
       if (isVault) {
         // Unique Vault Heist Gold-Rush wave: pre-flipped Gold Overclock Gate + Vault Guardian escort + rare high-tier crate!
-        this.spawnFlipGate(powerLaneA, Math.random() < 0.45 ? 'troopers' : this.pickStatGateKind(), null, false);
-        if (this.armoredCrateCooldown <= 0) {
-          const rarity = rollRarity(
-            {
-              depth: this.currentDepth,
-              sector: this.currentSector,
-              source: 'vault',
-              lootLuck: this.getTotalLootLuck(),
-            },
-            this.lootGuard
-          );
-          this.spawnShieldBarrier(powerBX, -30, scale * 0.85);
-          this.spawnCrate(powerLaneB, 'armored', rarity, scale, null, -104);
-          this.armoredCrateCooldown = 14.0;
-        } else {
-          this.spawnFlipGate(powerLaneB, this.pickStatGateKind(), null, false);
+        if (allowFillerGates) {
+          this.spawnFlipGate(powerLaneA, Math.random() < 0.45 ? 'troopers' : this.pickStatGateKind(), null, false);
+          if (this.armoredCrateCooldown <= 0) {
+            const rarity = rollRarity(
+              {
+                depth: this.currentDepth,
+                sector: this.currentSector,
+                source: 'vault',
+                lootLuck: this.getTotalLootLuck(),
+              },
+              this.lootGuard
+            );
+            this.spawnShieldBarrier(powerBX, -30, scale * 0.85);
+            this.spawnCrate(powerLaneB, 'armored', rarity, scale, null, -104);
+            this.armoredCrateCooldown = 14.0;
+          } else if (!gateStage.singleGateFiller) {
+            this.spawnFlipGate(powerLaneB, this.pickStatGateKind(), null, false);
+          }
+          this.gateWaveCooldown = gateStage.gateWaveCooldown;
         }
         if (this.countEnemiesByKind('vault_guardian_mech') < 2) {
           this.spawnEnemy('vault_guardian_mech', hordeX, -58, enemyLevel);
@@ -7921,9 +7963,17 @@ export class LootLaneEngine {
           0
         );
       } else if (roll < 0.62) {
-        // Classic 3-lane triage: Trooper Gate + Stat Gate vs Marching Horde Column!
-        this.spawnFlipGate(powerLaneA, 'troopers', null, true);
-        this.spawnFlipGate(powerLaneB, this.pickStatGateKind(), null, true);
+        // Classic 3-lane triage: paced Upgrade Gate(s) vs Marching Horde Column!
+        if (allowFillerGates) {
+          if (gateStage.singleGateFiller) {
+            const chosenLane = Math.random() < 0.5 ? powerLaneA : powerLaneB;
+            this.spawnFlipGate(chosenLane, Math.random() < 0.55 ? 'troopers' : this.pickStatGateKind(), null, true);
+          } else {
+            this.spawnFlipGate(powerLaneA, 'troopers', null, true);
+            this.spawnFlipGate(powerLaneB, this.pickStatGateKind(), null, true);
+          }
+          this.gateWaveCooldown = gateStage.gateWaveCooldown;
+        }
         this.spawnHordeColumn(
           hordeX,
           mainCount,
@@ -7949,7 +7999,7 @@ export class LootLaneEngine {
           this.spawnHordeColumn(tertiaryX, tertiaryCount, enemyLevel, false, false, density.overchargedChance);
         }
       } else if (roll < 0.78 && this.armoredCrateCooldown <= 0) {
-        // Weapon Crate + Flip-Gate vs Marching Horde + Explosive Barrel! (paced by cooldown)
+        // Weapon Crate + optional Flip-Gate vs Marching Horde + Explosive Barrel! (paced by cooldown)
         const rarity = rollRarity(
           {
             depth: this.currentDepth,
@@ -7959,7 +8009,10 @@ export class LootLaneEngine {
           },
           this.lootGuard
         );
-        this.spawnFlipGate(powerLaneA, Math.random() < 0.55 ? 'troopers' : this.pickStatGateKind(), null, true);
+        if (allowFillerGates) {
+          this.spawnFlipGate(powerLaneA, Math.random() < 0.55 ? 'troopers' : this.pickStatGateKind(), null, true);
+          this.gateWaveCooldown = gateStage.gateWaveCooldown;
+        }
         this.spawnCrate(powerLaneB, 'armored', rarity, scale, null, -58);
         this.armoredCrateCooldown = 16.0;
         this.spawnHordeColumn(
@@ -7981,9 +8034,17 @@ export class LootLaneEngine {
           this.spawnBarrel(hordeX, -42, scale);
         }
       } else {
-        // Heavy Bruiser Horde vs Dual Stat/Trooper Power-Up Lanes
-        this.spawnFlipGate(powerLaneA, 'troopers', null, true);
-        this.spawnFlipGate(powerLaneB, 'damage', null, true);
+        // Heavy Bruiser Horde vs paced Power-Up Lane(s)
+        if (allowFillerGates) {
+          if (gateStage.singleGateFiller) {
+            const chosenLane = Math.random() < 0.5 ? powerLaneA : powerLaneB;
+            this.spawnFlipGate(chosenLane, Math.random() < 0.5 ? 'troopers' : 'damage', null, true);
+          } else {
+            this.spawnFlipGate(powerLaneA, 'troopers', null, true);
+            this.spawnFlipGate(powerLaneB, 'damage', null, true);
+          }
+          this.gateWaveCooldown = gateStage.gateWaveCooldown;
+        }
         this.spawnHordeColumn(
           hordeX,
           Math.max(5, mainCount - 1),
@@ -8060,6 +8121,10 @@ export class LootLaneEngine {
     const oc = density.overchargedChance;
     this.advanceLaneRotation();
     const { powerLaneA, powerLaneB, hordeX, powerAX, powerBX } = this.getThreeLaneSetup();
+    const gateStage = getGateStageProfile(enemyLevel);
+    if (ev.type !== 'sector_boss') {
+      this.gateWaveCooldown = Math.max(this.gateWaveCooldown, gateStage.gateWaveCooldown);
+    }
 
     switch (ev.type) {
       case 'opening_gate_crate': {
@@ -8248,7 +8313,21 @@ export class LootLaneEngine {
   ): void {
     const h = 60;
     const spawnY = -h - 14;
-    if (!this.isLaneClearForStructure(lane, spawnY, 180)) return;
+    const enemyLevel = this.getCurrentEnemyLevel();
+    const stageProfile = getGateStageProfile(enemyLevel);
+    // Cap total active gates on screen and require generous vertical clearance before adding another in the same lane
+    if (this.getActiveGateCount() >= stageProfile.maxActiveGates) return;
+    if (!this.isLaneClearForStructure(lane, spawnY, 340)) return;
+    // Never create a 3-lane wall of gates: keep at least one lane free of Flip-Gates at all times
+    const occupiedGateLanes = new Set<LaneIndex>();
+    for (const g of this.gates) {
+      if (!g.consumed && !g.lockedOut && g.y < PLAYER_Y - 12) {
+        occupiedGateLanes.add(g.lane);
+      }
+    }
+    occupiedGateLanes.add(lane);
+    if (occupiedGateLanes.size >= 3) return;
+
     let resolvedKind: GateKind = kind;
     if (resolvedKind === 'troopers' && this.trooperCount >= BALANCE.trooperHardCap) {
       resolvedKind = this.pickStatGateKind();
@@ -8262,19 +8341,29 @@ export class LootLaneEngine {
     const w = LANE_W - 8;
     const penaltySteps =
       heat.gateStartPenalty + (this.hasAugment('corrupted_gate_protocol') ? 1 : 0);
-    const effMin = tmpl.startMin - penaltySteps * tmpl.step;
+
+    let stageMin = stageProfile.statStartMin;
+    let stageMax = stageProfile.statStartMax;
+    if (resolvedKind === 'troopers') {
+      stageMin = stageProfile.trooperStartMin;
+      stageMax = stageProfile.trooperStartMax;
+    } else if (resolvedKind === 'troopers_mult') {
+      stageMin = stageProfile.multStartMin;
+      stageMax = stageProfile.multStartMax;
+    }
+    const effMin = Math.min(tmpl.startMin, stageMin) - penaltySteps * tmpl.step;
 
     const isVaultGoldGate = this.currentNodeKind === 'vault_heist';
     let startVal = tmpl.step;
     if (startNegative && !isVaultGoldGate) {
-      const stepsRange = Math.max(1, Math.round((tmpl.startMax - tmpl.startMin) / tmpl.step));
-      startVal = tmpl.startMin + Math.floor(Math.random() * (stepsRange + 1)) * tmpl.step;
+      const stepsRange = Math.max(0, Math.round((stageMax - stageMin) / tmpl.step));
+      startVal = stageMin + Math.floor(Math.random() * (stepsRange + 1)) * tmpl.step;
       startVal -= penaltySteps * tmpl.step;
     } else if (isVaultGoldGate) {
       startVal = Math.min(tmpl.maxValue, tmpl.step * 2);
     }
 
-    const chargeNeeded = Math.max(26, Math.round(teamDps * tmpl.dpsChargeSeconds));
+    const chargeNeeded = Math.max(22, Math.round(teamDps * tmpl.dpsChargeSeconds * stageProfile.chargeMult));
     const overclockEligible = isVaultGoldGate ? true : Math.random() < OVERCLOCK_CONFIG.gateChance;
     const overclockNeeded = Math.max(
       40,
@@ -8483,7 +8572,7 @@ export class LootLaneEngine {
     picketCount: number,
     overchargedChance = 0
   ): void {
-    if (BALANCE.powerLanePicketChance <= 0) return;
+    if (BALANCE.powerLanePicketChance <= 0 || picketCount <= 0 || level <= 4) return;
     const cx = getLaneCenter(lane);
     const count = Math.max(1, Math.round(picketCount * BALANCE.enemyDensityMult));
     const cols = Math.min(3, count);
