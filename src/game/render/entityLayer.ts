@@ -10,9 +10,11 @@ import type {
   RenderState,
   WingmanId,
 } from '../types';
-import { PLAYER_Y, ROAD_CENTER, ROAD_LEFT, ROAD_W, WORLD_H } from '../config/balance';
+import { PLAYER_Y, ROAD_CENTER, ROAD_LEFT, ROAD_RIGHT, ROAD_W, WORLD_H } from '../config/balance';
 import { ELEMENT_META } from '../config/elements';
-import { RARITY_TABLE } from '../config/weapons';
+import { MANUFACTURER_TABLE, RARITY_TABLE } from '../config/weapons';
+import { GLITCH_QUIRKS } from '../config/glitch';
+import { isAutoScrapWeapon } from '../loot';
 import {
   ELEMENT_VFX_PROFILES,
   parseCssHex,
@@ -72,6 +74,13 @@ const BOSS_PART_SPRITE_MAP: Record<BossPartKind, string> = {
   sovereign_core: 'part_helios_core',
 };
 
+const DROP_ELEMENT_SHORT: Record<ElementId, string> = {
+  cryo: 'CRYO',
+  shock: 'SHK',
+  plasma: 'PLS',
+  corrosive: 'CORR',
+};
+
 function formatGateLabel(gate: FlipGate): string {
   const v = Math.round(gate.value);
   const sign = v >= 0 ? '+' : '';
@@ -79,7 +88,9 @@ function formatGateLabel(gate: FlipGate): string {
     case 'troopers':
       return `${sign}${v} SQD`;
     case 'troopers_mult':
-      return `×${Math.max(1, v)} SQD`;
+      if (v <= 0) return `${v} SQD`;
+      if (v === 1) return '+2 SQD';
+      return '×2 SQD';
     case 'fire_rate':
       return `${sign}${v}% ROF`;
     case 'damage':
@@ -101,6 +112,7 @@ export class EntityLayer {
   public readonly enemyStatusAddLayer = new Container();
   public readonly bossLayer = new Container();
   public readonly squadLayer = new Container();
+  public readonly dropCardLayer = new Container();
 
   private readonly groundNormPool: SpritePool;
   private readonly groundAddPool: SpritePool;
@@ -121,6 +133,10 @@ export class EntityLayer {
 
   private readonly squadNormPool: SpritePool;
   private readonly squadAddPool: SpritePool;
+
+  private readonly dropCardBgPool: SpritePool;
+  private readonly dropCardMonoPool: BitmapTextPool;
+  private readonly dropCardDispPool: BitmapTextPool;
 
   private readonly defenseLine: Sprite;
   private readonly sliderTrack: Sprite;
@@ -237,6 +253,15 @@ export class EntityLayer {
     this.sliderThumb.tint = 0x22d3ee;
     this.sliderThumb.alpha = 0.55;
     sAdd.addChild(this.sliderThumb);
+
+    // Layer 14b: Floating Loot Drop Cards & Crate Previews (above bullets, below damage numbers)
+    const dcBg = new Container();
+    const dcMono = new Container();
+    const dcDisp = new Container();
+    this.dropCardLayer.addChild(dcBg, dcMono, dcDisp);
+    this.dropCardBgPool = new SpritePool(dcBg, 96, Texture.WHITE, 'normal');
+    this.dropCardMonoPool = new BitmapTextPool(dcMono, 72, FONT_MONO, 10);
+    this.dropCardDispPool = new BitmapTextPool(dcDisp, 28, FONT_DISPLAY, 11);
   }
 
   public refreshTextures(): void {
@@ -264,7 +289,10 @@ export class EntityLayer {
       this.bossAddPool.activeCount +
       this.bossTextPool.activeCount +
       this.squadNormPool.activeCount +
-      this.squadAddPool.activeCount
+      this.squadAddPool.activeCount +
+      this.dropCardBgPool.activeCount +
+      this.dropCardMonoPool.activeCount +
+      this.dropCardDispPool.activeCount
     );
   }
 
@@ -285,7 +313,10 @@ export class EntityLayer {
       this.bossAddPool.capacity +
       this.bossTextPool.capacity +
       this.squadNormPool.capacity +
-      this.squadAddPool.capacity
+      this.squadAddPool.capacity +
+      this.dropCardBgPool.capacity +
+      this.dropCardMonoPool.capacity +
+      this.dropCardDispPool.capacity
     );
   }
 
@@ -306,6 +337,9 @@ export class EntityLayer {
     this.bossTextPool.beginFrame();
     this.squadNormPool.beginFrame();
     this.squadAddPool.beginFrame();
+    this.dropCardBgPool.beginFrame();
+    this.dropCardMonoPool.beginFrame();
+    this.dropCardDispPool.beginFrame();
 
     const preset = QUALITY_PRESETS[this.qualityTier];
 
@@ -331,6 +365,9 @@ export class EntityLayer {
     this.bossTextPool.endFrame();
     this.squadNormPool.endFrame();
     this.squadAddPool.endFrame();
+    this.dropCardBgPool.endFrame();
+    this.dropCardMonoPool.endFrame();
+    this.dropCardDispPool.endFrame();
   }
 
   private renderGroundFx(state: RenderState): void {
@@ -446,31 +483,33 @@ export class EntityLayer {
       }
     }
 
-    // 2. Flip-Gates
+    // 2. Flip-Gates (g.x, g.y is the top-left corner of the lane rect; center is cx, cy)
     const gatePylonTex = this.assets.get('flip_gate_pylon');
     for (let i = 0; i < state.gates.length; i++) {
       const g = state.gates[i];
       if (g.consumed || g.lockedOut) continue;
-      const isPos = g.value > 0 || g.kind === 'troopers_mult';
+      const cx = g.x + g.w * 0.5;
+      const cy = g.y + g.h * 0.5;
+      const isPos = g.value > 0;
       const panelHex = g.overclocked ? 0xfbbf24 : isPos ? 0x22c55e : 0xff2b55;
 
-      // Translucent tinted energy panel
+      // Translucent tinted energy panel centered cleanly in its lane
       const panel = this.propNormPool.next(Texture.WHITE);
       if (panel) {
         panel.anchor.set(0.5);
-        panel.position.set(g.x, g.y);
+        panel.position.set(cx, cy);
         panel.width = g.w - 8;
         panel.height = g.h;
         panel.tint = g.hitFlash > 0 ? 0xffffff : panelHex;
         panel.alpha = g.hitFlash > 0 ? 0.55 : 0.28;
       }
 
-      // Left & right gate pylons
+      // Left & right gate pylons aligned to lane boundaries
       for (const side of [-1, 1]) {
         const py = this.propNormPool.next(gatePylonTex);
         if (py) {
           py.anchor.set(0.5);
-          py.position.set(g.x + side * (g.w * 0.5 - 4), g.y);
+          py.position.set(cx + side * (g.w * 0.5 - 4), cy);
           py.width = 16;
           py.height = g.h + 12;
           py.tint = g.overclocked ? 0xfef08a : 0xffffff;
@@ -478,13 +517,24 @@ export class EntityLayer {
         }
       }
 
-      // Charge progress bar along bottom of gate
-      if (g.chargeNeeded > 0) {
+      // Charge / Overclock progress bar along bottom of gate
+      if (isPos && g.overclockEligible && !g.overclocked && g.overclockNeeded > 0) {
+        const ocFrac = Math.min(1, g.overclockCharge / g.overclockNeeded);
+        const bar = this.propNormPool.next(Texture.WHITE);
+        if (bar) {
+          bar.anchor.set(0, 0.5);
+          bar.position.set(cx - g.w * 0.42, cy + g.h * 0.42);
+          bar.width = g.w * 0.84 * ocFrac;
+          bar.height = 4;
+          bar.tint = 0xfbbf24;
+          bar.alpha = 0.95;
+        }
+      } else if (g.chargeNeeded > 0) {
         const frac = Math.min(1, g.charge / g.chargeNeeded);
         const bar = this.propNormPool.next(Texture.WHITE);
         if (bar) {
           bar.anchor.set(0, 0.5);
-          bar.position.set(g.x - g.w * 0.42, g.y + g.h * 0.42);
+          bar.position.set(cx - g.w * 0.42, cy + g.h * 0.42);
           bar.width = g.w * 0.84 * frac;
           bar.height = 4;
           bar.tint = panelHex;
@@ -492,10 +542,10 @@ export class EntityLayer {
         }
       }
 
-      // Gate value text
+      // Gate value text centered in lane
       const lbl = this.propTextPool.next(formatGateLabel(g));
       if (lbl) {
-        lbl.position.set(g.x, g.y - 2);
+        lbl.position.set(cx, cy - 2);
         lbl.scale.set(0.76);
         lbl.tint = g.overclocked ? 0xfef08a : isPos ? 0x86efac : 0xffa6b8;
       }
@@ -601,37 +651,274 @@ export class EntityLayer {
         slit.alpha = 0.48;
       }
       this.drawMiniBar(this.propNormPool, c.x, c.y - c.h * 0.5 - 7, c.w * 0.85, c.hp / Math.max(1, c.maxHp), rarHex);
+      this.renderCratePreviewTag(c.x, c.y - c.h * 0.5 - 12, c.kind, c.rarity, c.weapon, state.weapon.dps, state.scrapMult);
     }
 
-    // 6. Loot Drops (Weapon Pedestals & Scrap Cells + Rarity Light Pillars)
+    // 6. Loot Drops (Weapon Pedestals & Scrap Cells + Rarity Light Pillars + Floating Cards)
     const pedTex = this.assets.get('pickup_weapon_pedestal');
     const scrapTex = this.assets.get('pickup_scrap_cell');
     for (let i = 0; i < state.drops.length; i++) {
       const d = state.drops[i];
       if (d.collected) continue;
-      const rarHex = parseCssHex(RARITY_TABLE[d.rarity]?.color ?? '#fbbf24', 0xfbbf24);
-      const sp = this.propNormPool.next(d.kind === 'weapon' ? pedTex : scrapTex);
+      const isWeapon = d.kind === 'weapon' && Boolean(d.weapon);
+      const isAutoScrap =
+        isWeapon && d.weapon
+          ? isAutoScrapWeapon(d.weapon.dps, state.weapon.dps, d.weapon.rarity)
+          : false;
+      const rarHex = isAutoScrap
+        ? 0xfde047
+        : parseCssHex(RARITY_TABLE[d.rarity]?.color ?? '#fbbf24', 0xfbbf24);
+      const sp = this.propNormPool.next(isWeapon ? pedTex : scrapTex);
       if (sp) {
         sp.anchor.set(0.5);
         sp.position.set(d.x, d.y);
         const bob = 1 + 0.08 * Math.sin(state.time * 7 + i);
-        const sz = (d.kind === 'weapon' ? 36 : 24) * bob;
+        const sz = (isWeapon ? 36 : 24) * bob;
         sp.width = sz;
         sp.height = sz;
-        sp.tint = 0xffffff;
+        sp.tint = isAutoScrap ? 0xfef08a : 0xffffff;
       }
-      // Rarity light pillar in tetherLayer (add)
-      if (d.kind === 'weapon') {
+      // Rarity / Auto-Scrap light pillar in tetherLayer (add) + Floating Info Card
+      if (isWeapon && d.weapon) {
+        const isHigh = d.rarity === 'epic' || d.rarity === 'legendary' || d.rarity === 'glitched';
         const beam = this.tetherAddPool.next(Texture.WHITE);
         if (beam) {
           beam.anchor.set(0.5, 1);
           beam.position.set(d.x, d.y + 4);
-          beam.width = 12;
-          beam.height = 68;
+          beam.width = isHigh || isAutoScrap ? 16 : 12;
+          beam.height = isHigh || isAutoScrap ? 116 : 82;
           beam.tint = rarHex;
-          beam.alpha = 0.42 + 0.16 * Math.sin(state.time * 9 + i);
+          beam.alpha = 0.44 + 0.18 * Math.sin(state.time * 9 + i);
         }
+        const effectiveScrap = Math.max(1, Math.round(d.scrapAmount * state.scrapMult));
+        this.renderWeaponDropCard(d.x, d.y, d.weapon, state.weapon.dps, effectiveScrap, isAutoScrap);
       }
+    }
+  }
+
+
+  private drawCardRect(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    tint: number,
+    alpha: number
+  ): void {
+    const sp = this.dropCardBgPool.next(Texture.WHITE);
+    if (!sp) return;
+    sp.anchor.set(0, 0);
+    sp.position.set(x, y);
+    sp.width = w;
+    sp.height = h;
+    sp.tint = tint;
+    sp.alpha = alpha;
+  }
+
+  private renderCratePreviewTag(
+    cx: number,
+    bottomY: number,
+    kind: 'armored' | 'vault',
+    rarity: RenderState['crates'][number]['rarity'],
+    weapon: RenderState['crates'][number]['weapon'],
+    equippedDps: number,
+    scrapMult: number
+  ): void {
+    if (bottomY < 8) return;
+    if (kind === 'vault') {
+      const w = 88;
+      const h = 17;
+      const x = Math.max(ROAD_LEFT + 4, Math.min(ROAD_RIGHT - w - 4, cx - w * 0.5));
+      const y = bottomY - h;
+      this.drawCardRect(x, y, w, h, 0x241604, 0.9);
+      this.drawCardRect(x, y, w, 2, 0xfbbf24, 0.95);
+      const t = this.dropCardMonoPool.next('VAULT DRAFT');
+      if (t) {
+        t.anchor.set(0.5, 0.5);
+        t.position.set(x + w * 0.5, y + h * 0.5 + 1);
+        t.scale.set(0.86);
+        t.tint = 0xfef08a;
+      }
+      return;
+    }
+    if (!weapon) return;
+
+    const isScrap = isAutoScrapWeapon(weapon.dps, equippedDps, weapon.rarity);
+    const rarHex = isScrap
+      ? 0xfde047
+      : parseCssHex(RARITY_TABLE[rarity]?.color ?? '#38bdf8', 0x38bdf8);
+    const w = 108;
+    const h = 26;
+    const x = Math.max(ROAD_LEFT + 4, Math.min(ROAD_RIGHT - w - 4, cx - w * 0.5));
+    const y = bottomY - h;
+
+    this.drawCardRect(x, y, w, h, isScrap ? 0x201404 : 0x090718, 0.9);
+    this.drawCardRect(x, y, w, 2, rarHex, 0.96);
+    this.drawCardRect(x, y, 3, h, rarHex, 0.96);
+
+    const topStr = `LV.${weapon.level} ${weapon.shortName}`;
+    const top = this.dropCardMonoPool.next(topStr);
+    if (top) {
+      top.anchor.set(0, 0);
+      top.position.set(x + 6, y + 3);
+      top.scale.set(0.82);
+      top.tint = isScrap ? 0xfef08a : 0xf8fafc;
+    }
+
+    let botStr: string;
+    let botTint: number;
+    if (isScrap) {
+      const scrapVal = Math.max(1, Math.round(weapon.salvageValue * scrapMult));
+      botStr = `$ SCRAP +${scrapVal}`;
+      botTint = 0xfde047;
+    } else {
+      const diff = Math.round(weapon.dps - equippedDps);
+      const sign = diff >= 0 ? '+' : '';
+      botStr = `${weapon.dps} DPS (${sign}${diff})`;
+      botTint = diff >= 0 ? 0x4ade80 : 0xfb923c;
+    }
+    const bot = this.dropCardMonoPool.next(botStr);
+    if (bot) {
+      bot.anchor.set(0, 0);
+      bot.position.set(x + 6, y + 14);
+      bot.scale.set(0.8);
+      bot.tint = botTint;
+    }
+  }
+
+  private renderWeaponDropCard(
+    dropX: number,
+    dropY: number,
+    weapon: NonNullable<RenderState['drops'][number]['weapon']>,
+    equippedDps: number,
+    effectiveScrap: number,
+    isAutoScrap: boolean
+  ): void {
+    const cardW = isAutoScrap ? 136 : 144;
+    const cardH = 56;
+    const cardX = Math.max(
+      ROAD_LEFT + 6,
+      Math.min(ROAD_RIGHT - cardW - 6, dropX - cardW * 0.5)
+    );
+    const cardY = Math.max(8, dropY - cardH - 22);
+
+    if (isAutoScrap) {
+      // Golden Auto-Scrap card
+      this.drawCardRect(cardX - 1, cardY - 1, cardW + 2, cardH + 2, 0xfde047, 0.92);
+      this.drawCardRect(cardX, cardY, cardW, cardH, 0x201404, 0.95);
+      this.drawCardRect(cardX, cardY, 4, cardH, 0xfacc15, 1);
+
+      const h1 = this.dropCardMonoPool.next('$ AUTO-SCRAP');
+      if (h1) {
+        h1.anchor.set(0, 0);
+        h1.position.set(cardX + 8, cardY + 4);
+        h1.scale.set(0.86);
+        h1.tint = 0xfde047;
+      }
+      const cash = this.dropCardMonoPool.next('$$$');
+      if (cash) {
+        cash.anchor.set(1, 0);
+        cash.position.set(cardX + cardW - 6, cardY + 4);
+        cash.scale.set(0.84);
+        cash.tint = 0xfacc15;
+      }
+      const l2 = this.dropCardDispPool.next(`+${effectiveScrap} RUN SCRAP`);
+      if (l2) {
+        l2.anchor.set(0, 0);
+        l2.position.set(cardX + 8, cardY + 16);
+        l2.scale.set(0.95);
+        l2.tint = 0xfef08a;
+      }
+      const lossPct =
+        equippedDps > 0 ? Math.round(((equippedDps - weapon.dps) / equippedDps) * 100) : 0;
+      const rarShort = RARITY_TABLE[weapon.rarity].label.slice(0, 4);
+      const shortLbl = weapon.shortName.length > 7 ? weapon.shortName.slice(0, 7) : weapon.shortName;
+      const l3 = this.dropCardMonoPool.next(`[${rarShort}] LV.${weapon.level} ${shortLbl} -${lossPct}%`);
+      if (l3) {
+        l3.anchor.set(0, 0);
+        l3.position.set(cardX + 8, cardY + 32);
+        l3.scale.set(0.76);
+        l3.tint = 0xfde047;
+      }
+      const l4 = this.dropCardMonoPool.next('TOUCH OR PASS = CASH');
+      if (l4) {
+        l4.anchor.set(0, 0);
+        l4.position.set(cardX + 8, cardY + 44);
+        l4.scale.set(0.74);
+        l4.tint = 0xfbbf24;
+      }
+      return;
+    }
+
+    const meta = RARITY_TABLE[weapon.rarity];
+    const isGlitched = weapon.rarity === 'glitched';
+    const rarHex = parseCssHex(meta.color, 0x38bdf8);
+    const mfg = MANUFACTURER_TABLE[weapon.manufacturer];
+    const mfgHex = parseCssHex(mfg.color, 0x22d3ee);
+
+    // Outer rarity border + dark card body + 4px left rarity stripe
+    if (isGlitched) {
+      this.drawCardRect(cardX - 2, cardY - 2, cardW + 2, cardH + 2, 0x00f0ff, 0.78);
+    }
+    this.drawCardRect(cardX - 1, cardY - 1, cardW + 2, cardH + 2, rarHex, 0.94);
+    this.drawCardRect(cardX, cardY, cardW, cardH, isGlitched ? 0x140410 : 0x090718, 0.94);
+    this.drawCardRect(cardX, cardY, 4, cardH, rarHex, 1);
+
+    // Line 1: [RAR] LV.X SHORTNAME (left) + MFG code (right)
+    const rarShort = isGlitched ? 'GLIT' : meta.label.slice(0, 4);
+    const l1 = this.dropCardMonoPool.next(`[${rarShort}] LV.${weapon.level} ${weapon.shortName}`);
+    if (l1) {
+      l1.anchor.set(0, 0);
+      l1.position.set(cardX + 8, cardY + 4);
+      l1.scale.set(0.8);
+      l1.tint = rarHex;
+    }
+    const mfgTxt = this.dropCardMonoPool.next(mfg.code);
+    if (mfgTxt) {
+      mfgTxt.anchor.set(1, 0);
+      mfgTxt.position.set(cardX + cardW - 5, cardY + 4);
+      mfgTxt.scale.set(0.74);
+      mfgTxt.tint = mfgHex;
+    }
+
+    // Line 2: Element + top badge/quirk
+    const elShort = weapon.element ? DROP_ELEMENT_SHORT[weapon.element] : 'KIN';
+    const elHex = weapon.element
+      ? parseCssHex(ELEMENT_META[weapon.element].glowColor, 0x67e8f9)
+      : 0xcbd5e1;
+    const quirkTag =
+      isGlitched && weapon.glitchQuirk ? GLITCH_QUIRKS[weapon.glitchQuirk].shortBadge : null;
+    const badgeStr = quirkTag ?? weapon.tagBadges.slice(0, 2).join(' · ');
+    const l2 = this.dropCardMonoPool.next(badgeStr ? `${elShort} · ${badgeStr}` : elShort);
+    if (l2) {
+      l2.anchor.set(0, 0);
+      l2.position.set(cardX + 8, cardY + 17);
+      l2.scale.set(0.76);
+      l2.tint = elHex;
+    }
+
+    // Line 3: DPS & delta vs equipped weapon
+    const diff = Math.round(weapon.dps - equippedDps);
+    const pct = equippedDps > 0 ? Math.round((diff / equippedDps) * 100) : 0;
+    const isUpgrade = diff >= 0;
+    const diffStr = isUpgrade
+      ? `${weapon.dps} DPS ▲+${diff} (+${pct}%)`
+      : `${weapon.dps} DPS ▼${diff} (${pct}%)`;
+    const l3 = this.dropCardMonoPool.next(diffStr);
+    if (l3) {
+      l3.anchor.set(0, 0);
+      l3.position.set(cardX + 8, cardY + 30);
+      l3.scale.set(0.78);
+      l3.tint = isUpgrade ? 0x4ade80 : 0xfb923c;
+    }
+
+    // Line 4: Scrap fallback hint
+    const l4 = this.dropCardMonoPool.next(`MISS = +${effectiveScrap} SCRAP`);
+    if (l4) {
+      l4.anchor.set(0, 0);
+      l4.position.set(cardX + 8, cardY + 43);
+      l4.scale.set(0.74);
+      l4.tint = 0xfcd34d;
     }
   }
 

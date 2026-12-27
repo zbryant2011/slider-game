@@ -30,6 +30,7 @@ import {
   ENCOUNTER_FLOOR_CAP,
   getBonusPelletsForRank,
   getMultishotDamageScale,
+  getWeaponLevelDamageMult,
   LOOT_ANTI_DROUGHT,
   LOOT_LUCK_RARITY_SCALING,
   MANUFACTURER_TABLE,
@@ -37,7 +38,9 @@ import {
   MIN_MAP_DEPTH,
   RARITY_ORDER,
   RARITY_TABLE,
+  rollWeaponLevel,
   WEAPON_ARCHETYPES,
+  WEAPON_LEVEL_SCALING,
 } from './config/weapons';
 import type { AffixConfig } from './config/weapons';
 import {
@@ -61,7 +64,14 @@ import {
   WINGMAN_IDS,
 } from './config/classes';
 
-export { ALL_RARITIES, AUTO_SCRAP_DPS_DROP_THRESHOLD, RARITY_ORDER, RARITY_TABLE } from './config/weapons';
+export {
+  ALL_RARITIES,
+  AUTO_SCRAP_DPS_DROP_THRESHOLD,
+  getBaseNodeWeaponLevel,
+  getWeaponLevelDamageMult,
+  RARITY_ORDER,
+  RARITY_TABLE,
+} from './config/weapons';
 
 let weaponPoolResolver: () => WeaponArchetypeId[] = () => CORE_WEAPON_ARCHETYPES;
 let bonusAugmentsUnlockedResolver: () => boolean = () => false;
@@ -124,8 +134,9 @@ export function getActiveWeaponPool(): WeaponArchetypeId[] {
 }
 
 export interface GenerateWeaponOptions {
-  /** Stat scaling only (level/damage/salvage). Rarity is driven by depth/sector/source. */
+  /** Legacy stat scaling hint (level is now driven directly by depth/sector/source unless forcedLevel is set). */
   powerLevel?: number;
+  forcedLevel?: number;
   forcedRarity?: Rarity;
   forcedArchetype?: WeaponArchetypeId;
   forcedElement?: ElementId | 'none';
@@ -767,10 +778,8 @@ export function generateWeapon(options?: GenerateWeaponOptions): Weapon {
   const depth = clampDepth(options?.depth ?? 1);
   const sector = Math.max(1, options?.sector ?? 1);
   const source: DropSource = options?.source ?? 'standard';
-  const powerLevel =
-    options?.powerLevel !== undefined
-      ? Math.max(0, options.powerLevel)
-      : Math.max(0, (depth - 1) * 0.2 + (sector - 1) * 1.8);
+  const _legacyPower = options?.powerLevel;
+  void _legacyPower;
   const lootLuckBonus = options?.lootLuckBonus ?? 0;
   const rarity: Rarity =
     options?.forcedRarity ??
@@ -788,12 +797,15 @@ export function generateWeapon(options?: GenerateWeaponOptions): Weapon {
   const isGlitched = rarity === 'glitched';
   const rarityIdx = isGlitched ? 3 : RARITY_ORDER.indexOf(rarity);
 
-  const level = Math.max(1, Math.round(powerLevel) + 1);
-  const powerScale = 1 + powerLevel * 0.16;
-  const variance = 0.94 + Math.random() * 0.14;
+  const level =
+    options?.forcedLevel !== undefined
+      ? Math.max(1, Math.round(options.forcedLevel))
+      : rollWeaponLevel(depth, sector, source);
+  const levelScale = getWeaponLevelDamageMult(level);
+  const variance = 0.96 + Math.random() * 0.08;
 
   const element = rollWeaponElement(rarity, archetypeId, options?.forcedElement);
-  const rawDamage = Math.max(4, round1(cfg.baseDamage * meta.damageMult * powerScale * variance));
+  const rawDamage = Math.max(4, round1(cfg.baseDamage * meta.damageMult * levelScale * variance));
   const baseDamage =
     element === null ? round1(rawDamage * (1 + KINETIC_DAMAGE_BONUS)) : rawDamage;
   const baseFireRate = round2(cfg.fireRate * (1 + rarityIdx * 0.04));
@@ -839,7 +851,7 @@ export function generateWeapon(options?: GenerateWeaponOptions): Weapon {
     legendaryHook: rarity === 'legendary' ? cfg.legendaryHook : null,
     legendaryLabel: rarity === 'legendary' ? cfg.legendaryLabel : null,
     dps: 0,
-    salvageValue: Math.round(meta.salvageScrap * (1 + powerLevel * 0.18)),
+    salvageValue: Math.round(meta.salvageScrap * (1 + (level - 1) * WEAPON_LEVEL_SCALING.salvagePerLevel)),
   };
 
   const rolledAffixConfigs = pickDistinctWeightedAffixes(meta.affixSlots);
@@ -1044,12 +1056,12 @@ function makeWeaponCard(weapon: Weapon, currentWeapon: Weapon): DraftOption {
   return {
     id: `draft-${draftUid++}`,
     kind: 'weapon',
-    title: weapon.name,
+    title: `LV.${weapon.level} ${weapon.name}`,
     subtitle: weapon.glitchQuirkName
       ? `${maker.name} · ${weapon.glitchQuirkName} · ${elemLabel}`
       : `${maker.name} · ${maker.traitName} · ${elemLabel}`,
     rarity: weapon.rarity,
-    badge: `${RARITY_TABLE[weapon.rarity].label} ${weapon.shortName}`,
+    badge: `LV.${weapon.level} ${RARITY_TABLE[weapon.rarity].label} ${weapon.shortName}`,
     stats,
     weapon,
     banishKey: `weapon:${weapon.archetype}`,
@@ -1389,10 +1401,9 @@ export function rerollWeaponAffixes(weapon: Weapon): Weapon {
   const meta = RARITY_TABLE[weapon.rarity];
   const isGlitched = weapon.rarity === 'glitched';
   const rarityIdx = isGlitched ? 3 : RARITY_ORDER.indexOf(weapon.rarity);
-  const powerLevel = Math.max(0, weapon.level - 1);
-  const powerScale = 1 + powerLevel * 0.16;
+  const levelScale = getWeaponLevelDamageMult(weapon.level);
   const element = weapon.element ?? null;
-  const rawDamage = Math.max(4, round1(cfg.baseDamage * meta.damageMult * powerScale));
+  const rawDamage = Math.max(4, round1(cfg.baseDamage * meta.damageMult * levelScale));
   const baseDamage = element === null ? round1(rawDamage * (1 + KINETIC_DAMAGE_BONUS)) : rawDamage;
 
   const next: Weapon = {
@@ -1449,30 +1460,47 @@ export function rerollWeaponAffixes(weapon: Weapon): Weapon {
  * Upgrades a weapon's rarity by +1 tier (capped at Legendary; Glitched levels +1 +15% DMG),
  * preserving manufacturer and any existing element and guaranteeing DPS never regresses.
  */
-export function upgradeWeaponRarity(weapon: Weapon): Weapon {
+/** Scales an existing weapon cleanly to a higher node level (Chop Shop Level Sync & Forge). */
+export function syncWeaponToLevel(weapon: Weapon, targetLevel: number): Weapon {
+  const nextLv = Math.max(weapon.level, Math.round(targetLevel));
+  const tuned = cloneWeapon(weapon);
+  if (nextLv === weapon.level) return tuned;
+  const oldMult = getWeaponLevelDamageMult(weapon.level);
+  const newMult = getWeaponLevelDamageMult(nextLv);
+  const ratio = newMult / Math.max(0.01, oldMult);
+  tuned.level = nextLv;
+  tuned.damage = round1(tuned.damage * ratio);
+  tuned.salvageValue = Math.round(
+    RARITY_TABLE[tuned.rarity].salvageScrap * (1 + (nextLv - 1) * WEAPON_LEVEL_SCALING.salvagePerLevel)
+  );
+  tuned.dps = computeWeaponDps(tuned);
+  return tuned;
+}
+
+export function upgradeWeaponRarity(weapon: Weapon, targetLevel?: number): Weapon {
+  const resolvedLevel = Math.max(weapon.level, Math.round(targetLevel ?? weapon.level));
   if (weapon.rarity === 'glitched' || weapon.rarity === 'legendary') {
-    const tuned = cloneWeapon(weapon);
-    tuned.level += 1;
-    tuned.damage = round1(tuned.damage * 1.15);
-    tuned.dps = computeWeaponDps(tuned);
-    return tuned;
+    const leveled = syncWeaponToLevel(weapon, Math.max(resolvedLevel, weapon.level + 1));
+    leveled.damage = round1(leveled.damage * 1.12);
+    leveled.fireRate = round2(leveled.fireRate * 1.06);
+    leveled.dps = computeWeaponDps(leveled);
+    return leveled;
   }
   const nextRarity = bumpRarity(weapon.rarity, 1);
   if (nextRarity === weapon.rarity) {
-    const tuned = cloneWeapon(weapon);
-    tuned.level += 1;
-    tuned.damage = round1(tuned.damage * 1.15);
-    tuned.dps = computeWeaponDps(tuned);
-    return tuned;
+    const leveled = syncWeaponToLevel(weapon, Math.max(resolvedLevel, weapon.level + 1));
+    leveled.damage = round1(leveled.damage * 1.12);
+    leveled.dps = computeWeaponDps(leveled);
+    return leveled;
   }
   const rolled = generateWeapon({
-    powerLevel: Math.max(0, weapon.level - 1),
+    forcedLevel: resolvedLevel,
     forcedArchetype: weapon.archetype,
     forcedRarity: nextRarity,
     forcedElement: weapon.element ?? undefined,
   });
-  if (rolled.dps < weapon.dps) {
-    const boost = (weapon.dps * 1.12) / Math.max(1, rolled.dps);
+  if (rolled.dps < weapon.dps * 1.08) {
+    const boost = (weapon.dps * 1.14) / Math.max(1, rolled.dps);
     rolled.damage = round1(rolled.damage * boost);
     rolled.dps = computeWeaponDps(rolled);
   }
@@ -1480,23 +1508,20 @@ export function upgradeWeaponRarity(weapon: Weapon): Weapon {
 }
 
 /**
- * Service Bay Tune-Up: bumps Common→Uncommon or Uncommon→Rare once; otherwise
- * levels the weapon +1 and boosts damage +12%.
+ * Exclusive Service Bay Masterwork Forge: bumps rarity +1 tier (up to Legendary; Legendary/Glitched gain
+ * +12% DMG & +6% ROF) AND jumps weapon level to max(weapon.level + 2, currentNodeLevel + 1).
  */
-export function tuneUpWeapon(weapon: Weapon): { weapon: Weapon; summary: string } {
-  if (weapon.rarity === 'common' || weapon.rarity === 'uncommon') {
-    const upgraded = upgradeWeaponRarity(weapon);
-    return {
-      weapon: upgraded,
-      summary: `RARITY → ${RARITY_TABLE[upgraded.rarity].label}`,
-    };
-  }
-  const tuned = cloneWeapon(weapon);
-  tuned.level += 1;
-  tuned.damage = round1(tuned.damage * 1.12);
-  tuned.dps = computeWeaponDps(tuned);
+export function tuneUpWeapon(
+  weapon: Weapon,
+  currentNodeLevel?: number
+): { weapon: Weapon; summary: string } {
+  const targetLv = Math.max(weapon.level + 2, (currentNodeLevel ?? weapon.level) + 1);
+  const upgraded = upgradeWeaponRarity(weapon, targetLv);
+  const tierChanged = upgraded.rarity !== weapon.rarity;
   return {
-    weapon: tuned,
-    summary: `LV.${tuned.level} · +12% DMG`,
+    weapon: upgraded,
+    summary: tierChanged
+      ? `LV.${upgraded.level} ${RARITY_TABLE[upgraded.rarity].label}`
+      : `LV.${upgraded.level} MASTERWORK (+12% DMG / +6% ROF)`,
   };
 }

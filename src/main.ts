@@ -33,9 +33,9 @@ import {
 import { MAP_NODE_META } from './game/config/map';
 import {
   generateChopShopInventory,
-  getBaseTrooperShopCost,
   getShopPrice,
   getShopRerollCost,
+  getWeaponLevelSyncCost,
   SHOP_CONFIG,
   type ShopOffer,
 } from './game/config/shop';
@@ -55,6 +55,7 @@ import {
   generateReplacementDraftOption,
   generateSynthTerminalDraft,
   generateWeapon,
+  getBaseNodeWeaponLevel,
   infuseWeaponElement,
   isAutoScrapWeapon,
   pickBossRelicChoices,
@@ -65,6 +66,7 @@ import {
   setUnlockedContractsResolver,
   setWeaponPoolResolver,
   simulateRarityRolls,
+  syncWeaponToLevel,
   tuneUpWeapon,
 } from './game/loot';
 import {
@@ -702,7 +704,7 @@ function boot(): void {
     weaponRarityBar.style.background = meta.color;
     weaponRarityBar.style.boxShadow = `0 0 10px ${meta.glowColor}`;
     weaponBadge.classList.toggle('is-glitched', hud.weapon.rarity === 'glitched');
-    weaponName.textContent = hud.weapon.name;
+    weaponName.textContent = `LV.${hud.weapon.level} ${hud.weapon.name}`;
     weaponDps.textContent = `${Math.round(hud.effectiveDps).toLocaleString()} DPS`;
 
     const critPct = Math.round(hud.critChanceTotal * 100);
@@ -1068,7 +1070,7 @@ function boot(): void {
 
     summaryWeapon.innerHTML = `
       <div class="summary-weapon-kicker" style="color:${escapeHtml(meta.color)}">EQUIPPED WEAPON • ${escapeHtml(meta.label)}</div>
-      <div class="summary-weapon-name">${escapeHtml(weapon.name)}</div>
+      <div class="summary-weapon-name">LV.${weapon.level} ${escapeHtml(weapon.name)}</div>
       <div class="summary-weapon-trait-row">
         <span class="maker-trait-tag" style="color:${escapeHtml(maker.color)}">${escapeHtml(maker.name)} · ${escapeHtml(maker.traitName)}</span>
         ${renderElementPillHtml(weapon.element, false, true)}
@@ -1573,7 +1575,7 @@ function boot(): void {
         <span style="color:${escapeHtml(wMeta.color)}">${escapeHtml(wMeta.label)} ${escapeHtml(weapon.shortName.toUpperCase())}</span>
         <span>${Math.round(weapon.dps).toLocaleString()} BASE DPS</span>
       </div>
-      <div style="font-size:14px;font-weight:900;color:#f8fafc">${escapeHtml(weapon.name)}</div>
+      <div style="font-size:14px;font-weight:900;color:#f8fafc">LV.${weapon.level} ${escapeHtml(weapon.name)}</div>
       <div class="dossier-head-strip">
         ${renderMakerPillHtml(weapon.manufacturer)}
         <span style="font-size:9.5px;color:${escapeHtml(maker.color)};font-family:var(--font-mono)">${escapeHtml(maker.name)} · ${escapeHtml(maker.traitName)}</span>
@@ -2004,7 +2006,7 @@ function boot(): void {
     mapWeaponChip.style.borderColor = meta.bgTint;
     mapWeaponChip.style.borderLeftColor = meta.color;
     mapWeaponTags.innerHTML = `${renderMakerPillHtml(campaign.weapon.manufacturer, true)}${renderElementPillHtml(campaign.weapon.element, true)}`;
-    mapWeaponName.textContent = campaign.weapon.name;
+    mapWeaponName.textContent = `LV.${campaign.weapon.level} ${campaign.weapon.name}`;
     mapWeaponName.style.color = meta.color;
     mapWeaponDps.textContent = `${Math.round(campaign.weapon.dps)} DPS`;
 
@@ -2347,7 +2349,7 @@ function boot(): void {
     if (!campaign) return;
     const heat = campaign.heatLevel ?? 0;
     shopScrapVal.textContent = Math.floor(campaign.runScrap).toLocaleString();
-    shopLoadoutMini.textContent = `HP ${Math.ceil(campaign.heroHp)}/${Math.round(campaign.heroMaxHp)} · BASE x${campaign.baseStartingTroopers} · ${campaign.weapon.shortName} ${Math.round(campaign.weapon.dps)} DPS`;
+    shopLoadoutMini.textContent = `HP ${Math.ceil(campaign.heroHp)}/${Math.round(campaign.heroMaxHp)} · BASE x${campaign.baseStartingTroopers} · LV.${campaign.weapon.level} ${campaign.weapon.shortName} ${Math.round(campaign.weapon.dps)} DPS`;
 
     const hasChip = campaign.rerollCharges > 0;
     const rerollCost = hasChip ? 0 : getShopRerollCost(shopPaidRerollsThisVisit, heat);
@@ -2455,7 +2457,9 @@ function boot(): void {
     }
 
     // Fixed utility services (Heat H2 scaled!)
-    const baseCost = getBaseTrooperShopCost(campaign);
+    const nodeWeaponLv = getBaseNodeWeaponLevel(campaign.depth, campaign.sector);
+    const levelSyncCost = getWeaponLevelSyncCost(campaign.weapon.level, nodeWeaponLv, heat);
+    const canSyncLevel = campaign.weapon.level < nodeWeaponLv && campaign.runScrap >= levelSyncCost;
     const rerollAffixCost = getShopPrice(SHOP_CONFIG.affixRerollCost, heat);
     const repairCost = getShopPrice(SHOP_CONFIG.emergencyRepairCost, heat);
     const infusionCost = getShopPrice(SHOP_CONFIG.elementInfusionCost, heat);
@@ -2484,19 +2488,20 @@ function boot(): void {
         },
       },
       {
-        label: '+1 BASE PACK',
-        costText: `⚙ ${baseCost}`,
-        disabled: campaign.runScrap < baseCost,
+        label: campaign.weapon.level < nodeWeaponLv ? `SYNC → LV.${nodeWeaponLv}` : `LV.${campaign.weapon.level} SYNCED`,
+        costText: campaign.weapon.level < nodeWeaponLv ? `⚙ ${levelSyncCost}` : 'MAX TIER',
+        disabled: !canSyncLevel,
         onClick: () => {
-          if (!activeCampaign || activeCampaign.runScrap < baseCost) return;
-          activeCampaign.runScrap -= baseCost;
+          if (!activeCampaign || activeCampaign.runScrap < levelSyncCost) return;
+          if (activeCampaign.weapon.level >= nodeWeaponLv) return;
+          activeCampaign.runScrap -= levelSyncCost;
           activeCampaign.totals.scrapSpentAtShop =
-            (activeCampaign.totals.scrapSpentAtShop ?? 0) + baseCost;
-          activeCampaign.baseStartingTroopers += 1;
+            (activeCampaign.totals.scrapSpentAtShop ?? 0) + levelSyncCost;
+          activeCampaign.weapon = syncWeaponToLevel(activeCampaign.weapon, nodeWeaponLv);
           saveCampaignRun(activeCampaign);
           runContractCheck(activeCampaign);
-          engine.audio.playLootPickup('rare');
-          showToast(`BASE PACK → x${activeCampaign.baseStartingTroopers}`, '#22d3ee');
+          engine.audio.playLootPickup(activeCampaign.weapon.rarity);
+          showToast(`SYNCED TO LV.${nodeWeaponLv} (${activeCampaign.weapon.dps} DPS)`, '#38bdf8');
           renderChopShop();
         },
       },
@@ -2585,11 +2590,16 @@ function boot(): void {
     const campaign = activeCampaign;
     if (!campaign) return;
     hideAllOverlays();
-    bayKicker.textContent = `DEPTH ${depthRow}/${campaign.map?.totalRows ?? 8} · SERVICE BAY`;
+    const nodeWeaponLv = getBaseNodeWeaponLevel(depthRow, campaign.sector);
+    bayKicker.textContent = `DEPTH ${depthRow}/${campaign.map?.totalRows ?? 8} · EXCLUSIVE SERVICE BAY`;
     bayChoices.innerHTML = '';
 
-    const repairPct = getHeatEffects(campaign.heatLevel ?? 0).serviceBayRepairPct;
-    const heal = Math.round(campaign.heroMaxHp * repairPct);
+    const heatRepairScale = getHeatEffects(campaign.heatLevel ?? 0).serviceBayRepairPct;
+    const overhaulHealPct = Math.max(0.65, Math.min(1.0, heatRepairScale * 2.1));
+    const nextMaxHp = Math.round(campaign.heroMaxHp + 25);
+    const nextMaxShield = Math.round(campaign.heroMaxShield + 20);
+    const heal = Math.round(nextMaxHp * overhaulHealPct);
+
     const makeBtn = (
       title: string,
       tag: string,
@@ -2613,50 +2623,127 @@ function boot(): void {
       bayChoices.appendChild(btn);
     };
 
+    // 1. Exclusive Full Chassis Overhaul (Max HP + Max Shield + Full/Major Repair)
     makeBtn(
-      'Repair Rig',
-      `+${heal} HP`,
+      'Full Chassis Overhaul',
+      `+25 MAX HP · +20 SHD`,
       'safe',
-      `Restore ${Math.round(repairPct * 100)}% Max Hero HP (${Math.ceil(campaign.heroHp)}/${Math.round(campaign.heroMaxHp)} → ${Math.min(campaign.heroMaxHp, Math.ceil(campaign.heroHp) + heal)}).`,
+      `Permanently reinforce hull (+25 Max HP, +20 Max Shield) and restore ${Math.round(overhaulHealPct * 100)}% HP (+${heal} HP).`,
       '#22c55e',
       () => {
         if (!activeCampaign) return;
-        activeCampaign.heroHp = Math.min(activeCampaign.heroMaxHp, activeCampaign.heroHp + heal);
-        engine.audio.playLootPickup('uncommon');
-        showToast(`REPAIR RIG: +${heal} HERO HP`, '#22c55e');
+        activeCampaign.heroMaxHp = nextMaxHp;
+        activeCampaign.mods.heroMaxHp = nextMaxHp;
+        activeCampaign.heroMaxShield = nextMaxShield;
+        activeCampaign.mods.heroMaxShield = nextMaxShield;
+        activeCampaign.heroHp = Math.min(nextMaxHp, activeCampaign.heroHp + heal);
+        engine.audio.playLootPickup('epic');
+        showToast(`CHASSIS OVERHAUL: +25 MAX HP / +20 SHD`, '#22c55e');
         completeNonCombatStop();
       }
     );
 
+    // 2. Exclusive Masterwork Weapon Forge (+1 Rarity Tier AND Level jump above node tier)
     const wMeta = RARITY_TABLE[campaign.weapon.rarity];
-    const wUpgradeLabel =
-      campaign.weapon.rarity === 'common' || campaign.weapon.rarity === 'uncommon'
-        ? '+1 RARITY TIER'
-        : '+1 LV · +12% DMG';
+    const targetForgeLv = Math.max(campaign.weapon.level + 2, nodeWeaponLv + 1);
+    const isTopRarity = campaign.weapon.rarity === 'legendary' || campaign.weapon.rarity === 'glitched';
+    const wUpgradeLabel = isTopRarity
+      ? `LV.${targetForgeLv} · +12% DMG`
+      : `+1 RARITY · LV.${targetForgeLv}`;
     makeBtn(
-      `Tune-Up: ${campaign.weapon.name}`,
+      `Masterwork Forge: LV.${campaign.weapon.level} ${campaign.weapon.shortName}`,
       wUpgradeLabel,
       'cost',
-      `Upgrade equipped ${wMeta.label} ${campaign.weapon.shortName} permanently.`,
+      isTopRarity
+        ? `Overclock your ${wMeta.label} gun to LV.${targetForgeLv} with +12% DMG & +6% Fire Rate.`
+        : `Promote equipped ${wMeta.label} ${campaign.weapon.shortName} up +1 Rarity Tier and jump to LV.${targetForgeLv} (node tier +1).`,
       wMeta.color,
       () => {
         if (!activeCampaign) return;
-        const { weapon, summary } = tuneUpWeapon(activeCampaign.weapon);
+        const { weapon, summary } = tuneUpWeapon(activeCampaign.weapon, nodeWeaponLv);
         activeCampaign.weapon = weapon;
         syncCodexSafe(activeCampaign);
         engine.audio.playLootPickup(weapon.rarity);
-        showToast(`TUNE-UP: ${summary}`, RARITY_TABLE[weapon.rarity].color);
+        showToast(`MASTERWORK FORGE: ${summary}`, RARITY_TABLE[weapon.rarity].color);
         completeNonCombatStop();
       }
     );
 
+    // 3. Exclusive Squad Barracks Expansion (+3 Base Troopers + +12% Squad ROF — not sold in Chop Shop!)
+    makeBtn(
+      'Squad Barracks Expansion',
+      '+3 BASE PACK · +12% ROF',
+      'safe',
+      `Service Bay exclusive: permanently expand Base Starting Troopers from x${campaign.baseStartingTroopers} to x${campaign.baseStartingTroopers + 3} and boost Squad ROF +12%.`,
+      '#22d3ee',
+      () => {
+        if (!activeCampaign) return;
+        activeCampaign.baseStartingTroopers += 3;
+        activeCampaign.mods.squadFireRateMult = Number(
+          (activeCampaign.mods.squadFireRateMult + 0.12).toFixed(2)
+        );
+        engine.audio.playLootPickup('epic');
+        showToast(`BARRACKS: x${activeCampaign.baseStartingTroopers} BASE · +12% SQUAD ROF`, '#22d3ee');
+        completeNonCombatStop();
+      }
+    );
+
+    // 4. Exclusive Tactical Core Overclock (Upgrade ALL Wingmen & Drones +1 Lv at once, or +18% DMG / +10% CRIT)
+    const upgradeableWingmen = campaign.wingmen.filter((w) => w.level < 3);
+    const upgradeableDrones = campaign.drones.filter((d) => d.level < 3);
+    const totalUpgradeable = upgradeableWingmen.length + upgradeableDrones.length;
+    if (totalUpgradeable > 0) {
+      const names = [
+        ...upgradeableWingmen.map((w) => WINGMAN_CONFIGS[w.id].shortName),
+        ...upgradeableDrones.map((d) => DRONE_CONFIGS[d.id].shortName),
+      ].join(', ');
+      makeBtn(
+        'Tactical Core Overclock',
+        `+1 LV ALL (${totalUpgradeable})`,
+        'cost',
+        `Simultaneously upgrade every active Wingman & Drone (+1 Lv, up to Overdrive): ${names}.`,
+        '#c084fc',
+        () => {
+          if (!activeCampaign) return;
+          for (const wm of activeCampaign.wingmen) {
+            if (wm.level < 3) wm.level = (wm.level + 1) as 2 | 3;
+          }
+          for (const dr of activeCampaign.drones) {
+            if (dr.level < 3) dr.level = (dr.level + 1) as 2 | 3;
+          }
+          engine.audio.playLootPickup('legendary');
+          showToast(`CORE OVERCLOCK: +1 LV TO ALL SLOTS!`, '#c084fc');
+          completeNonCombatStop();
+        }
+      );
+    } else {
+      makeBtn(
+        'Overdrive Combat Core',
+        '+18% DMG · +10% CRIT',
+        'cost',
+        'Service Bay exclusive: permanently boost Hero & Squad Damage +18% and Crit Chance +10%.',
+        '#fbbf24',
+        () => {
+          if (!activeCampaign) return;
+          activeCampaign.mods.damageMult = Number((activeCampaign.mods.damageMult + 0.18).toFixed(2));
+          activeCampaign.mods.critChanceAdd = Number(
+            (activeCampaign.mods.critChanceAdd + 0.1).toFixed(2)
+          );
+          engine.audio.playLootPickup('legendary');
+          showToast(`OVERDRIVE CORE: +18% DMG / +10% CRIT`, '#fbbf24');
+          completeNonCombatStop();
+        }
+      );
+    }
+
+    // Bonus Free Elemental Infuser (does not consume your Service Bay pick!)
     if ((garageProfile.upgrades.elemental_infuser ?? 0) > 0 || devUnlockAllGear) {
       const infBox = document.createElement('div');
       infBox.className = 'bay-infusion-box';
       infBox.innerHTML = `
         <div class="elem-picker-head">
-          <span>ELEMENTAL TUNE-UP (INFUSER)</span>
-          <span style="color:#4ade80">FREE</span>
+          <span>BONUS ELEMENTAL INFUSER</span>
+          <span style="color:#4ade80">FREE BONUS</span>
         </div>
         <div class="elem-picker-row">
           ${ELEMENT_IDS.map((el) => {
@@ -2672,64 +2759,14 @@ function boot(): void {
           if (!el || !activeCampaign) return;
           activeCampaign.weapon = infuseWeaponElement(activeCampaign.weapon, el);
           syncCodexSafe(activeCampaign);
+          saveCampaignRun(activeCampaign);
           engine.audio.playLootPickup('rare');
-          showToast(`TUNE-UP: ${ELEMENT_META[el].icon} ${ELEMENT_META[el].label}`, ELEMENT_META[el].color);
-          completeNonCombatStop();
+          showToast(`BONUS INFUSED: ${ELEMENT_META[el].icon} ${ELEMENT_META[el].label}`, ELEMENT_META[el].color);
+          openServiceBay(depthRow);
         });
       });
       bayChoices.appendChild(infBox);
     }
-
-    for (const wm of campaign.wingmen) {
-      if (wm.level >= 3) continue;
-      const cfg = WINGMAN_CONFIGS[wm.id];
-      makeBtn(
-        `Tune-Up: ${cfg.name}`,
-        `LV.${wm.level} → LV.${wm.level + 1}`,
-        'cost',
-        cfg.levelStats[(wm.level + 1) as 2 | 3].perkText,
-        cfg.color,
-        () => {
-          wm.level = (wm.level + 1) as 2 | 3;
-          engine.audio.playLootPickup(wm.level === 3 ? 'legendary' : 'epic');
-          showToast(`${cfg.name.toUpperCase()} LV.${wm.level}!`, cfg.overdriveColor);
-          completeNonCombatStop();
-        }
-      );
-    }
-
-    for (const dr of campaign.drones) {
-      if (dr.level >= 3) continue;
-      const cfg = DRONE_CONFIGS[dr.id];
-      makeBtn(
-        `Tune-Up: ${cfg.name}`,
-        `LV.${dr.level} → LV.${dr.level + 1}`,
-        'cost',
-        cfg.levelStats[(dr.level + 1) as 2 | 3].perkText,
-        cfg.color,
-        () => {
-          dr.level = (dr.level + 1) as 2 | 3;
-          engine.audio.playLootPickup(dr.level === 3 ? 'legendary' : 'epic');
-          showToast(`${cfg.name.toUpperCase()} LV.${dr.level}!`, cfg.overdriveColor);
-          completeNonCombatStop();
-        }
-      );
-    }
-
-    makeBtn(
-      'Expand Squad Base',
-      '+1 BASE PACK',
-      'safe',
-      `Increase Base Starting Troopers from x${campaign.baseStartingTroopers} to x${campaign.baseStartingTroopers + 1} every node.`,
-      '#22d3ee',
-      () => {
-        if (!activeCampaign) return;
-        activeCampaign.baseStartingTroopers += 1;
-        engine.audio.playLootPickup('rare');
-        showToast(`BASE PACK → x${activeCampaign.baseStartingTroopers}`, '#22d3ee');
-        completeNonCombatStop();
-      }
-    );
 
     overlayServiceBay.classList.remove('hidden');
   }

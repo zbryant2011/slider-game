@@ -101,6 +101,7 @@ export class PixiGameRenderer implements GameRenderer {
       this.combatVfxLayer.beamLayer,
       this.combatVfxLayer.vfxNormalLayer,
       this.combatVfxLayer.vfxAdditiveLayer,
+      this.entityLayer.dropCardLayer,
       this.damageTextLayer.container
     );
 
