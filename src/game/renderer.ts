@@ -2325,7 +2325,7 @@ export class SynthwaveRenderer {
 
     ctx.fillStyle = '#f8fafc';
     ctx.font = `800 9.5px ${FONT_DISPLAY}`;
-    ctx.fillText(weapon.shortName, cardX + 44, cardY + 4.5, 63);
+    ctx.fillText(`LV.${weapon.level} ${weapon.shortName}`, cardX + 44, cardY + 4.5, 63);
 
     const mfgW = 24;
     const mfgH = 11;

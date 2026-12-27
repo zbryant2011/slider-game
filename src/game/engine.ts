@@ -70,6 +70,7 @@ import {
   generateReplacementDraftOption,
   generateSynthTerminalDraft,
   generateWeapon,
+  getBaseNodeWeaponLevel,
   isAutoScrapWeapon,
   rollGlitchedWildcard,
   rollRarity,
@@ -243,6 +244,7 @@ export class LootLaneEngine {
   private elapsedSeconds = 0;
   private timelineIndex = 0;
   private fillerCooldown = 3.5;
+  private armoredCrateCooldown = 10.0;
   private activeHordeLane: LaneIndex = 2;
   private laneWaveCounter = 0;
   private phaseLabel = 'BEAT 1 · NEON ON-RAMP';
@@ -660,7 +662,7 @@ export class LootLaneEngine {
     this.kineticSalvageTimer = 0;
     this.feedbackSiphonBuffTimer = 0;
     this.bloodSiphonTimer = 0;
-    this.dysonSweepTimer = 12.0;
+    this.dysonSweepTimer = 8.0;
     this.dysonSweepVisualTimer = 0;
 
     this.mods = {
@@ -717,6 +719,7 @@ export class LootLaneEngine {
     this.elapsedSeconds = 0;
     this.timelineIndex = 0;
     this.fillerCooldown = Math.max(1.05, startDensity.fillerInterval * 0.65);
+    this.armoredCrateCooldown = 12.0;
     this.biomeHazardCooldown = 4.6 / this.getHeatEffects().hazardRateMult;
     this.mirrorDeflectToastCooldown = 0;
     this.aegisShieldBreachTimer = 0;
@@ -1454,7 +1457,7 @@ export class LootLaneEngine {
 
   private getEffectiveCondensationRatio(): number {
     const base = Math.max(2, Math.round(BALANCE.condensationRatio));
-    return this.hasRelic('swarm_command_relay') ? Math.max(2, base - 2) : base;
+    return this.hasRelic('swarm_command_relay') ? Math.max(2, base - 3) : base;
   }
 
   private applyNodeSoftCap(value: number, knee = 0.6): number {
@@ -1503,7 +1506,7 @@ export class LootLaneEngine {
   }
 
   private getOvercritBonusMult(): number {
-    return this.hasRelic('overcrit_engine') ? 1.7 : 1.5;
+    return this.hasRelic('overcrit_engine') ? 2.0 : 1.5;
   }
 
   private getSlotPowerScale(): number {
@@ -1563,7 +1566,8 @@ export class LootLaneEngine {
     for (const d of this.drones) {
       droneScrap += DRONE_CONFIGS[d.id].levelStats[d.level].scrapBonus;
     }
-    return Math.max(1, this.mods.scrapGainMult + this.weapon.scrapGainBonus + droneScrap);
+    const vaultFeverMult = this.currentNodeKind === 'vault_heist' ? 2.0 : 1.0;
+    return Math.max(1, (this.mods.scrapGainMult + this.weapon.scrapGainBonus + droneScrap) * vaultFeverMult);
   }
 
   private getTotalMagnetRange(): number {
@@ -1967,7 +1971,7 @@ export class LootLaneEngine {
     if (this.shieldRegenCooldown > 0) {
       this.shieldRegenCooldown -= dt;
     } else if (this.heroShield < effMaxShield) {
-      const regenMult = this.hasRelic('aegis_reactor') ? 1.5 : 1.0;
+      const regenMult = this.hasRelic('aegis_reactor') ? 1.75 : 1.0;
       this.heroShield = Math.min(
         effMaxShield,
         this.heroShield + BALANCE.shieldRegenRate * regenMult * dt
@@ -3072,7 +3076,7 @@ export class LootLaneEngine {
             const triggerChromatic =
               this.hasAugment('chromatic_instability') && Math.random() < 0.2;
             const triggerPrismatic =
-              this.hasRelic('prismatic_core') && hasExistingStatus && Math.random() < 0.35;
+              this.hasRelic('prismatic_core') && hasExistingStatus && Math.random() < 0.55;
             if (triggerChromatic || triggerPrismatic) {
               const bonusEl = this.pickOtherElement(b.element);
               if (
@@ -3551,7 +3555,7 @@ export class LootLaneEngine {
   private getStatusPotencyMult(source: BulletSource): number {
     const faraday = source === 'hero' && this.weapon.manufacturer === 'faraday' ? 1.35 : 1.0;
     const modBonus = 1 + (this.mods.statusPotencyAdd ?? 0);
-    const catalyst = this.hasRelic('elemental_catalyst') ? 1.5 : 1.0;
+    const catalyst = this.hasRelic('elemental_catalyst') ? 1.75 : 1.0;
     return faraday * modBonus * catalyst;
   }
 
@@ -3562,7 +3566,7 @@ export class LootLaneEngine {
   }
 
   private getComboRadiusMult(): number {
-    return this.hasRelic('elemental_catalyst') ? 1.3 : 1.0;
+    return this.hasRelic('elemental_catalyst') ? 1.5 : 1.0;
   }
 
   private triggerComboReactiveHooks(isCombo: boolean): void {
@@ -4051,13 +4055,13 @@ export class LootLaneEngine {
       }
     } else if (element === 'plasma') {
       const cfg = ELEMENT_STATUS_CONFIG.plasma;
-      const maxStacks = cfg.maxStacks + (this.hasRelic('elemental_catalyst') ? 1 : 0);
+      const maxStacks = cfg.maxStacks + (this.hasRelic('elemental_catalyst') ? 2 : 0);
       status.plasmaStacks = Math.min(maxStacks, status.plasmaStacks + extraStacks);
       status.plasmaTimer = Math.max(status.plasmaTimer, cfg.duration * potencyMult);
       status.plasmaRefDmg = Math.max(status.plasmaRefDmg * 0.7, hitDmg * potencyMult);
     } else if (element === 'corrosive') {
       const cfg = ELEMENT_STATUS_CONFIG.corrosive;
-      const maxStacks = cfg.maxStacks + (this.hasRelic('elemental_catalyst') ? 1 : 0);
+      const maxStacks = cfg.maxStacks + (this.hasRelic('elemental_catalyst') ? 2 : 0);
       status.corrosiveStacks = Math.min(maxStacks, status.corrosiveStacks + extraStacks);
       status.corrosiveTimer = Math.max(status.corrosiveTimer, cfg.duration * potencyMult);
     }
@@ -4680,8 +4684,9 @@ export class LootLaneEngine {
       const forcedGlitch = rollGlitchedWildcard(this.currentSector, 'vault')
         ? 'glitched'
         : undefined;
+      const speederNodeLv = getBaseNodeWeaponLevel(this.currentDepth, this.currentSector);
       const fountainWeapon = generateWeapon({
-        powerLevel: this.getPowerLevel() + 0.35,
+        forcedLevel: this.currentNodeKind === 'vault_heist' ? speederNodeLv + 1 : speederNodeLv,
         source: 'vault',
         forcedRarity: forcedGlitch,
         depth: this.currentDepth,
@@ -7262,8 +7267,12 @@ export class LootLaneEngine {
           magnetized: false,
         });
       }
+      const effMaxHp = this.mods.heroMaxHp;
+      const bossHeal = Math.round(effMaxHp * 0.4);
+      this.heroHp = Math.min(effMaxHp, this.heroHp + bossHeal);
+      this.spawnFloatingText(this.playerX, PLAYER_Y - 56, `BOSS BOUNTY +${bossHeal} HP`, '#22c55e', 1.15, 2);
       const legWeapon = generateWeapon({
-        powerLevel: this.getPowerLevel() + 0.5,
+        forcedLevel: getBaseNodeWeaponLevel(this.currentDepth, this.currentSector) + 2,
         forcedRarity: 'legendary',
         source: 'boss',
         depth: this.currentDepth,
@@ -7838,6 +7847,9 @@ export class LootLaneEngine {
     } else {
       this.fillerCooldown -= dt;
     }
+    if (this.armoredCrateCooldown > 0) {
+      this.armoredCrateCooldown = Math.max(0, this.armoredCrateCooldown - dt);
+    }
     if (
       this.fillerCooldown <= 0 &&
       this.enemies.length < activeCap &&
@@ -7878,28 +7890,37 @@ export class LootLaneEngine {
       }
 
       if (isVault) {
-        // High-greed Vault Heist sprint: armored crate + gate vs dense horde column
-        const rarity = rollRarity(
-          {
-            depth: this.currentDepth,
-            sector: this.currentSector,
-            source: 'vault',
-            lootLuck: this.getTotalLootLuck(),
-          },
-          this.lootGuard
-        );
-        this.spawnFlipGate(powerLaneA, this.pickStatGateKind(), null, true);
-        this.spawnCrate(powerLaneB, 'armored', rarity, scale, null, -58);
+        // Unique Vault Heist Gold-Rush wave: pre-flipped Gold Overclock Gate + Vault Guardian escort + rare high-tier crate!
+        this.spawnFlipGate(powerLaneA, Math.random() < 0.45 ? 'troopers' : this.pickStatGateKind(), null, false);
+        if (this.armoredCrateCooldown <= 0) {
+          const rarity = rollRarity(
+            {
+              depth: this.currentDepth,
+              sector: this.currentSector,
+              source: 'vault',
+              lootLuck: this.getTotalLootLuck(),
+            },
+            this.lootGuard
+          );
+          this.spawnShieldBarrier(powerBX, -30, scale * 0.85);
+          this.spawnCrate(powerLaneB, 'armored', rarity, scale, null, -104);
+          this.armoredCrateCooldown = 14.0;
+        } else {
+          this.spawnFlipGate(powerLaneB, this.pickStatGateKind(), null, false);
+        }
+        if (this.countEnemiesByKind('vault_guardian_mech') < 2) {
+          this.spawnEnemy('vault_guardian_mech', hordeX, -58, enemyLevel);
+        }
         this.spawnHordeColumn(
           hordeX,
-          mainCount,
+          Math.max(3, Math.round(mainCount * 0.65)),
           enemyLevel,
-          density.extraBruisers > 0 && Math.random() < 0.45,
+          false,
           spawnExtraBomb,
           density.overchargedChance,
-          Math.max(0, density.extraBruisers - 1)
+          0
         );
-      } else if (roll < 0.48) {
+      } else if (roll < 0.62) {
         // Classic 3-lane triage: Trooper Gate + Stat Gate vs Marching Horde Column!
         this.spawnFlipGate(powerLaneA, 'troopers', null, true);
         this.spawnFlipGate(powerLaneB, this.pickStatGateKind(), null, true);
@@ -7927,8 +7948,8 @@ export class LootLaneEngine {
         if (tripleLane && tertiaryOpen) {
           this.spawnHordeColumn(tertiaryX, tertiaryCount, enemyLevel, false, false, density.overchargedChance);
         }
-      } else if (roll < 0.82) {
-        // Weapon Crate + Flip-Gate vs Marching Horde + Explosive Barrel!
+      } else if (roll < 0.78 && this.armoredCrateCooldown <= 0) {
+        // Weapon Crate + Flip-Gate vs Marching Horde + Explosive Barrel! (paced by cooldown)
         const rarity = rollRarity(
           {
             depth: this.currentDepth,
@@ -7940,6 +7961,7 @@ export class LootLaneEngine {
         );
         this.spawnFlipGate(powerLaneA, Math.random() < 0.55 ? 'troopers' : this.pickStatGateKind(), null, true);
         this.spawnCrate(powerLaneB, 'armored', rarity, scale, null, -58);
+        this.armoredCrateCooldown = 16.0;
         this.spawnHordeColumn(
           hordeX,
           mainCount,
@@ -8070,19 +8092,9 @@ export class LootLaneEngine {
         break;
       }
       case 'barrel_ambush': {
-        // Chain-detonatable barrels inside the Horde lane while 2 Power-Up options tempt you!
-        const rarity = rollRarity(
-          {
-            depth: this.currentDepth,
-            sector: this.currentSector,
-            source: 'standard',
-            lootLuck: this.getTotalLootLuck(),
-            minRarity: clampEncounterFloor(minRarity, this.currentDepth, this.currentSector),
-          },
-          this.lootGuard
-        );
+        // Chain-detonatable barrels inside the Horde lane while 2 Power-Up gates tempt you!
         this.spawnFlipGate(powerLaneA, this.pickStatGateKind(), null, true);
-        this.spawnCrate(powerLaneB, 'armored', rarity, scale, null, -62);
+        this.spawnFlipGate(powerLaneB, 'troopers', null, true);
         this.spawnBarrel(hordeX - 18, -50, scale);
         this.spawnBarrel(hordeX + 18, -94, scale);
         this.spawnHordeColumn(hordeX, basePack + 2, enemyLevel, density.extraBruisers > 0, false, oc, Math.max(0, density.extraBruisers - 1));
@@ -8252,15 +8264,18 @@ export class LootLaneEngine {
       heat.gateStartPenalty + (this.hasAugment('corrupted_gate_protocol') ? 1 : 0);
     const effMin = tmpl.startMin - penaltySteps * tmpl.step;
 
+    const isVaultGoldGate = this.currentNodeKind === 'vault_heist';
     let startVal = tmpl.step;
-    if (startNegative) {
+    if (startNegative && !isVaultGoldGate) {
       const stepsRange = Math.max(1, Math.round((tmpl.startMax - tmpl.startMin) / tmpl.step));
       startVal = tmpl.startMin + Math.floor(Math.random() * (stepsRange + 1)) * tmpl.step;
       startVal -= penaltySteps * tmpl.step;
+    } else if (isVaultGoldGate) {
+      startVal = Math.min(tmpl.maxValue, tmpl.step * 2);
     }
 
     const chargeNeeded = Math.max(26, Math.round(teamDps * tmpl.dpsChargeSeconds));
-    const overclockEligible = Math.random() < OVERCLOCK_CONFIG.gateChance;
+    const overclockEligible = isVaultGoldGate ? true : Math.random() < OVERCLOCK_CONFIG.gateChance;
     const overclockNeeded = Math.max(
       40,
       Math.round(teamDps * OVERCLOCK_CONFIG.gateChargeSeconds * heat.overclockChargeMult)

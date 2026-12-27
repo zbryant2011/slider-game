@@ -397,8 +397,8 @@ export function applyBossRelicToCampaign(campaign: CampaignRunState, relicId: st
   }
   switch (relicId) {
     case 'barracks_uplink':
-      campaign.baseStartingTroopers += 2;
-      campaign.mods.squadFireRateMult = Number((campaign.mods.squadFireRateMult + 0.15).toFixed(2));
+      campaign.baseStartingTroopers += 4;
+      campaign.mods.squadFireRateMult = Number((campaign.mods.squadFireRateMult + 0.3).toFixed(2));
       break;
     case 'overdrive_relay':
       for (const wm of campaign.wingmen) {
@@ -407,43 +407,55 @@ export function applyBossRelicToCampaign(campaign: CampaignRunState, relicId: st
       for (const dr of campaign.drones) {
         if (dr.level < 3) dr.level = (dr.level + 1) as 1 | 2 | 3;
       }
-      campaign.mods.damageMult = Number((campaign.mods.damageMult + 0.2).toFixed(2));
+      campaign.mods.damageMult = Number((campaign.mods.damageMult + 0.35).toFixed(2));
+      campaign.mods.fireRateMult = Number((campaign.mods.fireRateMult + 0.15).toFixed(2));
       break;
     case 'aegis_reactor': {
-      const nextShield = Math.round(campaign.heroMaxShield * 1.35);
+      const nextShield = Math.round(campaign.heroMaxShield * 1.6);
       campaign.heroMaxShield = nextShield;
       campaign.mods.heroMaxShield = nextShield;
-      const heal = Math.round(campaign.heroMaxHp * 0.35);
-      campaign.heroHp = Math.min(campaign.heroMaxHp, campaign.heroHp + heal);
+      campaign.heroMaxHp = Math.round(campaign.heroMaxHp + 40);
+      campaign.mods.heroMaxHp = campaign.heroMaxHp;
+      campaign.heroHp = campaign.heroMaxHp;
       break;
     }
     case 'overcrit_engine':
-      campaign.mods.critChanceAdd = Number((campaign.mods.critChanceAdd + 0.22).toFixed(2));
-      campaign.mods.critDamageAdd = Number((campaign.mods.critDamageAdd + 0.45).toFixed(2));
+      campaign.mods.critChanceAdd = Number((campaign.mods.critChanceAdd + 0.35).toFixed(2));
+      campaign.mods.critDamageAdd = Number((campaign.mods.critDamageAdd + 0.7).toFixed(2));
       break;
     case 'hyper_ammo_forge':
-      campaign.mods.extraPellets += 1;
-      campaign.mods.extraPierce += 1;
-      campaign.mods.fireRateMult = Number((campaign.mods.fireRateMult + 0.2).toFixed(2));
+      campaign.mods.extraPellets += 2;
+      campaign.mods.extraPierce += 2;
+      campaign.mods.fireRateMult = Number((campaign.mods.fireRateMult + 0.3).toFixed(2));
       break;
     case 'syndicate_vault_key':
-      campaign.mods.lootLuckAdd = Number((campaign.mods.lootLuckAdd + 0.3).toFixed(2));
-      campaign.mods.scrapGainMult = Number((campaign.mods.scrapGainMult + 0.5).toFixed(2));
-      campaign.runScrap += 120;
-      campaign.totals.scrapEarned += 120;
+      campaign.mods.lootLuckAdd = Number((campaign.mods.lootLuckAdd + 0.5).toFixed(2));
+      campaign.mods.scrapGainMult = Number((campaign.mods.scrapGainMult + 0.8).toFixed(2));
+      campaign.runScrap += 250;
+      campaign.totals.scrapEarned += 250;
       break;
     case 'glitch_crown':
-      campaign.mods.damageMult = Number((campaign.mods.damageMult + 0.2).toFixed(2));
+      campaign.mods.damageMult = Number((campaign.mods.damageMult + 0.4).toFixed(2));
+      campaign.mods.critChanceAdd = Number((campaign.mods.critChanceAdd + 0.15).toFixed(2));
       break;
     case 'swarm_command_relay':
-      campaign.baseStartingTroopers += 2;
+      campaign.baseStartingTroopers += 4;
+      campaign.mods.squadFireRateMult = Number((campaign.mods.squadFireRateMult + 0.2).toFixed(2));
       break;
     case 'high_roller_beacon':
-      campaign.mods.scrapGainMult = Number((campaign.mods.scrapGainMult + 0.25).toFixed(2));
+      campaign.mods.scrapGainMult = Number((campaign.mods.scrapGainMult + 0.6).toFixed(2));
+      campaign.mods.lootLuckAdd = Number((campaign.mods.lootLuckAdd + 0.3).toFixed(2));
+      campaign.mods.damageMult = Number((campaign.mods.damageMult + 0.2).toFixed(2));
       break;
     case 'prismatic_core':
+      campaign.mods.comboDamageAdd = Number(((campaign.mods.comboDamageAdd ?? 0) + 0.5).toFixed(2));
+      campaign.mods.damageMult = Number((campaign.mods.damageMult + 0.2).toFixed(2));
+      break;
+    case 'dyson_battery':
+      campaign.mods.damageMult = Number((campaign.mods.damageMult + 0.25).toFixed(2));
+      break;
+    case 'elemental_catalyst':
       campaign.mods.comboDamageAdd = Number(((campaign.mods.comboDamageAdd ?? 0) + 0.25).toFixed(2));
       break;
-    // dyson_battery & elemental_catalyst are handled dynamically inside engine.ts
   }
 }

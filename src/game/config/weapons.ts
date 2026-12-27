@@ -35,7 +35,7 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     beamColor: 'rgba(34, 197, 94, 0.78)',
     glowColor: '#4ade80',
     affixSlots: 1,
-    damageMult: 1.1,
+    damageMult: 1.09,
     critBonus: 0.04,
     salvageScrap: 12,
   },
@@ -47,7 +47,7 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     beamColor: 'rgba(56, 189, 248, 0.85)',
     glowColor: '#7dd3fc',
     affixSlots: 2,
-    damageMult: 1.22,
+    damageMult: 1.19,
     critBonus: 0.08,
     salvageScrap: 22,
   },
@@ -59,7 +59,7 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     beamColor: 'rgba(192, 132, 252, 0.9)',
     glowColor: '#e879f9',
     affixSlots: 3,
-    damageMult: 1.36,
+    damageMult: 1.30,
     critBonus: 0.12,
     salvageScrap: 38,
   },
@@ -71,7 +71,7 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     beamColor: 'rgba(255, 136, 0, 0.96)',
     glowColor: '#fbbf24',
     affixSlots: 3,
-    damageMult: 1.52,
+    damageMult: 1.44,
     critBonus: 0.18,
     salvageScrap: 65,
   },
@@ -83,7 +83,7 @@ export const RARITY_TABLE: Record<Rarity, RarityMeta> = {
     beamColor: 'rgba(255, 30, 86, 0.96)',
     glowColor: '#00f0ff',
     affixSlots: 2,
-    damageMult: 1.42,
+    damageMult: 1.36,
     critBonus: 0.14,
     salvageScrap: 60,
   },
@@ -479,11 +479,11 @@ export const DEPTH_BAND_BOUNDS = {
 
 /** Standard-drop rarity weights per depth band (each row sums to 100; Glitched rolls via wildcard/events). */
 export const DEPTH_BAND_RARITY_WEIGHTS: Record<DepthBand, Record<Rarity, number>> = {
-  act1_early: { common: 62, uncommon: 30, rare: 7.5, epic: 0.5, legendary: 0, glitched: 0 },
-  act1_late: { common: 38, uncommon: 40, rare: 19.0, epic: 2.8, legendary: 0.2, glitched: 0 },
-  act2: { common: 18, uncommon: 34, rare: 36.0, epic: 10.5, legendary: 1.5, glitched: 0 },
-  act3: { common: 6, uncommon: 18, rare: 40.0, epic: 30.0, legendary: 6.0, glitched: 0 },
-  endless: { common: 2, uncommon: 10, rare: 34.0, epic: 40.0, legendary: 14.0, glitched: 0 },
+  act1_early: { common: 46, uncommon: 38, rare: 14.0, epic: 2.0, legendary: 0, glitched: 0 },
+  act1_late: { common: 24, uncommon: 40, rare: 27.0, epic: 7.5, legendary: 1.5, glitched: 0 },
+  act2: { common: 10, uncommon: 28, rare: 38.0, epic: 19.5, legendary: 4.5, glitched: 0 },
+  act3: { common: 4, uncommon: 14, rare: 34.0, epic: 36.0, legendary: 12.0, glitched: 0 },
+  endless: { common: 0, uncommon: 8, rare: 26.0, epic: 44.0, legendary: 22.0, glitched: 0 },
 };
 
 export interface DropSourceBandModifier {
@@ -573,12 +573,52 @@ export const ENCOUNTER_FLOOR_CAP: Record<DepthBand, Rarity> = {
 
 /** Soft early anti-drought guard (Depth 1..maxDepth in Sector 1 only). */
 export const LOOT_ANTI_DROUGHT = {
-  maxDepth: 2,
-  /** After this many Commons in a row, the next roll is floored at Uncommon (never 4+ in a row). */
-  maxConsecutiveCommons: 3,
+  maxDepth: 3,
+  /** After this many Commons in a row, the next roll is floored at Uncommon (never 3+ in a row). */
+  maxConsecutiveCommons: 2,
   /** After this many non-Rare+ drops in a row, the next roll is floored at Rare. */
-  rarePityAfter: 9,
+  rarePityAfter: 5,
 };
+
+// ==================== NODE-TIER WEAPON LEVEL PROGRESSION ====================
+
+/** Compound per-level weapon damage scaling across Acts 1, 2, and 3+. */
+export const WEAPON_LEVEL_SCALING = {
+  act1PerLevel: 1.13,
+  act2PerLevel: 1.10,
+  act3PlusPerLevel: 1.08,
+  salvagePerLevel: 0.14,
+} as const;
+
+/** Deterministic base weapon level unlocked by the current Act & Map Depth (Act 1 D1=1 .. A3 D8=24). */
+export function getBaseNodeWeaponLevel(depth: number, sector = 1): number {
+  const s = Math.max(1, Math.round(sector));
+  const d = Math.max(MIN_MAP_DEPTH, Math.min(MAX_MAP_DEPTH, Math.round(depth)));
+  return (s - 1) * MAX_MAP_DEPTH + d;
+}
+
+/** Rolls the weapon level for a drop source (standard = node tier; vault/elite = +0..1; boss = +1). */
+export function rollWeaponLevel(depth: number, sector = 1, source: DropSource = 'standard'): number {
+  const base = getBaseNodeWeaponLevel(depth, sector);
+  if (source === 'boss') return base + 1;
+  if (source === 'vault' || source === 'elite') {
+    return base + (Math.random() < 0.5 ? 1 : 0);
+  }
+  return base;
+}
+
+/** Smooth compounding damage multiplier for a weapon's level (tracks enemy HP scaling per node). */
+export function getWeaponLevelDamageMult(level: number): number {
+  const lv = Math.max(1, Math.round(level));
+  const act1Steps = Math.min(7, Math.max(0, lv - 1));
+  const act2Steps = Math.min(8, Math.max(0, lv - 8));
+  const act3Steps = Math.max(0, lv - 16);
+  return (
+    Math.pow(WEAPON_LEVEL_SCALING.act1PerLevel, act1Steps) *
+    Math.pow(WEAPON_LEVEL_SCALING.act2PerLevel, act2Steps) *
+    Math.pow(WEAPON_LEVEL_SCALING.act3PlusPerLevel, act3Steps)
+  );
+}
 
 /**
  * Lane weapon drops whose DPS is strictly more than this fraction lower than the currently

@@ -41,7 +41,7 @@ export const MAP_NODE_META: Record<MapNodeType, MapNodeMeta> = {
     icon: '💎',
     color: '#fbbf24',
     glow: 'rgba(251, 191, 36, 0.38)',
-    subtitle: '40s greed sprint · Loot-Speeder & Vaults',
+    subtitle: '36s gold rush · 2× Scrap, dual Speeders & Gold Gates',
     isCombat: true,
   },
   chop_shop: {
@@ -61,7 +61,7 @@ export const MAP_NODE_META: Record<MapNodeType, MapNodeMeta> = {
     icon: '⚡',
     color: '#22c55e',
     glow: 'rgba(34, 197, 94, 0.36)',
-    subtitle: 'Pit stop · Repair, Tune-Up or +1 Base',
+    subtitle: 'Exclusive Bay · Full Overhaul, Masterwork Forge or +3 Base',
     isCombat: false,
   },
   glitch_signal: {
@@ -81,7 +81,7 @@ export const MAP_NODE_META: Record<MapNodeType, MapNodeMeta> = {
     icon: '👑',
     color: '#ff7b00',
     glow: 'rgba(255, 123, 0, 0.48)',
-    subtitle: 'Act Boss Interchange · Boss Relic finale',
+    subtitle: 'Act Boss · High-tier Boss Relic + Lv+2 Legendary',
     isCombat: true,
   },
 };

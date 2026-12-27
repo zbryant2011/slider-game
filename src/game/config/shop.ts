@@ -38,6 +38,8 @@ export const SHOP_CONFIG = {
   emergencyRepairPct: 0.3,
   baseTrooperBaseCost: 90,
   baseTrooperCostStep: 55,
+  weaponLevelSyncBaseCost: 40,
+  weaponLevelSyncPerLevelCost: 30,
   shopRerollScrapCost: 45,
   shopRerollCostStep: 25,
 };
@@ -81,12 +83,26 @@ export function getShopRerollCost(paidRerollsUsed: number, heatLevel = 0): numbe
   );
 }
 
-/** Escalating Scrap price for +1 Base Starting Trooper at the Chop Shop. */
+/** Escalating Scrap price for +1 Base Starting Trooper (retained for compatibility). */
 export function getBaseTrooperShopCost(campaign: CampaignRunState): number {
   const purchased = Math.max(0, campaign.baseStartingTroopers - BALANCE.startingTroopers);
   return getShopPrice(
     SHOP_CONFIG.baseTrooperBaseCost + purchased * SHOP_CONFIG.baseTrooperCostStep,
     campaign.heatLevel ?? 0
+  );
+}
+
+/** Scrap price to sync an equipped weapon up to the current node's unlocked level tier. */
+export function getWeaponLevelSyncCost(
+  weaponLevel: number,
+  targetLevel: number,
+  heatLevel = 0
+): number {
+  const levels = Math.max(0, Math.round(targetLevel) - Math.round(weaponLevel));
+  if (levels <= 0) return 0;
+  return getShopPrice(
+    SHOP_CONFIG.weaponLevelSyncBaseCost + (levels - 1) * SHOP_CONFIG.weaponLevelSyncPerLevelCost,
+    heatLevel
   );
 }
 
@@ -122,11 +138,11 @@ function makeWeaponOffer(
   return {
     id: `shop-${shopOfferUid++}`,
     kind: 'weapon',
-    title: weapon.name,
+    title: `LV.${weapon.level} ${weapon.name}`,
     subtitle: weapon.glitchQuirkName
       ? `${maker.code} · ${elemPill} · ${weapon.glitchQuirkName}`
-      : `${RARITY_TABLE[weapon.rarity].label} ${weapon.shortName} · ${maker.code} · ${elemPill}`,
-    badge: isBlackMarket ? 'BLACK-MARKET' : `${maker.code} ${weapon.shortName}`,
+      : `LV.${weapon.level} ${RARITY_TABLE[weapon.rarity].label} ${weapon.shortName} · ${maker.code} · ${elemPill}`,
+    badge: isBlackMarket ? `LV.${weapon.level} BLACK-MARKET` : `LV.${weapon.level} ${maker.code} ${weapon.shortName}`,
     rarity: weapon.rarity,
     cost: freeByCrown ? 0 : getShopPrice(baseCost, campaign.heatLevel ?? 0),
     stats,
