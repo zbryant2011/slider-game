@@ -41,6 +41,22 @@ import {
 } from './game/config/shop';
 import { pickGlitchEvent, resolveGlitchChoice } from './game/config/events';
 import {
+  applyPermanentUpgradeToCampaign,
+  generatePermanentUpgradeChoices,
+  type NodeScrapBountyBreakdown,
+} from './game/config/rewards';
+import {
+  attachPermanentUpgradeToLastTelemetry,
+  buildNodeTelemetryRecord,
+  clearTelemetryRecords,
+  exportTelemetryCsv,
+  exportTelemetryReportText,
+  filterTelemetryByLastRuns,
+  getTelemetrySummaryStats,
+  loadTelemetryRecords,
+  recordNodeTelemetry,
+} from './game/telemetry';
+import {
   applyBossRelicToCampaign,
   applyCombatNodeResult,
   applyDraftOptionToCampaign,
@@ -248,6 +264,7 @@ function boot(): void {
 
   const contractToast = getEl<HTMLElement>('contract-toast');
   const overlayDossier = getEl<HTMLElement>('overlay-dossier');
+  const overlaySettings = getEl<HTMLElement>('overlay-settings');
   const dossierTitle = getEl<HTMLElement>('dossier-title');
   const dossierModePill = getEl<HTMLElement>('dossier-mode-pill');
   const dossierBody = getEl<HTMLElement>('dossier-body');
@@ -359,6 +376,27 @@ function boot(): void {
   const btnPause = getEl<HTMLButtonElement>('btn-pause');
   const btnResume = getEl<HTMLButtonElement>('btn-resume');
   const btnPauseBuild = getEl<HTMLButtonElement>('btn-pause-build');
+  const btnPauseSettings = getEl<HTMLButtonElement>('btn-pause-settings');
+  const btnOpenSettingsStart = getEl<HTMLButtonElement>('btn-open-settings-start');
+  const btnMapSettings = getEl<HTMLButtonElement>('btn-map-settings');
+  const btnSettingsClose = getEl<HTMLButtonElement>('btn-settings-close');
+  const btnSettingsCloseX = getEl<HTMLButtonElement>('btn-settings-close-x');
+  const setCheckSfx = getEl<HTMLInputElement>('set-check-sfx');
+  const setCheckMusic = getEl<HTMLInputElement>('set-check-music');
+  const setSliderMusicVol = getEl<HTMLInputElement>('set-slider-musicvol');
+  const setValMusicVol = getEl<HTMLElement>('set-val-musicvol');
+  const setSelectQuality = getEl<HTMLSelectElement>('set-select-quality');
+  const setTelemetryCount = getEl<HTMLElement>('set-telemetry-count');
+  const setTelemetryLimit = getEl<HTMLSelectElement>('set-telemetry-limit');
+  const btnTelemetryCsv = getEl<HTMLButtonElement>('btn-telemetry-csv');
+  const btnTelemetryTxt = getEl<HTMLButtonElement>('btn-telemetry-txt');
+  const btnTelemetryCopy = getEl<HTMLButtonElement>('btn-telemetry-copy');
+  const btnTelemetryClear = getEl<HTMLButtonElement>('btn-telemetry-clear');
+  const ncBountyBanner = getEl<HTMLElement>('nc-bounty-banner');
+  const ncUpgradeDraft = getEl<HTMLElement>('nc-upgrade-draft');
+  const ncUpgradeKicker = getEl<HTMLElement>('nc-upgrade-kicker');
+  const ncUpgradeChoices = getEl<HTMLElement>('nc-upgrade-choices');
+  const bcBountyBanner = getEl<HTMLElement>('bc-bounty-banner');
   const btnRestartPause = getEl<HTMLButtonElement>('btn-restart-pause');
   const btnPauseMap = getEl<HTMLButtonElement>('btn-pause-map');
   const btnRetry = getEl<HTMLButtonElement>('btn-retry');
@@ -1989,6 +2027,7 @@ function boot(): void {
     overlayPause.classList.add('hidden');
     overlayGarage.classList.add('hidden');
     overlayDossier.classList.add('hidden');
+    overlaySettings.classList.add('hidden');
     overlaySummary.classList.add('hidden');
   }
 
@@ -2868,6 +2907,8 @@ function boot(): void {
     btnNcMap.textContent =
       result.depth === 1 ? 'OPEN HIGHWAY ROUTE MAP →' : 'CHOOSE NEXT ROUTE →';
 
+    renderBountyBanner(ncBountyBanner, result.scrapBounty, result.nodeKind);
+
     ncStats.innerHTML = `
       <div class="stat-box">
         <span>SCRAP</span>
@@ -2902,6 +2943,7 @@ function boot(): void {
     `;
 
     if (result.nodeKind === 'elite_convoy' && campaign) {
+      ncUpgradeDraft.classList.add('hidden');
       ncEliteDraft.classList.remove('hidden');
       btnNcMap.disabled = true;
       let elitePicked = false;
@@ -2987,6 +3029,12 @@ function boot(): void {
             saveCampaignRun(activeCampaign);
             runContractCheck(activeCampaign);
             engine.audio.playLootPickup(opt.rarity);
+            attachPermanentUpgradeToLastTelemetry(
+              activeCampaign.runId,
+              result.sector,
+              result.depth,
+              `Elite: ${opt.title}`
+            );
             showToast(`ELITE REWARD: ${opt.title.toUpperCase()}`, meta.color);
             ncEliteBanishPill.classList.add('hidden');
             Array.from(ncEliteChoices.querySelectorAll('button')).forEach((b) => {
@@ -3040,8 +3088,63 @@ function boot(): void {
       };
 
       renderEliteDraft();
+    } else if (campaign) {
+      ncEliteDraft.classList.add('hidden');
+      ncUpgradeDraft.classList.remove('hidden');
+      ncUpgradeKicker.textContent =
+        result.nodeKind === 'vault_heist'
+          ? 'VAULT PERMANENT UPGRADE // SELECT 1 OF 3 (BOOSTED)'
+          : 'PERMANENT UPGRADE // SELECT 1 OF 3';
+      btnNcMap.disabled = true;
+      let upgradePicked = false;
+      const upgradeOptions = generatePermanentUpgradeChoices(campaign, result.nodeKind, 3);
+      ncUpgradeChoices.innerHTML = '';
+
+      upgradeOptions.forEach((opt) => {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'draft-option';
+        card.style.borderColor = opt.color;
+        card.style.borderLeftColor = opt.color;
+        card.style.boxShadow = `0 0 14px ${opt.color}28`;
+        const statsHtml = opt.stats
+          .map((s) => `<span class="draft-stat-chip">${escapeHtml(s)}</span>`)
+          .join('');
+        card.innerHTML = `
+          <div class="draft-opt-head">
+            <span class="draft-opt-badge" style="color:${escapeHtml(opt.color)};background:${escapeHtml(opt.color)}22">${escapeHtml(opt.badge)}</span>
+            <span class="draft-opt-rarity" style="color:${escapeHtml(opt.color)}">PERMANENT</span>
+          </div>
+          <div class="draft-opt-title" style="color:${escapeHtml(opt.color)}">${opt.icon} ${escapeHtml(opt.title)}</div>
+          <div class="draft-opt-sub">${escapeHtml(opt.subtitle)}</div>
+          <div class="draft-opt-stats">${statsHtml}</div>
+        `;
+        card.addEventListener('click', () => {
+          if (!activeCampaign || upgradePicked) return;
+          upgradePicked = true;
+          applyPermanentUpgradeToCampaign(activeCampaign, opt);
+          attachPermanentUpgradeToLastTelemetry(
+            activeCampaign.runId,
+            result.sector,
+            result.depth,
+            `${opt.title} (${opt.stats.join(', ')})`
+          );
+          syncCodexSafe(activeCampaign);
+          saveCampaignRun(activeCampaign);
+          runContractCheck(activeCampaign);
+          engine.audio.playLootPickup(result.nodeKind === 'vault_heist' ? 'epic' : 'rare');
+          showToast(`UPGRADE INSTALLED: ${opt.title.toUpperCase()}`, opt.color);
+          Array.from(ncUpgradeChoices.querySelectorAll('button')).forEach((b) => {
+            (b as HTMLButtonElement).disabled = true;
+            b.style.opacity = b === card ? '1' : '0.35';
+          });
+          btnNcMap.disabled = false;
+        });
+        ncUpgradeChoices.appendChild(card);
+      });
     } else {
       ncEliteDraft.classList.add('hidden');
+      ncUpgradeDraft.classList.add('hidden');
       btnNcMap.disabled = false;
     }
 
@@ -3068,6 +3171,7 @@ function boot(): void {
     const nextInfo = getActConfig(nextAct);
     bcKicker.textContent = `ACT ${result.sector} BOSS DESTROYED`;
     bcTitle.textContent = 'CHOOSE A BOSS RELIC';
+    renderBountyBanner(bcBountyBanner, result.scrapBounty, 'boss_interchange');
     bcRelicSub.textContent = nextInfo.isEndless
       ? `Run-defining Overdrive tech — persists into Endless Act ${nextInfo.act}`
       : `Run-defining Overdrive tech — persists into Act ${nextInfo.act}: ${nextInfo.config.name}`;
@@ -3203,6 +3307,43 @@ function boot(): void {
       activeCampaign = createCampaignRun();
     }
     applyCombatNodeResult(activeCampaign, result);
+
+    if (result.telemetry) {
+      const nodeSeq = activeCampaign.totals.combatNodesCleared + (result.victory ? 0 : 1);
+      recordNodeTelemetry(
+        buildNodeTelemetryRecord({
+          runId: activeCampaign.runId,
+          nodeSeq: Math.max(1, nodeSeq),
+          runnerId: activeCampaign.runnerId,
+          heatLevel: activeCampaign.heatLevel ?? 0,
+          sector: result.sector,
+          depth: result.depth,
+          nodeKind: result.nodeKind,
+          victory: result.victory,
+          durationSec: result.stats.elapsedSeconds,
+          weaponArchetype: result.weapon.archetype,
+          weaponRarity: result.weapon.rarity,
+          weaponElement: result.weapon.element,
+          weaponLevel: result.weapon.level ?? 1,
+          weaponDps: result.weapon.dps,
+          wingmenCount: result.wingmen.length,
+          dronesCount: result.drones.length,
+          augmentCount: result.augmentIds.length,
+          relicCount: activeCampaign.relicIds.length,
+          damageMult: result.mods.damageMult,
+          fireRateMult: result.mods.fireRateMult,
+          critChanceTotal: result.critChanceTotal ?? result.weapon.critChance,
+          totalDamageDealt: result.stats.totalDamage,
+          gatesFlipped: result.stats.gatesFlipped,
+          cratesBroken: result.stats.cratesBroken,
+          vaultsCracked: result.stats.vaultsCracked,
+          combosTriggered: result.stats.combosTriggered,
+          scrapEarnedNode: result.scrapEarned,
+          scrapBankEnd: result.runScrap,
+          sample: result.telemetry,
+        })
+      );
+    }
 
     if (result.lowHpEliteClear) {
       careerHistory.lifetime.hasLowHpEliteClear = true;
@@ -3486,6 +3627,158 @@ function boot(): void {
 
   btnPauseBuild.addEventListener('click', () => {
     openDossier('build', 'pause');
+  });
+
+  function renderBountyBanner(
+    el: HTMLElement,
+    bounty: NodeScrapBountyBreakdown | undefined,
+    nodeKind: CombatNodeKind
+  ): void {
+    if (!bounty || bounty.total <= 0) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+      return;
+    }
+    const label =
+      nodeKind === 'boss_interchange'
+        ? 'BOSS BOUNTY'
+        : nodeKind === 'elite_convoy'
+          ? 'ELITE BOUNTY'
+          : nodeKind === 'vault_heist'
+            ? 'VAULT PAYOUT'
+            : 'CLASH BOUNTY';
+    const chips: string[] = [`Base +${bounty.base}`];
+    if (bounty.multBonus > 0) chips.push(`Scrap Mult +${bounty.multBonus}`);
+    if (bounty.speederBonus > 0) chips.push(`Speeder +${bounty.speederBonus}`);
+    if (bounty.interestBonus > 0) chips.push(`Interest +${bounty.interestBonus}`);
+
+    el.innerHTML = `
+      <span class="nc-bounty-main">${label}: +⚙ ${bounty.total} SCRAP</span>
+      <div class="nc-bounty-chips">${chips.map((c) => `<span class="nc-bounty-chip">${escapeHtml(c)}</span>`).join('')}</div>
+    `;
+    el.classList.remove('hidden');
+  }
+
+  let settingsReturnTarget: 'title' | 'map' | 'pause' = 'title';
+
+  function refreshSettingsUi(): void {
+    const summary = getTelemetrySummaryStats();
+    setTelemetryCount.textContent = `Recorded: ${summary.totalRuns} run${summary.totalRuns === 1 ? '' : 's'} · ${summary.totalNodes} combat node${summary.totalNodes === 1 ? '' : 's'}`;
+    setCheckSfx.checked = !engine.audio.isMuted();
+    setCheckMusic.checked = checkMusic.checked;
+    setSliderMusicVol.value = sliderMusicVol.value;
+    setValMusicVol.textContent = valMusicVol.textContent;
+  }
+
+  function openSettings(returnTo: 'title' | 'map' | 'pause'): void {
+    settingsReturnTarget = returnTo;
+    refreshSettingsUi();
+    overlaySettings.classList.remove('hidden');
+  }
+
+  function closeSettings(): void {
+    overlaySettings.classList.add('hidden');
+    if (settingsReturnTarget === 'title') {
+      overlayStart.classList.remove('hidden');
+    } else if (settingsReturnTarget === 'map') {
+      overlayMap.classList.remove('hidden');
+    } else if (settingsReturnTarget === 'pause') {
+      overlayPause.classList.remove('hidden');
+    }
+  }
+
+  function downloadTextFile(filename: string, content: string, mimeType: string): void {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  btnOpenSettingsStart.addEventListener('click', () => openSettings('title'));
+  btnMapSettings.addEventListener('click', () => openSettings('map'));
+  btnPauseSettings.addEventListener('click', () => openSettings('pause'));
+  btnSettingsClose.addEventListener('click', () => closeSettings());
+  btnSettingsCloseX.addEventListener('click', () => closeSettings());
+
+  setCheckSfx.addEventListener('change', () => {
+    const currentlyMuted = engine.audio.isMuted();
+    const shouldBeMuted = !setCheckSfx.checked;
+    if (currentlyMuted !== shouldBeMuted) {
+      syncMuteButtons(engine.audio.toggleMute());
+    }
+  });
+
+  setCheckMusic.addEventListener('change', () => {
+    checkMusic.checked = setCheckMusic.checked;
+    engine.audio.setMusicEnabled(setCheckMusic.checked);
+  });
+
+  setSliderMusicVol.addEventListener('input', () => {
+    const vol = Number(setSliderMusicVol.value);
+    sliderMusicVol.value = setSliderMusicVol.value;
+    const pct = `${Math.round(vol * 100)}%`;
+    valMusicVol.textContent = pct;
+    setValMusicVol.textContent = pct;
+    engine.audio.setMusicVolume(vol);
+  });
+
+  setSelectQuality.addEventListener('change', () => {
+    const val = setSelectQuality.value as QualityOverride;
+    engine.setQualityOverride(val);
+    showToast(`QUALITY: ${val.toUpperCase()}`, '#38e8ff');
+  });
+
+  btnTelemetryCsv.addEventListener('click', () => {
+    const limit = Number(setTelemetryLimit.value) || 0;
+    const rows = filterTelemetryByLastRuns(loadTelemetryRecords(), limit);
+    if (rows.length === 0) {
+      showToast('NO TELEMETRY LOGS RECORDED YET', '#fb923c');
+      return;
+    }
+    const csv = exportTelemetryCsv(rows);
+    const suffix = limit > 0 ? `last${limit}runs` : 'all';
+    downloadTextFile(`loot-lane-telemetry-${suffix}.csv`, csv, 'text/csv;charset=utf-8');
+    showToast(`EXPORTED ${rows.length} NODES (.CSV)`, '#22c55e');
+  });
+
+  btnTelemetryTxt.addEventListener('click', () => {
+    const limit = Number(setTelemetryLimit.value) || 0;
+    const rows = filterTelemetryByLastRuns(loadTelemetryRecords(), limit);
+    if (rows.length === 0) {
+      showToast('NO TELEMETRY LOGS RECORDED YET', '#fb923c');
+      return;
+    }
+    const report = exportTelemetryReportText(rows);
+    const suffix = limit > 0 ? `last${limit}runs` : 'all';
+    downloadTextFile(`loot-lane-telemetry-report-${suffix}.txt`, report, 'text/plain;charset=utf-8');
+    showToast(`EXPORTED ${rows.length} NODES (.TXT)`, '#38e8ff');
+  });
+
+  btnTelemetryCopy.addEventListener('click', async () => {
+    const limit = Number(setTelemetryLimit.value) || 0;
+    const rows = filterTelemetryByLastRuns(loadTelemetryRecords(), limit);
+    if (rows.length === 0) {
+      showToast('NO TELEMETRY LOGS RECORDED YET', '#fb923c');
+      return;
+    }
+    const report = exportTelemetryReportText(rows);
+    try {
+      await navigator.clipboard.writeText(report);
+      showToast(`COPIED ${rows.length}-NODE REPORT`, '#22c55e');
+    } catch {
+      showToast('CLIPBOARD BLOCKED — USE EXPORT .TXT', '#fb923c');
+    }
+  });
+
+  btnTelemetryClear.addEventListener('click', () => {
+    clearTelemetryRecords();
+    refreshSettingsUi();
+    showToast('TELEMETRY LOGS CLEARED', '#f43f8e');
   });
 
   btnDossierClose.addEventListener('click', closeDossier);

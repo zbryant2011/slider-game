@@ -5039,16 +5039,13 @@ export class SynthwaveRenderer {
       const isTrooper = b.source === 'trooper';
       const isVeteran = b.source === 'veteran';
       const isCrit = b.critTier >= 1;
-      const isElementalTinted =
-        b.element !== null &&
-        !isCrit &&
-        (b.source === 'hero' || b.source === 'wingman' || b.source === 'drone');
-      const color = isVeteran
-        ? '#fbbf24'
-        : isElementalTinted && b.element
-          ? ELEMENT_META[b.element].color
+      const visualElem = b.visualElement ?? b.element;
+      const isElementalTinted = visualElem !== null && !isCrit;
+      const color =
+        isElementalTinted && visualElem
+          ? ELEMENT_META[visualElem].color
           : b.color;
-      const scale = isTrooper ? 0.82 : isVeteran ? 1.04 : 1;
+      const scale = isTrooper ? 0.76 : isVeteran ? 0.92 : 1;
       ctx.scale(scale, scale);
 
       switch (b.archetype) {

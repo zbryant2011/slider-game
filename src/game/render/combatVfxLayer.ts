@@ -222,29 +222,30 @@ export class CombatVfxLayer {
       if (!b.active) continue;
 
       const profile = WEAPON_VFX_PROFILES[b.archetype] ?? WEAPON_VFX_PROFILES.pulse_repeater;
-      const elemProfile = b.element ? ELEMENT_VFX_PROFILES[b.element] : null;
+      const visualElem = b.visualElement ?? b.element;
+      const elemProfile = visualElem ? ELEMENT_VFX_PROFILES[visualElem] : null;
       const isTrooper = b.source === 'trooper';
       const isVeteran = b.source === 'veteran';
 
       // Heading angle (sprites point UP = -Y, so angle 0 = (0, -1))
       const angle = Math.atan2(b.vy, b.vx) + Math.PI * 0.5;
 
-      // Allied Fire Stratification (Section 4.1)
+      // Allied Fire Stratification — troopers & veterans inherit the hero gun's silhouette & element!
       let scaleMult = 1.0;
       let coreAlpha = 1.0;
       let drawGlow = true;
       let drawTrail = trailDensity > 0;
 
       if (isTrooper) {
-        scaleMult = 0.72;
-        coreAlpha = 0.52;
-        drawGlow = false;
+        scaleMult = 0.68;
+        coreAlpha = 0.74;
+        drawGlow = Boolean(elemProfile);
         drawTrail = false;
       } else if (isVeteran) {
-        scaleMult = 0.9;
-        coreAlpha = 0.78;
+        scaleMult = 0.86;
+        coreAlpha = 0.9;
         drawGlow = true;
-        drawTrail = false;
+        drawTrail = trailDensity >= 0.55;
       } else {
         if (b.critTier === 1) scaleMult = 1.12;
         else if (b.critTier === 2) scaleMult = 1.22;
@@ -259,19 +260,22 @@ export class CombatVfxLayer {
       // Core-vs-Rim Elemental Tinting (Section 4.4 — NEVER suppressed by crits!)
       let coreTint: number;
       let glowTint: number;
-      if (isVeteran) {
-        coreTint = 0xfbbf24;
-        glowTint = 0xfef08a;
-      } else if (bounceStacks >= 3) {
+      if (bounceStacks >= 3) {
         coreTint = 0xfef08a;
         glowTint = 0xfef08a;
       } else if (elemProfile) {
-        // 70% white / 30% weapon base preserves archetype silhouette; glow is 100% element color
+        // Preserve archetype silhouette with full elemental rim/glow for Hero, Veterans, and Troopers
         coreTint =
           b.archetype === 'gyro_rocket_pod'
             ? 0xffffff
-            : blendHexTowardWhite(profile.baseTint, 0.7);
+            : blendHexTowardWhite(profile.baseTint, isVeteran ? 0.8 : 0.7);
         glowTint = elemProfile.primaryHex;
+      } else if (isVeteran) {
+        coreTint =
+          b.archetype === 'gyro_rocket_pod'
+            ? 0xffffff
+            : blendHexTowardWhite(profile.baseTint, 0.45);
+        glowTint = profile.baseTint;
       } else {
         coreTint = b.archetype === 'gyro_rocket_pod' ? 0xffffff : profile.baseTint;
         glowTint = profile.baseTint;
@@ -315,10 +319,10 @@ export class CombatVfxLayer {
           g.anchor.set(0.5);
           g.position.set(b.x, b.y);
           g.rotation = angle;
-          const gScale = (isVeteran ? 0.8 : 1.0) * scaleMult * closeRangeBoost;
+          const gScale = (isTrooper ? 0.72 : isVeteran ? 0.85 : 1.0) * scaleMult * closeRangeBoost;
           g.scale.set(profile.glowScaleX * gScale, profile.glowScaleY * gScale);
           g.tint = glowTint;
-          g.alpha = isVeteran ? 0.25 : elemProfile ? 0.62 : 0.44;
+          g.alpha = isTrooper ? 0.3 : isVeteran ? (elemProfile ? 0.46 : 0.32) : elemProfile ? 0.62 : 0.44;
         }
       }
 
