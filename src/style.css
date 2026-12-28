@@ -4264,3 +4264,119 @@ body {
   color: #ecfeff;
 }
 
+
+
+/* ==================== End-of-Node Bounty Banner & Settings Modal ==================== */
+.nc-bounty-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 9px 12px;
+  margin: 4px 0 6px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, rgba(251, 146, 60, 0.18), rgba(250, 204, 21, 0.12));
+  border: 1px solid rgba(251, 146, 60, 0.45);
+  box-shadow: 0 0 14px rgba(251, 146, 60, 0.16);
+}
+.nc-bounty-main {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #fde047;
+}
+.nc-bounty-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.nc-bounty-chip {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(15, 11, 34, 0.72);
+  border: 1px solid rgba(251, 146, 60, 0.35);
+  color: #fed7aa;
+}
+.build-meta-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.settings-link-btn {
+  color: #38e8ff;
+}
+.settings-card {
+  max-width: 390px;
+  width: 100%;
+  max-height: 88vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.settings-section {
+  background: rgba(12, 10, 28, 0.76);
+  border: 1px solid rgba(56, 232, 255, 0.22);
+  border-radius: 12px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.settings-section-title {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #38e8ff;
+}
+.settings-desc {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: rgba(226, 232, 240, 0.76);
+}
+.settings-toggle-row,
+.settings-row-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+.settings-select {
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  border: 1px solid rgba(56, 232, 255, 0.35);
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.settings-telemetry-meta {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fde047;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(250, 204, 21, 0.1);
+  border: 1px solid rgba(250, 204, 21, 0.28);
+}
+.settings-export-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.settings-action-btn,
+.settings-danger-btn {
+  padding: 9px 8px !important;
+  font-size: 11px !important;
+}
+.settings-danger-btn {
+  border-color: rgba(244, 63, 94, 0.45) !important;
+  color: #fda4af !important;
+}

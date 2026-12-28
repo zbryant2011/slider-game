@@ -592,9 +592,14 @@
 
             <div class="build-meta-row">
               <span class="build-version-tag" id="build-version-tag">BUILD --</span>
-              <button id="btn-check-update-start" class="build-check-btn" type="button">
-                Check for update
-              </button>
+              <div class="build-meta-actions">
+                <button id="btn-open-settings-start" class="build-check-btn settings-link-btn" type="button">
+                  ⚙ Settings &amp; Logs
+                </button>
+                <button id="btn-check-update-start" class="build-check-btn" type="button">
+                  Check for update
+                </button>
+              </div>
             </div>
           </div>
         </section>
@@ -613,6 +618,7 @@
               <div class="hud-actions">
                 <button id="btn-map-build" class="icon-btn build-btn" type="button" aria-label="Inspect build" title="Inspect Build">BLD</button>
                 <button id="btn-map-mute" class="icon-btn" type="button" aria-label="Toggle sound">🔊</button>
+                <button id="btn-map-settings" class="icon-btn" type="button" aria-label="Settings and Telemetry" title="Settings &amp; Telemetry">⚙</button>
                 <button id="btn-map-debug" class="icon-btn dev-btn" type="button" aria-label="Playtest panel">DEV</button>
                 <button id="btn-map-title" class="icon-btn" type="button" aria-label="Save and exit to title" title="Save &amp; Title">⌂</button>
               </div>
@@ -743,7 +749,14 @@
               <span class="summary-kicker" id="nc-kicker">ACT 1 · DEPTH 1/8 CLEARED</span>
               <h2 id="nc-title">NODE CLEARED</h2>
             </div>
+            <div class="nc-bounty-banner hidden" id="nc-bounty-banner"></div>
             <div class="stats-grid nc-stats-grid" id="nc-stats"></div>
+            <div class="elite-draft-section hidden" id="nc-upgrade-draft">
+              <div class="draft-header-row">
+                <span class="draft-kicker" id="nc-upgrade-kicker">PERMANENT UPGRADE // SELECT 1 OF 3</span>
+              </div>
+              <div class="draft-choices" id="nc-upgrade-choices"></div>
+            </div>
             <div class="elite-draft-section hidden" id="nc-elite-draft">
               <div class="draft-header-row">
                 <span class="draft-kicker">ELITE CONVOY REWARD // SELECT 1</span>
@@ -761,6 +774,7 @@
             <div class="summary-header">
               <span class="summary-kicker" id="bc-kicker">ACT 1 BOSS DESTROYED</span>
               <h2 id="bc-title">CHOOSE A BOSS RELIC</h2>
+              <div class="nc-bounty-banner hidden" id="bc-bounty-banner"></div>
             </div>
             <div id="bc-relic-phase">
               <p class="draft-sub" id="bc-relic-sub">Run-defining Overdrive tech — persists into the next Act</p>
@@ -823,10 +837,82 @@
             <div class="btn-stack">
               <button id="btn-resume" class="primary-btn" type="button">RESUME RUN</button>
               <button id="btn-pause-build" class="secondary-btn" type="button">INSPECT BUILD</button>
+              <button id="btn-pause-settings" class="secondary-btn" type="button">⚙ SETTINGS &amp; TELEMETRY</button>
               <button id="btn-restart-pause" class="secondary-btn" type="button">RESTART NODE</button>
               <button id="btn-pause-map" class="secondary-btn" type="button">ABORT TO MAP</button>
               <button id="btn-check-update-pause" class="secondary-btn" type="button">CHECK FOR UPDATE</button>
             </div>
+          </div>
+        </section>
+
+        <!-- Settings & Telemetry Export Overlay -->
+        <section class="overlay hidden" id="overlay-settings" aria-label="Settings and Telemetry">
+          <div class="overlay-card settings-card">
+            <div class="shop-header">
+              <div>
+                <span class="emblem-tag" style="color:#38e8ff">SYSTEM // AUDIO &amp; TUNING LOGS</span>
+                <h2 style="color:#38e8ff">SETTINGS</h2>
+              </div>
+              <button id="btn-settings-close-x" class="debug-close-btn" type="button" aria-label="Close settings">✕</button>
+            </div>
+
+            <div class="settings-section">
+              <div class="settings-section-title">AUDIO &amp; DISPLAY</div>
+              <label class="settings-toggle-row">
+                <span>Sound &amp; SFX Enabled</span>
+                <input type="checkbox" id="set-check-sfx" checked />
+              </label>
+              <label class="settings-toggle-row">
+                <span>Highway Synthwave Music</span>
+                <input type="checkbox" id="set-check-music" checked />
+              </label>
+              <label class="debug-slider-row">
+                <div class="debug-slider-meta">
+                  <span>Music Volume</span>
+                  <strong id="set-val-musicvol">75%</strong>
+                </div>
+                <input type="range" id="set-slider-musicvol" min="0" max="1" step="0.05" value="0.75" />
+              </label>
+              <div class="settings-row-inline">
+                <span>Visual Quality</span>
+                <select id="set-select-quality" class="settings-select">
+                  <option value="auto">Auto</option>
+                  <option value="high">High</option>
+                  <option value="medium">Medium</option>
+                  <option value="low">Low</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="settings-section">
+              <div class="settings-section-title">PROGRESSION &amp; FEEL TELEMETRY</div>
+              <p class="settings-desc">
+                Logs per-node DPS, TTK, overkill %, idle time, enemy HP scaling, and damage taken for data-driven balance tuning.
+              </p>
+              <div class="settings-telemetry-meta">
+                <span id="set-telemetry-count">Recorded: 0 runs · 0 nodes</span>
+              </div>
+              <div class="settings-row-inline">
+                <span>Export Last N Runs</span>
+                <select id="set-telemetry-limit" class="settings-select">
+                  <option value="5">Last 5 Runs</option>
+                  <option value="10" selected>Last 10 Runs</option>
+                  <option value="20">Last 20 Runs</option>
+                  <option value="50">Last 50 Runs</option>
+                  <option value="0">All Recorded Runs</option>
+                </select>
+              </div>
+              <div class="settings-export-grid">
+                <button id="btn-telemetry-csv" class="primary-btn settings-action-btn" type="button">EXPORT .CSV</button>
+                <button id="btn-telemetry-txt" class="secondary-btn settings-action-btn" type="button">EXPORT REPORT .TXT</button>
+              </div>
+              <div class="settings-export-grid">
+                <button id="btn-telemetry-copy" class="secondary-btn settings-action-btn" type="button">COPY TO CLIPBOARD</button>
+                <button id="btn-telemetry-clear" class="secondary-btn settings-danger-btn" type="button">CLEAR LOGS</button>
+              </div>
+            </div>
+
+            <button id="btn-settings-close" class="primary-btn" type="button">DONE</button>
           </div>
         </section>
 

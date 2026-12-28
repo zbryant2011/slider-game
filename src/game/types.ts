@@ -372,6 +372,9 @@ export interface CombatNodeParams {
 }
 
 /** Outcome of one combat node, written back into the campaign via applyCombatNodeResult(). */
+import type { NodeScrapBountyBreakdown } from './config/rewards';
+import type { NodeTelemetrySample } from './telemetry';
+
 export interface CombatNodeResult {
   victory: boolean;
   nodeKind: CombatNodeKind;
@@ -396,6 +399,10 @@ export interface CombatNodeResult {
   speedersKilled: number;
   lowHpEliteClear: boolean;
   lootGuard: LootDroughtState;
+  scrapBounty?: NodeScrapBountyBreakdown;
+  telemetry?: NodeTelemetrySample;
+  effectiveDpsEnd?: number;
+  critChanceTotal?: number;
   stats: RunStats;
 }
 
@@ -559,6 +566,8 @@ export interface Enemy {
   prismStopY?: number;
   prismAngle?: number;
   prismSweepDir?: 1 | -1;
+  spawnedAt?: number;
+  firstHitAt?: number;
   dead?: boolean;
 }
 
@@ -691,6 +700,8 @@ export interface Bullet {
   archetype: WeaponArchetypeId;
   rarity: Rarity;
   element: ElementId | null;
+  /** Inherited visual element for trooper/veteran shots without altering status proc balance */
+  visualElement?: ElementId | null;
   manufacturer?: ManufacturerId;
   bounceStacks?: number;
   x: number;

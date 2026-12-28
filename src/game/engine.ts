@@ -1,4 +1,6 @@
 import { SoundFX } from './audio';
+import { computeNodeScrapBounty } from './config/rewards';
+import type { NodeTelemetrySample } from './telemetry';
 import { getActConfig } from './config/acts';
 import {
   BALANCE,
@@ -263,6 +265,38 @@ export class LootLaneEngine {
   // Damage number aggregation for Trooper Pack
   private trooperDmgBuffer = new Map<number, { x: number; y: number; sum: number; lastEmitAt: number }>();
 
+  // Per-node Progression & Game-Feel Telemetry accumulators
+  private nodeTelemetry = {
+    effectiveDpsStart: 0,
+    troopersStart: 0,
+    heroHpStart: 0,
+    bulletsFiredHero: 0,
+    bulletsFiredTrooper: 0,
+    bulletsFiredAlly: 0,
+    bulletsHit: 0,
+    overkillDamage: 0,
+    enemiesSpawned: 0,
+    enemyMaxHpSum: 0,
+    enemiesKilled: 0,
+    enemiesLeaked: 0,
+    ttkSamples: [] as number[],
+    aliveTimeSum: 0,
+    peakConcurrentEnemies: 0,
+    concurrentEnemyWeightedSum: 0,
+    activeTimeWeighted: 0,
+    idleNoEnemySec: 0,
+    idleNoHitSec: 0,
+    lastHitAt: -10,
+    hpDamageTaken: 0,
+    shieldDamageTaken: 0,
+    hitsTakenCount: 0,
+    shieldBreaksCount: 0,
+    bossMaxHp: 0,
+    bossStartTime: -1,
+    bossEndTime: -1,
+    bossDamageDealt: 0,
+  };
+
   // Object-pooled Bullets + Entities
   private bulletPool: Bullet[] = [];
   private activeBullets: Bullet[] = [];
@@ -522,6 +556,7 @@ export class LootLaneEngine {
     const b = this.bulletPool[idx];
     b.active = true;
     b.element = null;
+    b.visualElement = null;
     b.manufacturer = undefined;
     b.bounceStacks = 0;
     b.hitIds.clear();
@@ -759,6 +794,7 @@ export class LootLaneEngine {
 
     this.stats = this.createEmptyStats();
     this.stats.maxTroopers = this.trooperCount;
+    this.resetNodeTelemetry();
     this.state = 'playing';
     this.audio.startMusic('highway');
     this.emitHud();
@@ -1245,6 +1281,120 @@ export class LootLaneEngine {
       enemyTier: getEnemyTier(this.getCurrentEnemyLevel()),
       baseStartingTroopers: this.baseStartingTroopers,
       nodeKind: this.currentNodeKind,
+    };
+  }
+
+  private resetNodeTelemetry(): void {
+    this.nodeTelemetry = {
+      effectiveDpsStart: this.getEffectiveTeamDps(),
+      troopersStart: this.trooperCount,
+      heroHpStart: this.heroHp,
+      bulletsFiredHero: 0,
+      bulletsFiredTrooper: 0,
+      bulletsFiredAlly: 0,
+      bulletsHit: 0,
+      overkillDamage: 0,
+      enemiesSpawned: 0,
+      enemyMaxHpSum: 0,
+      enemiesKilled: 0,
+      enemiesLeaked: 0,
+      ttkSamples: [],
+      aliveTimeSum: 0,
+      peakConcurrentEnemies: 0,
+      concurrentEnemyWeightedSum: 0,
+      activeTimeWeighted: 0,
+      idleNoEnemySec: 0,
+      idleNoHitSec: 0,
+      lastHitAt: -10,
+      hpDamageTaken: 0,
+      shieldDamageTaken: 0,
+      hitsTakenCount: 0,
+      shieldBreaksCount: 0,
+      bossMaxHp: 0,
+      bossStartTime: -1,
+      bossEndTime: -1,
+      bossDamageDealt: 0,
+    };
+  }
+
+  private updateNodeTelemetryTick(dt: number): void {
+    if (this.nodeOutroKind !== 'none') return;
+    const t = this.nodeTelemetry;
+    const activeEnemies = this.enemies.length;
+    const bossAlive = Boolean(this.boss && !this.boss.defeated && this.boss.hp > 0);
+    if (bossAlive && this.boss) {
+      if (t.bossStartTime < 0) {
+        t.bossStartTime = this.elapsedSeconds;
+        t.bossMaxHp = this.boss.maxHp;
+      }
+      t.bossEndTime = this.elapsedSeconds;
+    }
+    const concurrent = activeEnemies + (bossAlive ? 1 : 0);
+    if (concurrent > t.peakConcurrentEnemies) {
+      t.peakConcurrentEnemies = concurrent;
+    }
+    t.concurrentEnemyWeightedSum += concurrent * dt;
+    t.activeTimeWeighted += dt;
+    if (concurrent === 0) {
+      t.idleNoEnemySec += dt;
+    }
+    if (this.elapsedSeconds - t.lastHitAt > 0.5) {
+      t.idleNoHitSec += dt;
+    }
+  }
+
+  private buildNodeTelemetrySample(): NodeTelemetrySample {
+    const t = this.nodeTelemetry;
+    const sortedTtk = [...t.ttkSamples].sort((a, b) => a - b);
+    const n = sortedTtk.length;
+    const ttkMedianSec =
+      n === 0
+        ? 0
+        : n % 2 === 1
+          ? sortedTtk[Math.floor(n / 2)]
+          : (sortedTtk[n / 2 - 1] + sortedTtk[n / 2]) * 0.5;
+    const ttkMeanSec = n > 0 ? sortedTtk.reduce((a, b) => a + b, 0) / n : 0;
+    const ttkP90Sec = n > 0 ? sortedTtk[Math.min(n - 1, Math.floor(n * 0.9))] : 0;
+    const bossFightDurationSec =
+      t.bossStartTime >= 0 && t.bossEndTime >= t.bossStartTime
+        ? Math.max(0.1, t.bossEndTime - t.bossStartTime)
+        : 0;
+
+    return {
+      effectiveDpsStart: t.effectiveDpsStart,
+      effectiveDpsEnd: this.getEffectiveTeamDps(),
+      packDpsEnd: this.getEffectivePackDps(),
+      troopersStart: t.troopersStart,
+      troopersPeak: this.stats.maxTroopers,
+      troopersEnd: this.trooperCount,
+      heroHpStart: t.heroHpStart,
+      heroHpEnd: Math.max(0, this.heroHp),
+      heroMaxHp: this.mods.heroMaxHp,
+      bulletsFiredHero: t.bulletsFiredHero,
+      bulletsFiredTrooper: t.bulletsFiredTrooper,
+      bulletsFiredAlly: t.bulletsFiredAlly,
+      bulletsHit: t.bulletsHit,
+      overkillDamage: t.overkillDamage,
+      enemiesSpawned: t.enemiesSpawned,
+      enemiesKilled: t.enemiesKilled,
+      enemiesLeaked: t.enemiesLeaked,
+      avgEnemyMaxHp: t.enemiesSpawned > 0 ? t.enemyMaxHpSum / t.enemiesSpawned : 0,
+      ttkMedianSec,
+      ttkMeanSec,
+      ttkP90Sec,
+      avgEnemyAliveTimeSec: t.enemiesKilled > 0 ? t.aliveTimeSum / t.enemiesKilled : 0,
+      peakConcurrentEnemies: t.peakConcurrentEnemies,
+      avgConcurrentEnemies:
+        t.activeTimeWeighted > 0 ? t.concurrentEnemyWeightedSum / t.activeTimeWeighted : 0,
+      idleNoEnemySec: t.idleNoEnemySec,
+      idleNoHitSec: t.idleNoHitSec,
+      hpDamageTaken: t.hpDamageTaken,
+      shieldDamageTaken: t.shieldDamageTaken,
+      hitsTakenCount: t.hitsTakenCount,
+      shieldBreaksCount: t.shieldBreaksCount,
+      bossMaxHp: t.bossMaxHp,
+      bossFightDurationSec,
+      bossDamageDealt: t.bossDamageDealt,
     };
   }
 
@@ -1990,6 +2140,9 @@ export class LootLaneEngine {
     this.updateWingmen(dt);
     this.updateDrones(dt);
 
+    // Progression & game-feel telemetry sampling
+    this.updateNodeTelemetryTick(dt);
+
     // Entities & collisions
     this.updateBullets(dt);
     this.updateGates(dt);
@@ -2123,6 +2276,7 @@ export class LootLaneEngine {
             : arch.projectileColor;
       b.source = 'hero';
       b.archetype = this.weapon.archetype;
+      this.nodeTelemetry.bulletsFiredHero += 1;
       b.rarity = this.weapon.rarity;
       b.element = this.weapon.element;
       b.manufacturer = this.weapon.manufacturer;
@@ -2209,15 +2363,31 @@ export class LootLaneEngine {
       const b = this.acquireBullet();
       if (!b) return;
 
+      const arch = WEAPON_ARCHETYPES[this.weapon.archetype];
       const critTier = this.rollCritTier(-0.22);
       const streamDmg = this.computeCritDamage(perTrooperBaseDmg * firepower, critTier);
-      const powerBoost = Math.min(isVeteran ? 1.65 : 1.45, 1 + Math.log2(Math.max(1, firepower)) * 0.16);
-      const speed = isVeteran ? 820 : 780;
+      const powerBoost = Math.min(isVeteran ? 1.55 : 1.38, 1 + Math.log2(Math.max(1, firepower)) * 0.14);
+      const speed = Math.max(
+        540,
+        Math.min(1150, Math.round(this.weapon.bulletSpeed * (isVeteran ? 0.96 : 0.9)))
+      );
+      const inheritedColor =
+        this.weapon.rarity === 'glitched'
+          ? '#ff1e56'
+          : this.weapon.element !== null
+            ? this.blendHexColor(
+                arch.projectileColor,
+                ELEMENT_META[this.weapon.element].color,
+                0.65
+              )
+            : arch.projectileColor;
 
       b.source = isVeteran ? 'veteran' : 'trooper';
-      b.archetype = 'pulse_repeater';
+      b.archetype = this.weapon.archetype;
+      b.manufacturer = this.weapon.manufacturer;
       b.rarity = this.weapon.rarity;
       b.element = element;
+      b.visualElement = this.weapon.element;
       b.x = x;
       b.y = y - 14;
       b.vx = Math.sin(angle) * speed;
@@ -2230,10 +2400,11 @@ export class LootLaneEngine {
       b.gateFlipMult = this.mods.gateFlipMult * (isVeteran ? 1.15 : 1);
       b.vaultBreakerMult = this.mods.vaultBreakerMult;
       b.knockback = 0;
-      b.color = element ? ELEMENT_META[element].color : isVeteran ? '#facc15' : '#67e8f9';
-      b.width = (isVeteran ? 3.2 : 2.2) * powerBoost;
-      b.length = (isVeteran ? 14 : 10.5) * (0.92 + powerBoost * 0.18);
-      b.life = 1.25;
+      b.color = inheritedColor;
+      b.width = Math.max(2.0, arch.projectileWidth * (isVeteran ? 0.86 : 0.7) * powerBoost);
+      b.length = Math.max(9.5, arch.projectileLength * (isVeteran ? 0.86 : 0.72) * (0.9 + powerBoost * 0.14));
+      b.life = this.weapon.archetype === 'ricochet_disc' ? 1.5 : 1.3;
+      this.nodeTelemetry.bulletsFiredTrooper += 1;
       b.legendaryHook = null;
       b.sineAmp = undefined;
       b.isRicochetVirus = undefined;
@@ -2321,6 +2492,7 @@ export class LootLaneEngine {
         const dmg = this.computeCritDamage(st.damage * slotScale, critTier);
 
         b.source = 'wingman';
+        this.nodeTelemetry.bulletsFiredAlly += 1;
         b.archetype = wm.id === 'breacher_mech' ? 'gyro_rocket_pod' : wm.id === 'vanguard_bruiser' ? 'prism_scattergun' : 'pulse_repeater';
         b.rarity = wm.level === 3 ? 'legendary' : wm.level === 2 ? 'epic' : 'rare';
         b.element = wmElement;
@@ -4495,6 +4667,11 @@ export class LootLaneEngine {
   ): boolean {
     if (e.dead) return false;
     e.hitFlash = 0.085;
+    if (e.firstHitAt === undefined) {
+      e.firstHitAt = this.elapsedSeconds;
+    }
+    this.nodeTelemetry.bulletsHit += 1;
+    this.nodeTelemetry.lastHitAt = this.elapsedSeconds;
 
     let finalDmg = dmg;
     let finalCrit = critTier;
@@ -4568,6 +4745,9 @@ export class LootLaneEngine {
 
     let killedMini = false;
     if (e.hp <= 0) {
+      if (e.hp < 0) {
+        this.nodeTelemetry.overkillDamage += Math.abs(e.hp);
+      }
       killedMini = this.killEnemy(e);
       if (allowCalderaChain) {
         this.rings.push({
@@ -4621,6 +4801,11 @@ export class LootLaneEngine {
     e.dead = true;
     this.stats.kills += 1;
     this.stats.score += e.score;
+    this.nodeTelemetry.enemiesKilled += 1;
+    const spawnedAt = e.spawnedAt ?? this.elapsedSeconds;
+    const firstHitAt = e.firstHitAt ?? spawnedAt;
+    this.nodeTelemetry.aliveTimeSum += Math.max(0, this.elapsedSeconds - spawnedAt);
+    this.nodeTelemetry.ttkSamples.push(Math.max(0, this.elapsedSeconds - firstHitAt));
     let killedMini = false;
 
     const isHeavy =
@@ -4667,17 +4852,16 @@ export class LootLaneEngine {
       }
     }
 
-    // Drop Run Scrap shard
-    const scrapAmt = Math.round(e.scrapReward * this.getTotalScrapMult());
+    // Scrap is now awarded as a controlled End-of-Node Bounty (Slay the Spire style)
+    // instead of mid-run enemy kill drops. Loot Speeders still drop their signature weapon!
     if (e.kind === 'loot_speeder') {
-      // OUTRUN LOOT FOUNTAIN!
       this.nodeSpeedersKilled += 1;
       this.stats.speedersKilled += 1;
       if (this.hasAugment('bounty_hunter_optics')) {
         this.bountyCritStacks += 1;
         this.spawnFloatingText(e.x, e.y - 38, 'BOUNTY +4% CRIT DMG', '#c084fc', 1.0, 1);
       }
-      this.spawnFloatingText(e.x, e.y - 16, 'LOOT FOUNTAIN!', '#ff7b00', 1.4, 2);
+      this.spawnFloatingText(e.x, e.y - 16, 'LOOT FOUNTAIN! (+20⚙ BOUNTY)', '#ff7b00', 1.32, 2);
       const forcedGlitch = rollGlitchedWildcard(this.currentSector, 'vault')
         ? 'glitched'
         : undefined;
@@ -4705,36 +4889,7 @@ export class LootLaneEngine {
         collected: false,
         magnetized: false,
       });
-      for (let k = 0; k < 4; k++) {
-        this.drops.push({
-          id: this.nextEntityId++,
-          kind: 'scrap',
-          x: e.x + (Math.random() - 0.5) * 60,
-          y: e.y + (Math.random() - 0.5) * 30,
-          vx: (Math.random() - 0.5) * 90,
-          vy: 115 + Math.random() * 45,
-          scrapAmount: Math.round(10 * this.getTotalScrapMult()),
-          rarity: 'legendary',
-          pulse: Math.random() * 6,
-          collected: false,
-          magnetized: false,
-        });
-      }
       this.audio.playLootPickup('legendary');
-    } else if (scrapAmt > 0) {
-      this.drops.push({
-        id: this.nextEntityId++,
-        kind: 'scrap',
-        x: e.x,
-        y: e.y,
-        vx: (Math.random() - 0.5) * 30,
-        vy: 128,
-        scrapAmount: scrapAmt,
-        rarity: isHeavy ? 'rare' : 'uncommon',
-        pulse: 0,
-        collected: false,
-        magnetized: false,
-      });
     }
 
     // Blood Siphon Capacitor: 4% kill chance to restore +2 HP
@@ -4743,26 +4898,9 @@ export class LootLaneEngine {
       this.spawnSparks(this.playerX, PLAYER_Y, '#22c55e', 4);
     }
 
-    // Act 3 Vault Guardian Mech bonus golden Scrap orbs!
     if (e.kind === 'vault_guardian_mech') {
-      const orbAmt = Math.round(4 * this.getTotalScrapMult());
-      for (let k = 0; k < 3; k++) {
-        this.drops.push({
-          id: this.nextEntityId++,
-          kind: 'scrap',
-          x: e.x + (k - 1) * 18,
-          y: e.y + (Math.random() - 0.5) * 16,
-          vx: (k - 1) * 48 + (Math.random() - 0.5) * 20,
-          vy: 110 + Math.random() * 35,
-          scrapAmount: orbAmt,
-          rarity: 'legendary',
-          pulse: Math.random() * 6,
-          collected: false,
-          magnetized: false,
-        });
-      }
       this.spawnSparks(e.x, e.y, '#fbbf24', 18);
-      this.spawnFloatingText(e.x, e.y - 14, '+VAULT GUARDIAN!', '#fde047', 1.22, 1);
+      this.spawnFloatingText(e.x, e.y - 14, 'VAULT GUARDIAN DOWN!', '#fde047', 1.22, 1);
     }
 
     // Bomb-Bot explodes in AoE on death — scaled to 2.2x Runner HP so chain pops stay punchy at every level!
@@ -5420,15 +5558,22 @@ export class LootLaneEngine {
     if (remaining <= 0) return;
     this.shieldRegenCooldown = BALANCE.shieldRegenDelay;
 
+    this.nodeTelemetry.hitsTakenCount += 1;
     if (this.heroShield > 0) {
+      const prevShield = this.heroShield;
       const absorbed = Math.min(this.heroShield, remaining);
       this.heroShield -= absorbed;
       remaining -= absorbed;
+      this.nodeTelemetry.shieldDamageTaken += absorbed;
+      if (prevShield > 0 && this.heroShield <= 0) {
+        this.nodeTelemetry.shieldBreaksCount += 1;
+      }
       this.spawnFloatingText(this.playerX, PLAYER_Y - 34, `SHIELD -${Math.ceil(absorbed)}`, '#38bdf8', 1.05, 0);
     }
 
     if (remaining > 0) {
       this.heroHp = Math.max(0, this.heroHp - remaining);
+      this.nodeTelemetry.hpDamageTaken += remaining;
       this.heroHurtFlash = 0.3;
       this.spawnFloatingText(this.playerX, PLAYER_Y - 18, `HP -${Math.ceil(remaining)}`, '#ff2e63', 1.2, 1);
 
@@ -5643,11 +5788,19 @@ export class LootLaneEngine {
     this.stats.zoneProgress = victory
       ? 1
       : Math.min(1, this.elapsedSeconds / Math.max(1, this.currentNodeDuration));
-    if (victory && this.hasAugment('scrap_interest_engine')) {
-      const interest = Math.min(65, Math.floor(this.runScrap * 0.15));
-      if (interest > 0) {
-        this.addScrap(interest);
-        this.spawnFloatingText(this.playerX, PLAYER_Y - 40, `+${interest}⚙ INTEREST`, '#fde047', 1.05, 1);
+    let scrapBounty = undefined as ReturnType<typeof computeNodeScrapBounty> | undefined;
+    if (victory) {
+      scrapBounty = computeNodeScrapBounty({
+        nodeKind: this.currentNodeKind,
+        sector: this.currentSector,
+        depth: this.currentDepth,
+        scrapMult: this.getTotalScrapMult(),
+        speedersKilled: this.nodeSpeedersKilled,
+        hasScrapInterest: this.hasAugment('scrap_interest_engine'),
+        currentScrap: this.runScrap,
+      });
+      if (scrapBounty.total > 0) {
+        this.addScrap(scrapBounty.total);
       }
     }
     if (victory && this.currentNodeKind === 'elite_convoy') {
@@ -5686,6 +5839,10 @@ export class LootLaneEngine {
         bountyCritStacks: this.bountyCritStacks,
         speedersKilled: this.nodeSpeedersKilled,
         lowHpEliteClear: this.lowHpEliteClear,
+        scrapBounty,
+        telemetry: this.buildNodeTelemetrySample(),
+        effectiveDpsEnd: this.getEffectiveTeamDps(),
+        critChanceTotal: this.getTotalCritChance(),
         stats: { ...this.stats, combosByType: { ...this.stats.combosByType } },
       };
       this.callbacks.onNodeComplete(result);
@@ -6063,6 +6220,7 @@ export class LootLaneEngine {
         const dist = Math.hypot(e.x - this.playerX, e.y - (PLAYER_Y - 4));
         if (e.y >= engageLineY || dist <= e.radius + squadRadius * 0.78) {
           e.engaged = true;
+          this.nodeTelemetry.enemiesLeaked += 1;
           e.y = Math.min(e.y, engageLineY);
           e.attackCooldown = 0.25; // quick first strike once they reach you!
         }
@@ -7009,6 +7167,9 @@ export class LootLaneEngine {
     part.hp = Math.max(0, part.hp - partHpDmg);
     part.hitFlash = 0.08;
     this.boss.hp = Math.max(0, this.boss.hp - partHpDmg);
+    this.nodeTelemetry.bulletsHit += 1;
+    this.nodeTelemetry.lastHitAt = this.elapsedSeconds;
+    this.nodeTelemetry.bossDamageDealt += partHpDmg;
     this.boss.hitFlash = 0.06;
 
     const isCore =
@@ -7179,6 +7340,9 @@ export class LootLaneEngine {
       }
     } else {
       this.boss.hp = Math.max(0, this.boss.hp - finalDmg);
+      this.nodeTelemetry.bulletsHit += 1;
+      this.nodeTelemetry.lastHitAt = this.elapsedSeconds;
+      this.nodeTelemetry.bossDamageDealt += finalDmg;
     }
 
     this.boss.hitFlash = 0.06;
@@ -7246,24 +7410,7 @@ export class LootLaneEngine {
         maxLife: 0.55,
         lineWidth: 6,
       });
-      // Shower 8 golden Scrap orbs (+10 each) + 1 guaranteed Legendary weapon fountain!
-      const orbScrap = Math.round(10 * this.getTotalScrapMult());
-      for (let k = 0; k < 8; k++) {
-        const angle = (k / 8) * Math.PI * 2;
-        this.drops.push({
-          id: this.nextEntityId++,
-          kind: 'scrap',
-          x: Math.max(ROAD_LEFT + 28, Math.min(ROAD_RIGHT - 28, boss.x + Math.cos(angle) * 44)),
-          y: boss.y + Math.sin(angle) * 24,
-          vx: Math.cos(angle) * 95,
-          vy: 75 + Math.sin(angle) * 40,
-          scrapAmount: orbScrap,
-          rarity: 'legendary',
-          pulse: Math.random() * 6,
-          collected: false,
-          magnetized: false,
-        });
-      }
+      // Boss Scrap is now awarded cleanly via the scaled End-of-Node Boss Bounty!
       const effMaxHp = this.mods.heroMaxHp;
       const bossHeal = Math.round(effMaxHp * 0.4);
       this.heroHp = Math.min(effMaxHp, this.heroHp + bossHeal);
@@ -8662,7 +8809,10 @@ export class LootLaneEngine {
       prismTimer: kind === 'solar_prism_turret' ? 0 : undefined,
       prismAngle: kind === 'solar_prism_turret' ? 0 : undefined,
       prismSweepDir: kind === 'solar_prism_turret' ? (Math.random() < 0.5 ? 1 : -1) : undefined,
+      spawnedAt: this.elapsedSeconds,
     });
+    this.nodeTelemetry.enemiesSpawned += 1;
+    this.nodeTelemetry.enemyMaxHpSum += finalHp + finalShieldHp;
   }
 
   private spawnLootSpeeder(): void {
@@ -8694,7 +8844,10 @@ export class LootLaneEngine {
       wobblePhase: 0,
       knockbackTimer: 0,
       speederDir: fromLeft ? 1 : -1,
+      spawnedAt: this.elapsedSeconds,
     });
+    this.nodeTelemetry.enemiesSpawned += 1;
+    this.nodeTelemetry.enemyMaxHpSum += scaled.hp;
   }
 
   private openSynthTerminalDraft(sourceLabel: string, source: DropSource = 'standard'): void {
