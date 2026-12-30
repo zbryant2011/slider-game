@@ -803,11 +803,12 @@ export function getEnemyLevelHpMult(level: number, rateS1: number, rateS2: numbe
   const act2Steps = Math.min(8, Math.max(0, lv - 8));
   const act3PlusSteps = Math.max(0, lv - 16);
   const midRate = (rateS1 + rateS2) / 2;
-  const act3Rate = Math.min(rateS2, 1.085);
+  const act2Rate = rateS2 * 1.035;
+  const act3Rate = Math.min(rateS2 * 1.045, 1.16);
   return (
     Math.pow(rateS1, earlySteps) *
     Math.pow(midRate, lateSteps) *
-    Math.pow(rateS2, act2Steps) *
+    Math.pow(act2Rate, act2Steps) *
     Math.pow(act3Rate, act3PlusSteps)
   );
 }
@@ -866,7 +867,7 @@ export function getEnemyStatsForLevel(
       hpRateS2 = 1.11;
       break;
     case 'mini_boss':
-      hpBase = 1350;
+      hpBase = 1700;
       shieldBase = 420;
       hpRateS1 = 1.24;
       hpRateS2 = 1.11;
@@ -881,7 +882,10 @@ export function getEnemyStatsForLevel(
 
   const hpMult = getEnemyLevelHpMult(lv, hpRateS1, hpRateS2);
   const eliteMult = isEliteVariant ? 1.65 : 1.0;
-  const speedScale = 1 + Math.min(0.28, (lv - 1) * 0.016);
+  const act1SpeedBonus = Math.min(7, lv - 1) * 0.022;
+  const act2SpeedBonus = Math.min(8, Math.max(0, lv - 8)) * 0.038;
+  const act3SpeedBonus = Math.max(0, lv - 16) * 0.042;
+  const speedScale = Math.min(1.88, 1 + act1SpeedBonus + act2SpeedBonus + act3SpeedBonus);
   const heroDmgScale = 1 + Math.min(0.85, (lv - 1) * 0.038);
   const scrapScale = 1 + Math.min(0.9, (lv - 1) * 0.055);
 
@@ -905,8 +909,8 @@ export function getExpectedDepthDps(depth: number, sector: number): number {
 
 /**
  * Dynamic hybrid Act Boss HP/shield split:
- * baseline fight time (40s A1 / 44s A2 / 48s A3) scaled sublinearly by (liveDps / baseDps)^0.62
- * so strong builds clearly kill faster while preventing 2-second melts.
+ * baseline fight time (40s A1 / 44s A2 / 48s A3) scaled sublinearly by (liveDps / baseDps)^exp
+ * with steeper Act 2/3 multipliers so late bosses showcase all phases & unique moves.
  */
 export function getSectorBossHpForSector(
   sector: number,
@@ -932,8 +936,9 @@ export function getSectorBossHpForSector(
   const baseDps = getExpectedDepthDps(8, s);
   const ratio =
     liveTeamDps && liveTeamDps > 0 ? Math.max(1, liveTeamDps / Math.max(1, baseDps)) : 1;
-  const dynamicScale = Math.pow(ratio, 0.62);
-  const totalHp = Math.round(baseDps * targetSeconds * dynamicScale);
+  const exp = s === 1 ? 0.68 : 0.78;
+  const actBossMult = s === 1 ? 1.05 : s === 2 ? 1.48 : 1.9 * Math.pow(1.18, Math.max(0, s - 3));
+  const totalHp = Math.round(baseDps * targetSeconds * Math.pow(ratio, exp) * actBossMult);
   const hullHp = Math.round(totalHp * 0.38);
   const turretHp = Math.round(totalHp * 0.12);
   const armorHp = Math.round(totalHp * 0.16);
@@ -959,29 +964,35 @@ export function getWaveDensityProfile(
   heatDensityMult = 1
 ): WaveDensityProfile {
   const lv = getEnemyLevel(depth, sector, nodeKind);
-  const baseRunners = (7 + (lv - 1) * 1.8) * heatDensityMult;
+  const runnerSlope = lv <= 8 ? 1.8 : lv <= 16 ? 2.45 : 3.05;
+  const baseRunners = (7 + (lv - 1) * runnerSlope) * heatDensityMult;
   const nodeRunnerMult =
     nodeKind === 'vault_heist' ? 0.72 : nodeKind === 'elite_convoy' ? 1.22 : 1.0;
-  const runnersPerWave = Math.min(58, Math.max(5, Math.round(baseRunners * nodeRunnerMult)));
-  const maxActiveEnemies = Math.min(120, Math.round((36 + (lv - 1) * 4.4) * heatDensityMult));
-  const baseInterval = Math.max(1.35, 3.45 - (lv - 1) * 0.11);
+  const runnersPerWave = Math.min(78, Math.max(5, Math.round(baseRunners * nodeRunnerMult)));
+  const maxActiveEnemies = Math.min(165, Math.round((36 + (lv - 1) * 6.0) * heatDensityMult));
+  const baseInterval =
+    lv <= 8
+      ? Math.max(2.1, 3.45 - (lv - 1) * 0.14)
+      : lv <= 16
+        ? Math.max(1.2, 2.25 - (lv - 8) * 0.13)
+        : Math.max(0.85, 1.2 - (lv - 16) * 0.045);
   const fillerInterval = Number(
     Math.max(
-      1.2,
+      0.85,
       (baseInterval + (nodeKind === 'vault_heist' ? 0.55 : nodeKind === 'elite_convoy' ? -0.2 : 0)) /
         Math.sqrt(heatDensityMult)
     ).toFixed(2)
   );
   // Keep early runs concentrated in the dedicated Horde lane so enemies don't scatter across power-up lanes
   const dualLaneChance =
-    lv <= 4 ? 0 : lv <= 8 ? 0.22 : lv <= 14 ? 0.45 : 0.65;
-  const tripleLaneChance = lv < 12 ? 0 : lv < 18 ? 0.2 : 0.38;
+    lv <= 4 ? 0 : lv <= 8 ? 0.25 : lv <= 14 ? 0.62 : 0.82;
+  const tripleLaneChance = lv < 10 ? 0 : lv < 16 ? 0.3 : 0.55;
   const picketChance = 0;
   const picketCount = lv <= 4 ? 0 : lv <= 8 ? 3 : lv <= 14 ? 5 : 7;
-  const overchargedChance = lv < 4 ? 0 : Math.min(0.38, (lv - 3) * 0.035);
-  const extraBruisers = lv < 4 ? 0 : lv < 10 ? 1 : lv < 17 ? 2 : 3;
+  const overchargedChance = lv < 4 ? 0 : Math.min(0.48, (lv - 3) * 0.04);
+  const extraBruisers = lv < 4 ? 0 : lv < 9 ? 1 : lv < 15 ? 2 : lv < 20 ? 3 : 4;
   const bombBotChance = Math.min(0.55, 0.12 + (lv - 1) * 0.025);
-  const minBoardFloor = Math.min(28, Math.round((7 + (lv - 1) * 1.0) * heatDensityMult));
+  const minBoardFloor = Math.min(48, Math.round((7 + (lv - 1) * 1.8) * heatDensityMult));
 
   return {
     level: lv,

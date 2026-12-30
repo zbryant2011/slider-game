@@ -441,14 +441,34 @@ export class CombatVfxLayer {
       this.drawBeamStrip(pr.x, pr.y, x2, y2, pr.width * 0.45, 0xfff7ed, 0.96);
     }
 
-    // 4. Firing Boss Lasers
+    // 3b. Firing Mini-Boss Sweeping Lasers
+    for (let i = 0; i < state.enemyLasers.length; i++) {
+      const el = state.enemyLasers[i];
+      if (el.phase !== 'fire') continue;
+      this.drawBeamStrip(el.x, el.y, el.x, WORLD_H, el.width * 1.28, parseCssHex(el.color, 0xf43f5e), 0.8);
+      this.drawBeamStrip(el.x, el.y, el.x, WORLD_H, el.width * 0.44, parseCssHex(el.accentColor, 0xfef08a), 0.96);
+    }
+
+    // 4. Firing Boss Lasers (tinted per Act Boss)
     if (state.boss && !state.boss.defeated) {
+      const outerTint =
+        state.boss.kind === 'aegis_carrier'
+          ? 0x38bdf8
+          : state.boss.kind === 'helios_zero'
+            ? 0xfbbf24
+            : 0xff2b55;
+      const innerTint =
+        state.boss.kind === 'aegis_carrier'
+          ? 0xe0f2fe
+          : state.boss.kind === 'helios_zero'
+            ? 0xfef9c3
+            : 0xfff7ed;
       const lasers = [state.boss.laser, state.boss.secondaryLaser];
       for (const lz of lasers) {
         if (!lz || !lz.active || lz.phase !== 'firing') continue;
         const startY = state.boss.y + state.boss.h * 0.35;
-        this.drawBeamStrip(lz.laneX, startY, lz.laneX, WORLD_H, lz.width * 1.25, 0xff2b55, 0.8);
-        this.drawBeamStrip(lz.laneX, startY, lz.laneX, WORLD_H, lz.width * 0.42, 0xfff7ed, 0.98);
+        this.drawBeamStrip(lz.laneX, startY, lz.laneX, WORLD_H, lz.width * 1.25, outerTint, 0.8);
+        this.drawBeamStrip(lz.laneX, startY, lz.laneX, WORLD_H, lz.width * 0.42, innerTint, 0.98);
       }
     }
 

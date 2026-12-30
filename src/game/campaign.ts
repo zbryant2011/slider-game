@@ -114,6 +114,8 @@ export function createCampaignRun(options?: CreateCampaignOptions): CampaignRunS
     runScrap: Math.max(0, Math.round(options?.startingScrap ?? 0)),
     baseStartingTroopers: Math.max(1, Math.round(options?.baseStartingTroopers ?? BALANCE.startingTroopers)),
     rerollCharges: Math.max(0, Math.round(options?.rerollCharges ?? 0)),
+    shopPaidRerollsUsed: 0,
+    shopTroopersBought: 0,
     synthCoresEarned: 0,
     lootGuard: createLootDroughtState(),
     totals: {
@@ -172,6 +174,8 @@ export function loadCampaignRun(): CampaignRunState | null {
     c.banishCharges = typeof c.banishCharges === 'number' ? c.banishCharges : 0;
     c.banishedKeys = Array.isArray(c.banishedKeys) ? c.banishedKeys : [];
     c.bountyCritStacks = typeof c.bountyCritStacks === 'number' ? c.bountyCritStacks : 0;
+    c.shopPaidRerollsUsed = typeof c.shopPaidRerollsUsed === 'number' ? c.shopPaidRerollsUsed : 0;
+    c.shopTroopersBought = typeof c.shopTroopersBought === 'number' ? c.shopTroopersBought : 0;
     c.runStartTimeMs = typeof c.runStartTimeMs === 'number' ? c.runStartTimeMs : Date.now();
     c.runDurationSeconds = typeof c.runDurationSeconds === 'number' ? c.runDurationSeconds : 0;
     c.totals = {

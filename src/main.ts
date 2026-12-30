@@ -32,10 +32,12 @@ import {
 } from './game/config/contracts';
 import { MAP_NODE_META } from './game/config/map';
 import {
+  ensureDistinctShopElementSwaps,
   generateChopShopInventory,
+  getBaseTrooperShopCost,
   getShopPrice,
   getShopRerollCost,
-  getWeaponLevelSyncCost,
+  rollShopElementSwaps,
   SHOP_CONFIG,
   type ShopOffer,
 } from './game/config/shop';
@@ -75,14 +77,12 @@ import {
   infuseWeaponElement,
   isAutoScrapWeapon,
   pickBossRelicChoices,
-  rerollWeaponAffixes,
   setBonusAugmentsUnlockedResolver,
   setDevUnlockAllResolver,
   setUnlockedArmoryResolver,
   setUnlockedContractsResolver,
   setWeaponPoolResolver,
   simulateRarityRolls,
-  syncWeaponToLevel,
   tuneUpWeapon,
 } from './game/loot';
 import {
@@ -420,6 +420,7 @@ function boot(): void {
   const btnDbgVictoryModal = getEl<HTMLButtonElement>('btn-dbg-victory-modal');
   const btnDbgDraft = getEl<HTMLButtonElement>('btn-dbg-draft');
   const btnDbgSpeeder = getEl<HTMLButtonElement>('btn-dbg-speeder');
+  const btnDbgMiniBoss = getEl<HTMLButtonElement>('btn-dbg-miniboss');
   const btnDbgBoss = getEl<HTMLButtonElement>('btn-dbg-boss');
   const btnDbgTroop5 = getEl<HTMLButtonElement>('btn-dbg-troop-5');
   const btnDbgTroop15 = getEl<HTMLButtonElement>('btn-dbg-troop-15');
@@ -484,7 +485,7 @@ function boot(): void {
   let selectedMapNodeId: string | null = null;
   let inspectedMapNodeId: string | null = null;
   let currentShopOffers: ShopOffer[] = [];
-  let shopPaidRerollsThisVisit = 0;
+  let currentShopElementSwaps: ElementId[] = [];
   let currentDraftOptions: DraftOption[] = [];
   let currentDraftSourceLabel = 'VAULT CRATE CRACKED // SYNTH-TERMINAL';
   let garageProfile: GarageProfile = loadGarageProfile();
@@ -743,7 +744,11 @@ function boot(): void {
     weaponRarityBar.style.boxShadow = `0 0 10px ${meta.glowColor}`;
     weaponBadge.classList.toggle('is-glitched', hud.weapon.rarity === 'glitched');
     weaponName.textContent = `LV.${hud.weapon.level} ${hud.weapon.name}`;
-    weaponDps.textContent = `${Math.round(hud.effectiveDps).toLocaleString()} DPS`;
+    const effDps = Math.round(hud.effectiveDps);
+    weaponDps.textContent =
+      effDps >= 10000
+        ? `${(effDps / 1000).toFixed(effDps >= 100000 ? 0 : 1)}K`
+        : effDps.toLocaleString();
 
     const critPct = Math.round(hud.critChanceTotal * 100);
     const isOvercrit = critPct > 100;
@@ -2391,7 +2396,7 @@ function boot(): void {
     shopLoadoutMini.textContent = `HP ${Math.ceil(campaign.heroHp)}/${Math.round(campaign.heroMaxHp)} · BASE x${campaign.baseStartingTroopers} · LV.${campaign.weapon.level} ${campaign.weapon.shortName} ${Math.round(campaign.weapon.dps)} DPS`;
 
     const hasChip = campaign.rerollCharges > 0;
-    const rerollCost = hasChip ? 0 : getShopRerollCost(shopPaidRerollsThisVisit, heat);
+    const rerollCost = hasChip ? 0 : getShopRerollCost(campaign.shopPaidRerollsUsed ?? 0, heat);
     btnShopReroll.textContent = hasChip
       ? `REROLL (CHIP ×${campaign.rerollCharges})`
       : `REROLL (⚙ ${rerollCost})`;
@@ -2451,6 +2456,10 @@ function boot(): void {
             stats: offer.stats,
             weapon: offer.weapon,
           });
+          currentShopElementSwaps = ensureDistinctShopElementSwaps(
+            currentShopElementSwaps,
+            activeCampaign.weapon.element
+          );
         } else if (offer.kind === 'wingman' && offer.wingmanId) {
           applyDraftOptionToCampaign(activeCampaign, {
             id: offer.id,
@@ -2495,123 +2504,99 @@ function boot(): void {
       shopItems.appendChild(btn);
     }
 
-    // Fixed utility services (Heat H2 scaled!)
-    const nodeWeaponLv = getBaseNodeWeaponLevel(campaign.depth, campaign.sector);
-    const levelSyncCost = getWeaponLevelSyncCost(campaign.weapon.level, nodeWeaponLv, heat);
-    const canSyncLevel = campaign.weapon.level < nodeWeaponLv && campaign.runScrap >= levelSyncCost;
-    const rerollAffixCost = getShopPrice(SHOP_CONFIG.affixRerollCost, heat);
-    const repairCost = getShopPrice(SHOP_CONFIG.emergencyRepairCost, heat);
-    const infusionCost = getShopPrice(SHOP_CONFIG.elementInfusionCost, heat);
-    const healAmt = Math.round(campaign.heroMaxHp * SHOP_CONFIG.emergencyRepairPct);
-    const canRerollAffix = campaign.weapon.affixes.length > 0 && campaign.runScrap >= rerollAffixCost;
-    const canRepair = campaign.heroHp < campaign.heroMaxHp && campaign.runScrap >= repairCost;
+    // Fixed garage services: Squad Recruitment (steep run-wide scaling) + 2 random distinct Element Swaps
+    if (currentShopElementSwaps.length < 2) {
+      currentShopElementSwaps = rollShopElementSwaps(campaign.weapon.element);
+    }
+    const trooperCost = getBaseTrooperShopCost(campaign);
+    const canRecruitTrooper = campaign.runScrap >= trooperCost;
     const infuserUnlocked = (garageProfile.upgrades.elemental_infuser ?? 0) > 0 || devUnlockAllGear;
+    const infusionCost = getShopPrice(
+      infuserUnlocked ? SHOP_CONFIG.elementInfusionLicensedCost : SHOP_CONFIG.elementInfusionCost,
+      heat
+    );
 
     shopUtils.innerHTML = '';
-    const utils: Array<{ label: string; costText: string; disabled: boolean; onClick: () => void }> = [
+    const utils: Array<{
+      label: string;
+      sub?: string;
+      costText: string;
+      borderColor?: string;
+      labelColor?: string;
+      disabled: boolean;
+      onClick: () => void;
+    }> = [
       {
-        label: 'AFFIX REROLL',
-        costText: campaign.weapon.affixes.length > 0 ? `⚙ ${rerollAffixCost}` : '0 AFFIX',
-        disabled: !canRerollAffix,
+        label: '+1 BASE TROOPER',
+        sub: `BASE x${campaign.baseStartingTroopers} → x${campaign.baseStartingTroopers + 1}`,
+        costText: `⚙ ${trooperCost}`,
+        borderColor: '#22c55e88',
+        labelColor: '#4ade80',
+        disabled: !canRecruitTrooper,
         onClick: () => {
-          if (!activeCampaign || activeCampaign.runScrap < rerollAffixCost) return;
-          activeCampaign.runScrap -= rerollAffixCost;
+          if (!activeCampaign) return;
+          const cost = getBaseTrooperShopCost(activeCampaign);
+          if (activeCampaign.runScrap < cost) return;
+          activeCampaign.runScrap -= cost;
           activeCampaign.totals.scrapSpentAtShop =
-            (activeCampaign.totals.scrapSpentAtShop ?? 0) + rerollAffixCost;
-          activeCampaign.weapon = rerollWeaponAffixes(activeCampaign.weapon);
-          saveCampaignRun(activeCampaign);
-          runContractCheck(activeCampaign);
-          engine.audio.playLootPickup(activeCampaign.weapon.rarity);
-          showToast(`REROLLED: ${activeCampaign.weapon.dps} DPS`, RARITY_TABLE[activeCampaign.weapon.rarity].color);
-          renderChopShop();
-        },
-      },
-      {
-        label: campaign.weapon.level < nodeWeaponLv ? `SYNC → LV.${nodeWeaponLv}` : `LV.${campaign.weapon.level} SYNCED`,
-        costText: campaign.weapon.level < nodeWeaponLv ? `⚙ ${levelSyncCost}` : 'MAX TIER',
-        disabled: !canSyncLevel,
-        onClick: () => {
-          if (!activeCampaign || activeCampaign.runScrap < levelSyncCost) return;
-          if (activeCampaign.weapon.level >= nodeWeaponLv) return;
-          activeCampaign.runScrap -= levelSyncCost;
-          activeCampaign.totals.scrapSpentAtShop =
-            (activeCampaign.totals.scrapSpentAtShop ?? 0) + levelSyncCost;
-          activeCampaign.weapon = syncWeaponToLevel(activeCampaign.weapon, nodeWeaponLv);
-          saveCampaignRun(activeCampaign);
-          runContractCheck(activeCampaign);
-          engine.audio.playLootPickup(activeCampaign.weapon.rarity);
-          showToast(`SYNCED TO LV.${nodeWeaponLv} (${activeCampaign.weapon.dps} DPS)`, '#38bdf8');
-          renderChopShop();
-        },
-      },
-      {
-        label: `REPAIR +${healAmt}`,
-        costText: campaign.heroHp >= campaign.heroMaxHp ? 'FULL HP' : `⚙ ${repairCost}`,
-        disabled: !canRepair,
-        onClick: () => {
-          if (!activeCampaign || activeCampaign.runScrap < repairCost) return;
-          activeCampaign.runScrap -= repairCost;
-          activeCampaign.totals.scrapSpentAtShop =
-            (activeCampaign.totals.scrapSpentAtShop ?? 0) + repairCost;
-          activeCampaign.heroHp = Math.min(activeCampaign.heroMaxHp, activeCampaign.heroHp + healAmt);
+            (activeCampaign.totals.scrapSpentAtShop ?? 0) + cost;
+          activeCampaign.baseStartingTroopers += 1;
+          activeCampaign.shopTroopersBought = (activeCampaign.shopTroopersBought ?? 0) + 1;
           saveCampaignRun(activeCampaign);
           runContractCheck(activeCampaign);
           engine.audio.playLootPickup('uncommon');
-          showToast(`REPAIRED +${healAmt} HERO HP`, '#22c55e');
+          showToast(
+            `SQUAD RECRUITED: BASE x${activeCampaign.baseStartingTroopers}`,
+            '#22c55e'
+          );
           renderChopShop();
         },
       },
+      ...currentShopElementSwaps.map((el) => {
+        const em = ELEMENT_META[el];
+        const isCurr = campaign.weapon.element === el;
+        return {
+          label: `${em.icon} ${em.shortLabel} SWAP`,
+          sub: infuserUnlocked ? 'LICENSE RATE' : 'ELEMENT SWAP',
+          costText: isCurr ? 'ACTIVE' : `⚙ ${infusionCost}`,
+          borderColor: `${em.color}88`,
+          labelColor: em.color,
+          disabled: isCurr || campaign.runScrap < infusionCost,
+          onClick: () => {
+            if (!activeCampaign || activeCampaign.weapon.element === el || activeCampaign.runScrap < infusionCost) {
+              return;
+            }
+            activeCampaign.runScrap -= infusionCost;
+            activeCampaign.totals.scrapSpentAtShop =
+              (activeCampaign.totals.scrapSpentAtShop ?? 0) + infusionCost;
+            activeCampaign.weapon = infuseWeaponElement(activeCampaign.weapon, el);
+            syncCodexSafe(activeCampaign);
+            saveCampaignRun(activeCampaign);
+            runContractCheck(activeCampaign);
+            engine.audio.playLootPickup('rare');
+            showToast(`SWAPPED: ${em.icon} ${em.label}`, em.color);
+            renderChopShop();
+          },
+        };
+      }),
     ];
     for (const u of utils) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'shop-util-btn';
       btn.disabled = u.disabled;
-      btn.innerHTML = `<strong>${escapeHtml(u.label)}</strong><span>${escapeHtml(u.costText)}</span>`;
+      if (u.borderColor) btn.style.borderColor = u.borderColor;
+      const titleStyle = u.labelColor ? ` style="color:${escapeHtml(u.labelColor)}"` : '';
+      const subHtml = u.sub ? `<div class="shop-util-sub">${escapeHtml(u.sub)}</div>` : '';
+      btn.innerHTML = `<strong${titleStyle}>${escapeHtml(u.label)}</strong>${subHtml}<span>${escapeHtml(u.costText)}</span>`;
       btn.addEventListener('click', u.onClick);
       shopUtils.appendChild(btn);
-    }
-
-    if (infuserUnlocked) {
-      const infBox = document.createElement('div');
-      infBox.className = 'shop-infusion-box';
-      infBox.innerHTML = `
-        <div class="elem-picker-head">
-          <span>ELEMENTAL INFUSION</span>
-          <span style="color:#fb923c">⚙ ${infusionCost}</span>
-        </div>
-        <div class="elem-picker-row">
-          ${ELEMENT_IDS.map((el) => {
-            const em = ELEMENT_META[el];
-            const isCurr = campaign.weapon.element === el;
-            const dis = campaign.runScrap < infusionCost || isCurr;
-            return `<button type="button" class="elem-pick-btn" data-shop-infuse="${el}" style="border-color:${escapeHtml(em.color)}88;color:${escapeHtml(em.color)}"${dis ? ' disabled' : ''}>${em.icon} ${escapeHtml(em.shortLabel)}</button>`;
-          }).join('')}
-        </div>
-      `;
-      Array.from(infBox.querySelectorAll<HTMLButtonElement>('[data-shop-infuse]')).forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const el = btn.dataset.shopInfuse as ElementId | undefined;
-          if (!el || !activeCampaign || activeCampaign.runScrap < infusionCost) return;
-          activeCampaign.runScrap -= infusionCost;
-          activeCampaign.totals.scrapSpentAtShop =
-            (activeCampaign.totals.scrapSpentAtShop ?? 0) + infusionCost;
-          activeCampaign.weapon = infuseWeaponElement(activeCampaign.weapon, el);
-          syncCodexSafe(activeCampaign);
-          saveCampaignRun(activeCampaign);
-          runContractCheck(activeCampaign);
-          engine.audio.playLootPickup('rare');
-          showToast(`INFUSED: ${ELEMENT_META[el].icon} ${ELEMENT_META[el].label}`, ELEMENT_META[el].color);
-          renderChopShop();
-        });
-      });
-      shopUtils.appendChild(infBox);
     }
   }
 
   function openChopShop(): void {
     if (!activeCampaign) return;
-    shopPaidRerollsThisVisit = 0;
+    currentShopElementSwaps = rollShopElementSwaps(activeCampaign.weapon.element);
     currentShopOffers = generateChopShopInventory(
       activeCampaign,
       garageProfile.upgrades.shop_extra_slot ?? 0,
@@ -3574,17 +3559,18 @@ function boot(): void {
   btnShopReroll.addEventListener('click', () => {
     if (!activeCampaign) return;
     const heat = activeCampaign.heatLevel ?? 0;
-    const rerollCost = getShopRerollCost(shopPaidRerollsThisVisit, heat);
+    const rerollCost = getShopRerollCost(activeCampaign.shopPaidRerollsUsed ?? 0, heat);
     if (activeCampaign.rerollCharges > 0) {
       activeCampaign.rerollCharges -= 1;
     } else if (activeCampaign.runScrap >= rerollCost) {
       activeCampaign.runScrap -= rerollCost;
       activeCampaign.totals.scrapSpentAtShop =
         (activeCampaign.totals.scrapSpentAtShop ?? 0) + rerollCost;
-      shopPaidRerollsThisVisit += 1;
+      activeCampaign.shopPaidRerollsUsed = (activeCampaign.shopPaidRerollsUsed ?? 0) + 1;
     } else {
       return;
     }
+    currentShopElementSwaps = rollShopElementSwaps(activeCampaign.weapon.element);
     currentShopOffers = generateChopShopInventory(
       activeCampaign,
       garageProfile.upgrades.shop_extra_slot ?? 0,
@@ -4215,6 +4201,11 @@ function boot(): void {
     engine.debugSpawnLootSpeeder();
   });
 
+  btnDbgMiniBoss.addEventListener('click', () => {
+    ensureCombatVisibleForDev();
+    engine.debugSpawnMiniBoss();
+  });
+
   btnDbgBoss.addEventListener('click', () => {
     ensureCombatVisibleForDev();
     engine.debugJumpToBoss();
@@ -4278,6 +4269,7 @@ function boot(): void {
 
   btnDbgShop.addEventListener('click', () => {
     ensureActiveCampaign();
+    if (engine.state === 'playing') engine.setPaused(true);
     setDebugOpen(false);
     openChopShop();
   });

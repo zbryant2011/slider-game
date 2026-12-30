@@ -64,8 +64,8 @@ export const POOL_CAPS = {
   zaps: 64,
   muzzleFlashes: 32,
   comboBursts: 12,
-  statusOverlays: 64,
-  hpBarSprites: 160,
+  statusOverlays: 96,
+  hpBarSprites: 320,
   dmgTexts: 96,
   dmgOvercritGlows: 24,
 } as const;

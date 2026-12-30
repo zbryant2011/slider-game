@@ -896,8 +896,37 @@ export class SynthwaveRenderer {
       this.drawPrismRayTelegraph(ctx, ray, state.time);
     }
 
-    // Sector Boss sweeping/locked laser telegraphs (primary + secondary)
+    // Mini-Boss sweeping laser telegraphs + horizontal sweep indicator
+    for (const el of state.enemyLasers) {
+      if (el.phase !== 'telegraph') continue;
+      ctx.save();
+      ctx.fillStyle = el.color;
+      ctx.globalAlpha = 0.24 + 0.34 * el.progress * (0.65 + 0.35 * Math.sin(state.time * 26));
+      const w = Math.max(4, el.width * (0.35 + 0.65 * el.progress));
+      ctx.fillRect(el.x - w / 2, el.y, w, WORLD_H - el.y);
+      ctx.fillStyle = el.accentColor;
+      ctx.globalAlpha = 0.28 + 0.16 * Math.sin(state.time * 18);
+      const minX = Math.min(el.startX, el.endX);
+      const maxX = Math.max(el.startX, el.endX);
+      ctx.fillRect(minX, PLAYER_Y - 19, Math.max(8, maxX - minX), 6);
+      ctx.restore();
+    }
+
+    // Sector Boss sweeping/locked laser telegraphs (primary + secondary) & War-Rig ram lane strip
     if (state.boss) {
+      if (state.boss.ramState === 'telegraph') {
+        const laneX = state.boss.ramLaneX ?? state.boss.x;
+        const startY = state.boss.y + state.boss.h * 0.3;
+        const stripW = state.boss.w * 0.58;
+        ctx.save();
+        ctx.fillStyle = '#ff2b55';
+        ctx.globalAlpha = 0.2 + 0.28 * Math.abs(Math.sin(state.time * 16));
+        ctx.fillRect(laneX - stripW / 2, startY, stripW, Math.max(40, PLAYER_Y + 24 - startY));
+        ctx.fillStyle = '#fef08a';
+        ctx.globalAlpha = 0.72;
+        ctx.fillRect(laneX - stripW / 2, PLAYER_Y - 3, stripW, 6);
+        ctx.restore();
+      }
       if (state.boss.laser.active && state.boss.laser.phase === 'telegraph') {
         this.drawBossLaserTelegraph(ctx, state.boss, state.boss.laser, state.time);
       }
@@ -5275,6 +5304,12 @@ export class SynthwaveRenderer {
       this.drawSolarPrismBeam(ctx, ray, state.time);
     }
 
+    // Active firing mini-boss sweeping lasers
+    for (const el of state.enemyLasers) {
+      if (el.phase !== 'fire') continue;
+      this.drawBlazingBeam(ctx, el.x, el.y, el.width, el.color, el.accentColor, state.time);
+    }
+
     // Active firing Sector Boss sweeping/locked lasers (primary + secondary)
     if (state.boss) {
       const startY = state.boss.y + state.boss.h * 0.35;
@@ -5305,6 +5340,34 @@ export class SynthwaveRenderer {
           state.time,
         );
       }
+    }
+
+    // Enemy & Boss projectiles (artillery shells, shootable rolling mines, solar orbs)
+    for (const p of state.enemyProjectiles) {
+      ctx.save();
+      const pulse = 1 + 0.1 * Math.sin(p.pulse);
+      ctx.fillStyle = p.hitFlash && p.hitFlash > 0 ? '#ffffff' : p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.radius * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = INK_DARK;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      ctx.fillStyle = p.accentColor;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.radius * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (p.kind === 'rolling_mine' && p.maxHp > 0) {
+        const bw = p.radius * 2;
+        const pct = Math.max(0, Math.min(1, p.hp / p.maxHp));
+        ctx.fillStyle = 'rgba(7,5,18,0.88)';
+        ctx.fillRect(p.x - bw / 2, p.y - p.radius - 10, bw, 5);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(p.x - bw / 2 + 1, p.y - p.radius - 9, (bw - 2) * pct, 3);
+      }
+      ctx.restore();
     }
   }
 

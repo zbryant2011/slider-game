@@ -14,7 +14,7 @@ import { PLAYER_Y, ROAD_CENTER, ROAD_LEFT, ROAD_RIGHT, ROAD_W, WORLD_H } from '.
 import { ELEMENT_META } from '../config/elements';
 import { MANUFACTURER_TABLE, RARITY_TABLE } from '../config/weapons';
 import { GLITCH_QUIRKS } from '../config/glitch';
-import { isAutoScrapWeapon } from '../loot';
+import { bumpRarity, isAutoScrapWeapon } from '../loot';
 import {
   ELEMENT_VFX_PROFILES,
   parseCssHex,
@@ -161,8 +161,8 @@ export class EntityLayer {
     const gNorm = new Container();
     const gAdd = new Container();
     this.groundFxLayer.addChild(gNorm, gAdd);
-    this.groundNormPool = new SpritePool(gNorm, 24, Texture.WHITE, 'normal');
-    this.groundAddPool = new SpritePool(gAdd, 48, Texture.WHITE, 'add');
+    this.groundNormPool = new SpritePool(gNorm, 32, Texture.WHITE, 'normal');
+    this.groundAddPool = new SpritePool(gAdd, 80, Texture.WHITE, 'add');
 
     this.defenseLine = new Sprite(Texture.WHITE);
     this.defenseLine.position.set(ROAD_LEFT, DEFENSE_LINE_Y);
@@ -173,8 +173,8 @@ export class EntityLayer {
     gAdd.addChild(this.defenseLine);
 
     // Layer 3: Props
-    this.propNormPool = new SpritePool(this.propLayer, 140, Texture.WHITE, 'normal');
-    this.propTextPool = new BitmapTextPool(this.propLayer, 32, FONT_DISPLAY, 16);
+    this.propNormPool = new SpritePool(this.propLayer, 220, Texture.WHITE, 'normal');
+    this.propTextPool = new BitmapTextPool(this.propLayer, 48, FONT_DISPLAY, 16);
 
     for (let i = 0; i < 4; i++) {
       const m = createShieldHexMesh(100, 18);
@@ -186,7 +186,7 @@ export class EntityLayer {
     }
 
     // Layer 4: Tethers & Loot Beams (add)
-    this.tetherAddPool = new SpritePool(this.tetherLayer, 48, Texture.WHITE, 'add');
+    this.tetherAddPool = new SpritePool(this.tetherLayer, 80, Texture.WHITE, 'add');
 
     // Layer 5: Enemies (normal)
     const eShad = new Container();
@@ -195,16 +195,16 @@ export class EntityLayer {
     const eBars = new Container();
     const eTxt = new Container();
     this.enemyLayer.addChild(eShad, eBody, eStat, eBars, eTxt);
-    this.enemyShadowPool = new SpritePool(eShad, 64, assets.shadowDisc, 'normal');
-    this.enemyBodyPool = new SpritePool(eBody, 64, Texture.WHITE, 'normal');
+    this.enemyShadowPool = new SpritePool(eShad, 240, assets.shadowDisc, 'normal');
+    this.enemyBodyPool = new SpritePool(eBody, 240, Texture.WHITE, 'normal');
     this.enemyStatusNormPool = new SpritePool(eStat, POOL_CAPS.statusOverlays, Texture.WHITE, 'normal');
     this.enemyBarPool = new SpritePool(eBars, POOL_CAPS.hpBarSprites, Texture.WHITE, 'normal');
-    this.enemyTextPool = new BitmapTextPool(eTxt, 48, FONT_MONO, 12);
+    this.enemyTextPool = new BitmapTextPool(eTxt, 96, FONT_MONO, 12);
 
     // Layer 6: Enemy additive status overlays & hit-flashes (zero FBO Filters!)
     this.enemyStatusAddPool = new SpritePool(
       this.enemyStatusAddLayer,
-      POOL_CAPS.statusOverlays + 64,
+      POOL_CAPS.statusOverlays + 96,
       glowTex,
       'add'
     );
@@ -444,8 +444,68 @@ export class EntityLayer {
       sp.alpha = 0.25 + 0.35 * pr.progress;
     }
 
-    // 5. Boss Laser Telegraphs
+    // 5. Mini-Boss Sweeping Laser Telegraphs + Sweep Path Indicator
+    for (let i = 0; i < state.enemyLasers.length; i++) {
+      const el = state.enemyLasers[i];
+      if (el.phase !== 'telegraph') continue;
+      const colorHex = parseCssHex(el.color, 0xf43f5e);
+      const sp = this.groundAddPool.next(Texture.WHITE);
+      if (sp) {
+        sp.anchor.set(0.5, 0);
+        sp.position.set(el.x, el.y);
+        sp.rotation = 0;
+        sp.width = Math.max(4, el.width * (0.35 + 0.65 * el.progress));
+        sp.height = WORLD_H - el.y;
+        sp.tint = colorHex;
+        sp.alpha = 0.22 + 0.34 * el.progress * (0.65 + 0.35 * Math.sin(state.time * 26));
+      }
+      // Subtle horizontal sweep-direction band showing startX -> endX
+      const pathMin = Math.min(el.startX, el.endX);
+      const pathMax = Math.max(el.startX, el.endX);
+      const arrow = this.groundAddPool.next(Texture.WHITE);
+      if (arrow) {
+        arrow.anchor.set(0, 0.5);
+        arrow.position.set(pathMin, PLAYER_Y - 16);
+        arrow.rotation = 0;
+        arrow.width = Math.max(8, pathMax - pathMin);
+        arrow.height = 6;
+        arrow.tint = parseCssHex(el.accentColor, 0xfbbf24);
+        arrow.alpha = 0.24 + 0.16 * Math.sin(state.time * 18);
+      }
+    }
+
+    // 6. Boss Laser Telegraphs & War-Rig Ram Lane Warning
     if (state.boss && !state.boss.defeated) {
+      const bossTint =
+        state.boss.kind === 'aegis_carrier'
+          ? 0x38bdf8
+          : state.boss.kind === 'helios_zero'
+            ? 0xfbbf24
+            : 0xff2b55;
+      if (state.boss.ramState === 'telegraph') {
+        const laneX = state.boss.ramLaneX ?? state.boss.x;
+        const startY = state.boss.y + state.boss.h * 0.3;
+        const ramStrip = this.groundAddPool.next(Texture.WHITE);
+        if (ramStrip) {
+          ramStrip.anchor.set(0.5, 0);
+          ramStrip.position.set(laneX, startY);
+          ramStrip.rotation = 0;
+          ramStrip.width = state.boss.w * 0.58;
+          ramStrip.height = Math.max(40, PLAYER_Y + 24 - startY);
+          ramStrip.tint = 0xff2b55;
+          ramStrip.alpha = 0.22 + 0.28 * Math.abs(Math.sin(state.time * 16));
+        }
+        const ramEdge = this.groundAddPool.next(Texture.WHITE);
+        if (ramEdge) {
+          ramEdge.anchor.set(0.5, 0.5);
+          ramEdge.position.set(laneX, PLAYER_Y);
+          ramEdge.rotation = 0;
+          ramEdge.width = state.boss.w * 0.58;
+          ramEdge.height = 6;
+          ramEdge.tint = 0xfef08a;
+          ramEdge.alpha = 0.72;
+        }
+      }
       const lasers = [state.boss.laser, state.boss.secondaryLaser];
       for (const lz of lasers) {
         if (!lz || !lz.active || lz.phase !== 'telegraph') continue;
@@ -457,7 +517,7 @@ export class EntityLayer {
         sp.rotation = 0;
         sp.width = lz.width;
         sp.height = WORLD_H - startY;
-        sp.tint = 0xff2b55;
+        sp.tint = bossTint;
         sp.alpha = 0.2 + 0.25 * Math.sin(state.time * 24);
       }
     }
@@ -650,8 +710,26 @@ export class EntityLayer {
         slit.tint = rarHex;
         slit.alpha = 0.48;
       }
-      this.drawMiniBar(this.propNormPool, c.x, c.y - c.h * 0.5 - 7, c.w * 0.85, c.hp / Math.max(1, c.maxHp), rarHex);
-      this.renderCratePreviewTag(c.x, c.y - c.h * 0.5 - 12, c.kind, c.rarity, c.weapon, state.weapon.dps, state.scrapMult);
+      if (c.kind === 'armored' && c.unlocked && !c.overclocked) {
+        this.drawMiniBar(
+          this.propNormPool,
+          c.x,
+          c.y - c.h * 0.5 - 7,
+          c.w * 0.85,
+          c.overclockCharge / Math.max(1, c.overclockNeeded),
+          0xff2bd6
+        );
+      } else {
+        this.drawMiniBar(
+          this.propNormPool,
+          c.x,
+          c.y - c.h * 0.5 - 7,
+          c.w * 0.85,
+          c.hp / Math.max(1, c.maxHp),
+          rarHex
+        );
+      }
+      this.renderCratePreviewTag(c.x, c.y - c.h * 0.5 - 12, c);
     }
 
     // 6. Loot Drops (Weapon Pedestals & Scrap Cells + Rarity Light Pillars + Floating Cards)
@@ -694,6 +772,77 @@ export class EntityLayer {
         this.renderWeaponDropCard(d.x, d.y, d.weapon, state.weapon.dps, effectiveScrap, isAutoScrap);
       }
     }
+
+    // 7. Enemy & Boss Projectiles (artillery shells, shootable rolling mines, solar orbs)
+    const ringTex = this.assets.get('vfx_ring_crisp');
+    for (let i = 0; i < state.enemyProjectiles.length; i++) {
+      const p = state.enemyProjectiles[i];
+      const colorHex = parseCssHex(p.color, 0xff2e63);
+      const accentHex = parseCssHex(p.accentColor, 0xfde047);
+      const pulse = 1 + 0.1 * Math.sin(p.pulse);
+
+      // Outer additive glow halo
+      const halo = this.tetherAddPool.next(glowTex);
+      if (halo) {
+        halo.anchor.set(0.5);
+        halo.position.set(p.x, p.y);
+        halo.width = p.radius * 3.1 * pulse;
+        halo.height = p.radius * 3.1 * pulse;
+        halo.tint = p.hitFlash && p.hitFlash > 0 ? 0xffffff : colorHex;
+        halo.alpha = p.kind === 'solar_orb' ? 0.78 : 0.6;
+      }
+
+      if (p.kind === 'rolling_mine') {
+        const ring = this.propNormPool.next(ringTex);
+        if (ring) {
+          ring.anchor.set(0.5);
+          ring.position.set(p.x, p.y);
+          ring.rotation = p.pulse * 0.5;
+          ring.width = p.radius * 2.25;
+          ring.height = p.radius * 2.25;
+          ring.tint = p.hitFlash && p.hitFlash > 0 ? 0xffffff : colorHex;
+          ring.alpha = 0.96;
+        }
+        const core = this.propNormPool.next(glowTex);
+        if (core) {
+          core.anchor.set(0.5);
+          core.position.set(p.x, p.y);
+          core.width = p.radius * 1.15 * pulse;
+          core.height = p.radius * 1.15 * pulse;
+          core.tint = accentHex;
+          core.alpha = 0.95;
+        }
+        if (p.maxHp > 0) {
+          this.drawMiniBar(
+            this.propNormPool,
+            p.x,
+            p.y - p.radius - 7,
+            p.radius * 2.0,
+            Math.max(0, p.hp) / p.maxHp,
+            0xfbbf24
+          );
+        }
+      } else {
+        const core = this.propNormPool.next(ringTex);
+        if (core) {
+          core.anchor.set(0.5);
+          core.position.set(p.x, p.y);
+          core.width = p.radius * 1.85;
+          core.height = p.radius * 1.85;
+          core.tint = colorHex;
+          core.alpha = 0.95;
+        }
+        const inner = this.tetherAddPool.next(glowTex);
+        if (inner) {
+          inner.anchor.set(0.5);
+          inner.position.set(p.x, p.y);
+          inner.width = p.radius * 1.25 * pulse;
+          inner.height = p.radius * 1.25 * pulse;
+          inner.tint = accentHex;
+          inner.alpha = 0.92;
+        }
+      }
+    }
   }
 
 
@@ -718,14 +867,10 @@ export class EntityLayer {
   private renderCratePreviewTag(
     cx: number,
     bottomY: number,
-    kind: 'armored' | 'vault',
-    rarity: RenderState['crates'][number]['rarity'],
-    weapon: RenderState['crates'][number]['weapon'],
-    equippedDps: number,
-    scrapMult: number
+    crate: RenderState['crates'][number]
   ): void {
     if (bottomY < 8) return;
-    if (kind === 'vault') {
+    if (crate.kind === 'vault') {
       const w = 88;
       const h = 17;
       const x = Math.max(ROAD_LEFT + 4, Math.min(ROAD_RIGHT - w - 4, cx - w * 0.5));
@@ -741,48 +886,27 @@ export class EntityLayer {
       }
       return;
     }
-    if (!weapon) return;
 
-    const isScrap = isAutoScrapWeapon(weapon.dps, equippedDps, weapon.rarity);
-    const rarHex = isScrap
-      ? 0xfde047
-      : parseCssHex(RARITY_TABLE[rarity]?.color ?? '#38bdf8', 0x38bdf8);
-    const w = 108;
-    const h = 26;
+    const isOverclocking = crate.unlocked && !crate.overclocked;
+    const rarHex = isOverclocking
+      ? 0xff2bd6
+      : parseCssHex(RARITY_TABLE[crate.rarity]?.color ?? '#38bdf8', 0x38bdf8);
+    const labelStr = isOverclocking
+      ? `OC -> ${RARITY_TABLE[bumpRarity(crate.rarity, 1)].label}`
+      : `${RARITY_TABLE[crate.rarity].label}${crate.overclockEligible && !crate.overclocked ? ' +OC' : ''}`;
+    const w = Math.max(82, Math.min(120, Math.round(labelStr.length * 6.8 + 16)));
+    const h = 18;
     const x = Math.max(ROAD_LEFT + 4, Math.min(ROAD_RIGHT - w - 4, cx - w * 0.5));
     const y = bottomY - h;
 
-    this.drawCardRect(x, y, w, h, isScrap ? 0x201404 : 0x090718, 0.9);
+    this.drawCardRect(x, y, w, h, isOverclocking ? 0x240928 : 0x090718, 0.9);
     this.drawCardRect(x, y, w, 2, rarHex, 0.96);
-    this.drawCardRect(x, y, 3, h, rarHex, 0.96);
-
-    const topStr = `LV.${weapon.level} ${weapon.shortName}`;
-    const top = this.dropCardMonoPool.next(topStr);
-    if (top) {
-      top.anchor.set(0, 0);
-      top.position.set(x + 6, y + 3);
-      top.scale.set(0.82);
-      top.tint = isScrap ? 0xfef08a : 0xf8fafc;
-    }
-
-    let botStr: string;
-    let botTint: number;
-    if (isScrap) {
-      const scrapVal = Math.max(1, Math.round(weapon.salvageValue * scrapMult));
-      botStr = `$ SCRAP +${scrapVal}`;
-      botTint = 0xfde047;
-    } else {
-      const diff = Math.round(weapon.dps - equippedDps);
-      const sign = diff >= 0 ? '+' : '';
-      botStr = `${weapon.dps} DPS (${sign}${diff})`;
-      botTint = diff >= 0 ? 0x4ade80 : 0xfb923c;
-    }
-    const bot = this.dropCardMonoPool.next(botStr);
-    if (bot) {
-      bot.anchor.set(0, 0);
-      bot.position.set(x + 6, y + 14);
-      bot.scale.set(0.8);
-      bot.tint = botTint;
+    const t = this.dropCardMonoPool.next(labelStr);
+    if (t) {
+      t.anchor.set(0.5, 0.5);
+      t.position.set(x + w * 0.5, y + h * 0.5 + 1);
+      t.scale.set(0.84);
+      t.tint = isOverclocking ? 0xfef08a : rarHex;
     }
   }
 

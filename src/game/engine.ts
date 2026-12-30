@@ -111,7 +111,9 @@ import type {
   ElementId,
   Enemy,
   EnemyKind,
+  EnemyProjectile,
   EnemyStatusState,
+  EnemySweepingLaser,
   ExplosiveBarrel,
   FlipGate,
   GameState,
@@ -244,6 +246,7 @@ export class LootLaneEngine {
   private roadScroll = 0;
   private shakeTime = 0;
   private shakeIntensity = 0;
+  private minorShakeCooldown = 0;
   private elapsedSeconds = 0;
   private timelineIndex = 0;
   private fillerCooldown = 3.5;
@@ -304,6 +307,8 @@ export class LootLaneEngine {
   private sniperBeams: SniperBeam[] = [];
   private orbitalStrikes: OrbitalStrike[] = [];
   private prismRays: SolarPrismRay[] = [];
+  private enemyProjectiles: EnemyProjectile[] = [];
+  private enemyLasers: EnemySweepingLaser[] = [];
   private biomeHazardCooldown = 5.0;
   private mirrorDeflectToastCooldown = 0;
   private aegisShieldBreachTimer = 0;
@@ -755,7 +760,7 @@ export class LootLaneEngine {
     const actBadge = this.formatActBadge(actInfo.act, actInfo.isEndless);
     this.elapsedSeconds = 0;
     this.timelineIndex = 0;
-    this.fillerCooldown = Math.max(1.05, startDensity.fillerInterval * 0.65);
+    this.fillerCooldown = Math.max(0.78, startDensity.fillerInterval * 0.65);
     this.armoredCrateCooldown = 12.0;
     this.gateWaveCooldown = 0;
     this.biomeHazardCooldown = 4.6 / this.getHeatEffects().hazardRateMult;
@@ -765,6 +770,9 @@ export class LootLaneEngine {
     this.laneWaveCounter = 0;
     this.phaseLabel = `${actBadge} D${this.currentDepth} · ${actInfo.config.name.toUpperCase()} · LV.${this.getCurrentEnemyLevel()}`;
     this.bannerTimer = 0;
+    this.shakeTime = 0;
+    this.shakeIntensity = 0;
+    this.minorShakeCooldown = 0;
     this.trooperDmgBuffer.clear();
     this.heroDmgBuffer.clear();
     this.comboBursts = [];
@@ -780,6 +788,8 @@ export class LootLaneEngine {
     this.sniperBeams = [];
     this.orbitalStrikes = [];
     this.prismRays = [];
+    this.enemyProjectiles = [];
+    this.enemyLasers = [];
     this.boss = null;
     this.gates = [];
     this.crates = [];
@@ -807,6 +817,8 @@ export class LootLaneEngine {
     this.sniperBeams = [];
     this.orbitalStrikes = [];
     this.prismRays = [];
+    this.enemyProjectiles = [];
+    this.enemyLasers = [];
     this.biomeHazardCooldown = 5.0;
     this.mirrorDeflectToastCooldown = 0;
     this.aegisShieldBreachTimer = 0;
@@ -830,6 +842,9 @@ export class LootLaneEngine {
     this.finishWarningShown = false;
     this.bossBlastCooldown = 0;
     this.victorySoundPlayed = false;
+    this.shakeTime = 0;
+    this.shakeIntensity = 0;
+    this.minorShakeCooldown = 0;
     this.state = nextState;
     this.audio.setMusicMode('ducked');
     this.emitHud();
@@ -1069,6 +1084,8 @@ export class LootLaneEngine {
     this.sniperBeams = [];
     this.orbitalStrikes = [];
     this.prismRays = [];
+    this.enemyProjectiles = [];
+    this.enemyLasers = [];
     this.gates = [];
     this.crates = [];
     this.barrels = [];
@@ -1087,6 +1104,8 @@ export class LootLaneEngine {
     this.sniperBeams = [];
     this.orbitalStrikes = [];
     this.prismRays = [];
+    this.enemyProjectiles = [];
+    this.enemyLasers = [];
     this.gates = [];
     this.crates = [];
     this.barrels = [];
@@ -1116,6 +1135,18 @@ export class LootLaneEngine {
         this.transitionHeliosPhase3();
       }
     }
+    this.emitHud();
+  }
+
+  public debugSpawnMiniBoss(): void {
+    if (this.state === 'title') this.startNewRun();
+    if (this.state !== 'playing') return;
+    this.boss = null;
+    this.enemies = this.enemies.filter((e) => e.kind !== 'mini_boss');
+    this.enemyLasers = [];
+    this.spawnEnemy('mini_boss', getLaneCenter(1), 20, this.getCurrentEnemyLevel() + 1, false);
+    this.showBanner('⚠ MINI-BOSS INTERCEPT', 'EVADE THE SLIDING PLASMA LASER', '#fbbf24', 2.4);
+    this.callbacks.onLootToast('SPAWNED ENFORCER DREADNOUGHT', '#f43f5e');
     this.emitHud();
   }
 
@@ -2117,7 +2148,17 @@ export class LootLaneEngine {
     if (this.heroInvulnTimer > 0) this.heroInvulnTimer -= dt;
     if (this.graceTimer > 0) this.graceTimer -= dt;
     if (this.bannerTimer > 0) this.bannerTimer -= dt;
-    if (this.shakeTime > 0) this.shakeTime -= dt;
+    if (this.minorShakeCooldown > 0) this.minorShakeCooldown = Math.max(0, this.minorShakeCooldown - dt);
+    if (this.shakeTime > 0) {
+      this.shakeTime = Math.max(0, this.shakeTime - dt);
+      if (this.shakeTime <= 0) {
+        this.shakeIntensity = 0;
+      } else {
+        this.shakeIntensity *= Math.pow(0.06, dt);
+      }
+    } else {
+      this.shakeIntensity = 0;
+    }
 
     // Hero Shield regeneration out of direct combat hits
     const effMaxShield = this.getEffectiveMaxShield();
@@ -2153,6 +2194,7 @@ export class LootLaneEngine {
     this.updateEnemies(dt);
     this.updateSniperBeams(dt);
     this.updateBoss(dt);
+    this.updateEnemyProjectiles(dt);
     this.updateBiomeHazards(dt);
     this.updateStatusEffects(dt);
     this.updateVfx(dt);
@@ -2997,6 +3039,46 @@ export class LootLaneEngine {
             ) {
               triggerMiniBossDraft = true;
             }
+          }
+          if (b.pierceLeft > 0) {
+            b.pierceLeft -= 1;
+          } else {
+            consumed = true;
+            break;
+          }
+        }
+      }
+      if (consumed) {
+        this.releaseBulletAt(i);
+        continue;
+      }
+
+      // 3b. Shootable Enemy Projectiles (War-Rig Rolling Mines)
+      for (let pi = this.enemyProjectiles.length - 1; pi >= 0; pi--) {
+        const proj = this.enemyProjectiles[pi];
+        if (proj.hp <= 0 || b.hitIds.has(proj.id)) continue;
+        const dist = Math.hypot(b.x - proj.x, b.y - proj.y);
+        if (dist <= proj.radius + 8) {
+          b.hitIds.add(proj.id);
+          proj.hp -= b.damage;
+          proj.hitFlash = 0.08;
+          this.spawnSparks(b.x, b.y, proj.accentColor, 3);
+          this.audio.playHit(0);
+          if (proj.hp <= 0) {
+            this.spawnSparks(proj.x, proj.y, proj.color, 14);
+            this.spawnSparks(proj.x, proj.y, proj.accentColor, 8);
+            this.pushRing({
+              x: proj.x,
+              y: proj.y,
+              radius: 8,
+              maxRadius: 48,
+              color: proj.color,
+              life: 0.24,
+              maxLife: 0.24,
+            });
+            this.audio.playExplosion(false);
+            this.spawnFloatingText(proj.x, proj.y - 10, 'MINE CLEARED!', '#fbbf24', 0.92, 0);
+            this.enemyProjectiles.splice(pi, 1);
           }
           if (b.pierceLeft > 0) {
             b.pierceLeft -= 1;
@@ -4005,7 +4087,10 @@ export class LootLaneEngine {
           this.spawnFloatingText(target.x, target.y - 24, cfg.label, cfg.color, 1.34, 2);
           this.spawnSparks(target.x, target.y, cfg.color, 14);
           this.spawnSparks(target.x, target.y, '#38e8ff', 10);
-          this.addShake(4.5, 0.12);
+          if (this.minorShakeCooldown <= 0) {
+            this.minorShakeCooldown = 0.18;
+            this.addShake(3.2, 0.12);
+          }
 
           const burstDmg = Math.max(1, Math.round(refDmg * 1.8 * comboMult));
           if (this.applyComboSplashDamage(target, burstDmg, 2, cfg.color)) {
@@ -4354,7 +4439,10 @@ export class LootLaneEngine {
           });
           this.spawnFloatingText(hitX, hitY - 24, cfg.label, cfg.color, 1.36, 2);
           this.spawnSparks(hitX, hitY, cfg.color, 14);
-          this.addShake(4.5, 0.12);
+          if (this.minorShakeCooldown <= 0) {
+            this.minorShakeCooldown = 0.18;
+            this.addShake(3.2, 0.12);
+          }
           this.applyDirectComboDamageToBoss(boss, burstDmg, 2, hitX, hitY, cfg.color);
         } else if (matchedCombo === 'acid_arc') {
           const cfg = COMBO_CONFIG.acid_arc;
@@ -4729,9 +4817,6 @@ export class LootLaneEngine {
         finalCrit === 2 ? 7 : finalCrit === 1 ? 4 : 2
       );
       this.audio.playHit(finalCrit);
-      if (finalCrit === 2) {
-        this.addShake(5.5, 0.14);
-      }
     }
 
     // Knockback pulse (e.g. Vanguard Bruiser Wingman / Caldera)
@@ -4816,10 +4901,15 @@ export class LootLaneEngine {
     this.audio.playExplosion(
       e.kind === 'mini_boss' || e.kind === 'bomb_bot' || e.kind === 'vault_guardian_mech'
     );
-    this.addShake(
-      e.kind === 'mini_boss' ? 11 : e.kind === 'bomb_bot' || e.kind === 'vault_guardian_mech' ? 6 : 2.5,
-      e.kind === 'mini_boss' ? 0.3 : 0.12
-    );
+    if (e.kind === 'mini_boss') {
+      this.addShake(7.5, 0.26);
+    } else if (
+      (e.kind === 'bomb_bot' || e.kind === 'vault_guardian_mech' || e.kind === 'barrier_bruiser') &&
+      this.minorShakeCooldown <= 0
+    ) {
+      this.minorShakeCooldown = 0.18;
+      this.addShake(3.5, 0.12);
+    }
     this.spawnSparks(e.x, e.y, ENEMY_CONFIGS[e.kind].primaryColor, isHeavy ? 22 : 10);
     this.rings.push({
       x: e.x,
@@ -4919,6 +5009,11 @@ export class LootLaneEngine {
     // Remove any solar prism ray tied to this turret
     if (e.kind === 'solar_prism_turret') {
       this.prismRays = this.prismRays.filter((ray) => ray.enemyId !== e.id);
+    }
+
+    // Remove any sweeping laser tied to this mini-boss
+    if (e.kind === 'mini_boss') {
+      this.enemyLasers = this.enemyLasers.filter((laser) => laser.enemyId !== e.id);
     }
 
     if (e.kind === 'mini_boss' || e.isEliteVariant) {
@@ -5434,6 +5529,8 @@ export class LootLaneEngine {
           }
           if (g.value >= g.maxValue) {
             g.value = g.maxValue + (g.kind === 'troopers_mult' ? 0 : bonus);
+            g.consumed = true;
+            this.lockOutFork(g);
           }
           this.emitHud();
         } else {
@@ -5628,8 +5725,10 @@ export class LootLaneEngine {
         maxLife: 0.55,
         lineWidth: 4,
       });
-      this.addShake(14, 0.4);
+      this.addShake(12, 0.38);
       this.audio.playExplosion(true);
+      this.enemyProjectiles = [];
+      this.enemyLasers = [];
       this.showBanner('RIG DISABLED', 'LOGGING TELEMETRY...', '#ff2e63', 1.45);
     }
   }
@@ -5650,6 +5749,8 @@ export class LootLaneEngine {
     this.sniperBeams = [];
     this.orbitalStrikes = [];
     this.prismRays = [];
+    this.enemyProjectiles = [];
+    this.enemyLasers = [];
     this.gates = [];
     this.crates = [];
     this.barriers = [];
@@ -5670,7 +5771,17 @@ export class LootLaneEngine {
   private updateNodeOutro(dt: number): void {
     this.nodeOutroTimer -= dt;
     if (this.bannerTimer > 0) this.bannerTimer -= dt;
-    if (this.shakeTime > 0) this.shakeTime -= dt;
+    if (this.minorShakeCooldown > 0) this.minorShakeCooldown = Math.max(0, this.minorShakeCooldown - dt);
+    if (this.shakeTime > 0) {
+      this.shakeTime = Math.max(0, this.shakeTime - dt);
+      if (this.shakeTime <= 0) {
+        this.shakeIntensity = 0;
+      } else {
+        this.shakeIntensity *= Math.pow(0.06, dt);
+      }
+    } else {
+      this.shakeIntensity = 0;
+    }
     if (this.heroHurtFlash > 0) this.heroHurtFlash -= dt;
     if (this.muzzleFlashTimer > 0) this.muzzleFlashTimer -= dt;
 
@@ -6165,6 +6276,11 @@ export class LootLaneEngine {
         continue;
       }
 
+      if (e.kind === 'mini_boss') {
+        this.updateMiniBoss(e, effDt, speedScale);
+        continue;
+      }
+
       if (e.kind === 'bomb_bot') {
         e.y += e.vy * speedScale * effDt;
         // Bomb-Bots funnel aggressively toward the squad below enemyConvergeY!
@@ -6200,18 +6316,14 @@ export class LootLaneEngine {
         continue;
       }
 
-      // Marching Horde Units: swarm_runner, barrier_bruiser, vault_guardian_mech, mini_boss
+      // Marching Horde Units: swarm_runner, barrier_bruiser, vault_guardian_mech
       // Mobs (runners, bruisers & vault guardians) are LANE-LOCKED: they march straight down their own lane and never
-      // drift toward the squad, so you must slide into that lane to clear them. Only the Mini-Boss
-      // still homes in. On reaching the Defense Line they dig in and keep attacking until gunned down.
-      const laneLocked = e.kind !== 'mini_boss' && e.laneX !== undefined;
+      // drift toward the squad, so you must slide into that lane to clear them. On reaching the Defense Line they dig in
+      // and keep attacking until gunned down.
+      const laneLocked = e.laneX !== undefined;
       if (!e.engaged) {
         e.y += e.vy * speedScale * effDt;
-        if (e.kind === 'mini_boss') {
-          const targetX = e.y >= BALANCE.enemyConvergeY ? this.playerX : ROAD_CENTER + Math.sin(e.wobblePhase * 0.35) * 85;
-          const dx = targetX - e.x;
-          e.x += Math.sign(dx) * Math.min(Math.abs(dx), 85 * speedScale * effDt);
-        } else if (laneLocked) {
+        if (laneLocked) {
           const slotX = (e.laneX ?? e.x) + (e.laneOffsetX ?? 0) + Math.sin(e.wobblePhase * 0.4) * 3;
           e.x += (slotX - e.x) * Math.min(1, effDt * 6);
         }
@@ -6262,28 +6374,6 @@ export class LootLaneEngine {
             });
             this.spawnSparks(this.playerX, PLAYER_Y + 6, '#ff2e63', 5);
           }
-        }
-      } else {
-        // Mini-Boss engaged at the Defense Line: relentlessly closes onto playerX and melee-attacks your squad!
-        const meleeY = PLAYER_Y - 44;
-        e.y += (meleeY - e.y) * Math.min(1, effDt * 8);
-
-        const desiredOffset = ((e.id % 5) - 2) * 14;
-        const targetX = Math.max(
-          ROAD_LEFT + e.radius,
-          Math.min(ROAD_RIGHT - e.radius, this.playerX + desiredOffset)
-        );
-        const dx = targetX - e.x;
-        const chaseSpeed = 115 * speedScale;
-        e.x += Math.sign(dx) * Math.min(Math.abs(dx), chaseSpeed * effDt);
-
-        e.attackCooldown = (e.attackCooldown ?? BALANCE.enemyAttackInterval) - effDt;
-        const inStrikeRange = Math.abs(e.x - this.playerX) <= squadRadius + e.radius + 14;
-        if (inStrikeRange && e.attackCooldown <= 0) {
-          e.attackCooldown = BALANCE.enemyAttackInterval;
-          e.attackFlash = 0.22;
-          this.applySquadDamage(e.trooperDamage, e.heroDamage, false);
-          this.spawnSparks(e.x, e.y + e.radius * 0.6, '#ff2e63', 10);
         }
       }
     }
@@ -6536,6 +6626,238 @@ export class LootLaneEngine {
     }
   }
 
+  private updateMiniBoss(e: Enemy, dt: number, speedScale: number): void {
+    const enterY = 195;
+    const minX = ROAD_LEFT + 68;
+    const maxX = ROAD_RIGHT - 68;
+    const state = e.miniBossState ?? 'entering';
+    if (e.miniBossVolleyCd && e.miniBossVolleyCd > 0) {
+      e.miniBossVolleyCd = Math.max(0, e.miniBossVolleyCd - dt);
+    }
+
+    if (state === 'entering') {
+      e.y = Math.min(enterY, e.y + e.vy * speedScale * 2.2 * dt);
+      e.x += (ROAD_CENTER - e.x) * Math.min(1, dt * 3);
+      if (e.y >= enterY) {
+        e.miniBossState = 'patrol';
+        e.miniBossTimer = 0.85;
+        e.miniBossSweepDir = Math.random() < 0.5 ? 1 : -1;
+        e.miniBossVolleyCd = 2.2;
+      }
+      return;
+    }
+
+    // Gentle patrol strafe along the upper highway
+    const targetPatrolX = ROAD_CENTER + Math.sin(e.wobblePhase * 0.45 + e.id) * 90;
+    const clampedTarget = Math.max(minX, Math.min(maxX, targetPatrolX));
+    e.x += (clampedTarget - e.x) * Math.min(1, dt * 2.2);
+    e.x = Math.max(minX, Math.min(maxX, e.x));
+
+    if (state === 'patrol') {
+      e.miniBossTimer = (e.miniBossTimer ?? 1.2) - dt;
+      if (e.miniBossTimer <= 0) {
+        const dir: 1 | -1 = e.miniBossSweepDir ?? 1;
+        const startX = dir > 0 ? ROAD_LEFT + 54 : ROAD_RIGHT - 54;
+        const endX = dir > 0 ? ROAD_RIGHT - 70 : ROAD_LEFT + 70;
+        e.miniBossState = 'telegraph';
+        e.miniBossTimer = 1.1;
+        this.enemyLasers = this.enemyLasers.filter((l) => l.enemyId !== e.id);
+        this.enemyLasers.push({
+          id: this.nextEntityId++,
+          enemyId: e.id,
+          x: startX,
+          y: e.y + 22,
+          startX,
+          endX,
+          width: 44,
+          phase: 'telegraph',
+          progress: 0,
+          damage: e.heroDamage,
+          hitCooldown: 0,
+          color: '#f43f5e',
+          accentColor: '#fbbf24',
+        });
+        this.audio.playSniperTelegraph();
+      }
+      return;
+    }
+
+    if (state === 'telegraph') {
+      e.miniBossTimer = (e.miniBossTimer ?? 1.1) - dt;
+      const laser = this.enemyLasers.find((l) => l.enemyId === e.id);
+      if (laser) {
+        laser.y = e.y + 22;
+        laser.progress = Math.min(1, Math.max(0, 1 - e.miniBossTimer / 1.1));
+      }
+      if (e.miniBossTimer <= 0) {
+        e.miniBossState = 'sweeping';
+        e.miniBossTimer = 1.25;
+        if (laser) {
+          laser.phase = 'fire';
+          laser.progress = 0;
+          laser.hitCooldown = 0;
+        }
+        this.audio.playLaserFire();
+        this.addShake(4.2, 0.16);
+      }
+      return;
+    }
+
+    if (state === 'sweeping') {
+      e.miniBossTimer = (e.miniBossTimer ?? 1.25) - dt;
+      const p = Math.min(1, Math.max(0, 1 - e.miniBossTimer / 1.25));
+      const laser = this.enemyLasers.find((l) => l.enemyId === e.id);
+      if (laser) {
+        laser.y = e.y + 22;
+        laser.progress = p;
+        laser.x = laser.startX + (laser.endX - laser.startX) * p;
+        if (laser.hitCooldown > 0) laser.hitCooldown -= dt;
+        if (
+          laser.hitCooldown <= 0 &&
+          Math.abs(this.playerX - laser.x) <= laser.width * 0.5 + 12
+        ) {
+          laser.hitCooldown = 0.45;
+          this.applySquadDamage(0, laser.damage, true);
+        }
+      }
+      if (e.miniBossTimer <= 0) {
+        this.enemyLasers = this.enemyLasers.filter((l) => l.enemyId !== e.id);
+        e.miniBossSweepDir = (e.miniBossSweepDir ?? 1) > 0 ? -1 : 1;
+        e.miniBossState = 'cooldown';
+        e.miniBossTimer = 2.1;
+      }
+      return;
+    }
+
+    // cooldown
+    e.miniBossTimer = (e.miniBossTimer ?? 2.1) - dt;
+    if (e.hp < e.maxHp * 0.6 && (e.miniBossVolleyCd ?? 0) <= 0) {
+      e.miniBossVolleyCd = 3.1;
+      const attackLanes = this.pickSafeLanesForStrike(2, true);
+      for (const lane of attackLanes) {
+        this.spawnEnemyProjectile({
+          kind: 'artillery_shell',
+          x: e.x,
+          y: e.y + 24,
+          vx: (getLaneCenter(lane) - e.x) * 0.55,
+          vy: 210 * BALANCE.laneSpeedScale,
+          radius: 10,
+          damage: Math.max(10, Math.round(e.heroDamage * 0.72)),
+          hp: 0,
+          color: '#f97316',
+          accentColor: '#fde047',
+        });
+      }
+    }
+    if (e.miniBossTimer <= 0) {
+      e.miniBossState = 'patrol';
+      e.miniBossTimer = 0.6;
+    }
+  }
+
+  private spawnEnemyProjectile(cfg: {
+    kind: EnemyProjectile['kind'];
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    radius: number;
+    damage: number;
+    hp: number;
+    color: string;
+    accentColor: string;
+  }): void {
+    if (this.enemyProjectiles.length >= 64) return;
+    this.enemyProjectiles.push({
+      id: this.nextEntityId++,
+      kind: cfg.kind,
+      x: cfg.x,
+      y: cfg.y,
+      vx: cfg.vx,
+      vy: cfg.vy,
+      radius: cfg.radius,
+      damage: cfg.damage,
+      hp: cfg.hp,
+      maxHp: cfg.hp,
+      color: cfg.color,
+      accentColor: cfg.accentColor,
+      life: 7.5,
+      pulse: Math.random() * Math.PI * 2,
+      hitFlash: 0,
+    });
+  }
+
+  private updateEnemyProjectiles(dt: number): void {
+    for (let i = this.enemyProjectiles.length - 1; i >= 0; i--) {
+      const p = this.enemyProjectiles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.pulse += dt * 7;
+      p.life -= dt;
+      if (p.hitFlash && p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt);
+
+      // Keep rolling mines inside guardrails
+      if (p.kind === 'rolling_mine') {
+        if (p.x < ROAD_LEFT + p.radius) {
+          p.x = ROAD_LEFT + p.radius;
+          p.vx = Math.abs(p.vx);
+        } else if (p.x > ROAD_RIGHT - p.radius) {
+          p.x = ROAD_RIGHT - p.radius;
+          p.vx = -Math.abs(p.vx);
+        }
+      }
+
+      if (Math.hypot(p.x - this.playerX, p.y - PLAYER_Y) <= p.radius + 15) {
+        this.applySquadDamage(0, p.damage, true);
+        this.spawnSparks(p.x, p.y, p.color, 12);
+        this.pushRing({
+          x: p.x,
+          y: p.y,
+          radius: 8,
+          maxRadius: p.kind === 'rolling_mine' ? 56 : 38,
+          color: p.color,
+          life: 0.24,
+          maxLife: 0.24,
+        });
+        this.audio.playExplosion(p.kind === 'rolling_mine');
+        this.enemyProjectiles.splice(i, 1);
+        continue;
+      }
+
+      if (
+        p.life <= 0 ||
+        p.y > WORLD_H + 50 ||
+        p.y < -80 ||
+        p.x < ROAD_LEFT - 80 ||
+        p.x > ROAD_RIGHT + 80
+      ) {
+        this.enemyProjectiles.splice(i, 1);
+      }
+    }
+  }
+
+  private spawnBossPrismCross(boss: SectorBoss, damage: number): void {
+    this.prismRays = this.prismRays.filter((r) => r.ownerKind !== 'boss');
+    for (const side of [-1, 1] as const) {
+      this.prismRays.push({
+        id: this.nextEntityId++,
+        enemyId: boss.id,
+        ownerKind: 'boss',
+        mirrorPartId: side,
+        x: boss.x + side * 96,
+        y: boss.y + 22,
+        angle: -side * 0.42,
+        length: 600,
+        width: 24,
+        phase: 'telegraph',
+        progress: 0,
+        damage,
+        hitCooldown: 0,
+      });
+    }
+    this.audio.playSniperTelegraph();
+  }
+
   private updateBiomeHazards(dt: number): void {
     if (this.mirrorDeflectToastCooldown > 0) {
       this.mirrorDeflectToastCooldown = Math.max(0, this.mirrorDeflectToastCooldown - dt);
@@ -6585,7 +6907,7 @@ export class LootLaneEngine {
           });
           this.spawnSparks(s.x, s.y, '#38bdf8', 12);
           this.spawnSparks(s.x, s.y, '#5eead4', 8);
-          this.addShake(5, 0.16);
+          this.addShake(4.2, 0.14);
           if (!s.hasHit && Math.hypot(this.playerX - s.x, PLAYER_Y - s.y) <= s.radius + 14) {
             s.hasHit = true;
             this.applySquadDamage(1, s.damage, true);
@@ -6599,16 +6921,42 @@ export class LootLaneEngine {
       }
     }
 
-    // Update Solar Prism Rays
+    // Update Solar Prism Rays (enemy turrets + Helios-Zero angled crossing rays)
     for (let i = this.prismRays.length - 1; i >= 0; i--) {
       const ray = this.prismRays[i];
-      const owner = this.enemies.find((en) => en.id === ray.enemyId && !en.dead && en.hp > 0);
-      if (!owner) {
-        this.prismRays.splice(i, 1);
-        continue;
+      if (ray.ownerKind === 'boss') {
+        if (!this.boss || this.boss.defeated) {
+          this.prismRays.splice(i, 1);
+          continue;
+        }
+        const side = ray.mirrorPartId ?? 1;
+        ray.x = this.boss.x + side * 96;
+        ray.y = this.boss.y + 22;
+        if (ray.phase === 'telegraph') {
+          ray.progress += dt / 1.15;
+          if (ray.progress >= 1) {
+            ray.phase = 'fire';
+            ray.progress = 0;
+            ray.hitCooldown = 0;
+            this.audio.playLaserFire();
+          }
+        } else {
+          ray.progress += dt / 1.0;
+          ray.angle = -side * (0.42 - 0.56 * Math.min(1, ray.progress));
+          if (ray.progress >= 1) {
+            this.prismRays.splice(i, 1);
+            continue;
+          }
+        }
+      } else {
+        const owner = this.enemies.find((en) => en.id === ray.enemyId && !en.dead && en.hp > 0);
+        if (!owner) {
+          this.prismRays.splice(i, 1);
+          continue;
+        }
+        ray.x = owner.x;
+        ray.y = owner.y + 18;
       }
-      ray.x = owner.x;
-      ray.y = owner.y + 18;
 
       if (ray.phase === 'fire') {
         if (ray.hitCooldown > 0) ray.hitCooldown -= dt;
@@ -6641,6 +6989,8 @@ export class LootLaneEngine {
 
     this.orbitalStrikes = [];
     this.prismRays = [];
+    this.enemyProjectiles = [];
+    this.enemyLasers = [];
     this.aegisShieldBreachTimer = 0;
     this.audio.setMusicMode('boss');
 
@@ -7006,6 +7356,7 @@ export class LootLaneEngine {
     const boss = this.boss;
     if (!boss || boss.kind !== 'helios_zero' || boss.phase >= 2) return;
     boss.phase = 2;
+    this.prismRays = this.prismRays.filter((r) => r.ownerKind !== 'boss');
     for (const p of boss.parts) {
       if (p.kind === 'mirror_shield' && !p.destroyed) {
         p.destroyed = true;
@@ -7387,6 +7738,8 @@ export class LootLaneEngine {
     this.sniperBeams = [];
     this.orbitalStrikes = [];
     this.prismRays = [];
+    this.enemyProjectiles = [];
+    this.enemyLasers = [];
     for (const enemy of this.enemies) {
       this.spawnSparks(enemy.x, enemy.y, '#ff7b00', 8);
     }
@@ -7395,7 +7748,7 @@ export class LootLaneEngine {
     this.stats.score += boss.kind === 'helios_zero' ? 5000 : boss.kind === 'aegis_carrier' ? 3500 : 2500;
     this.addScrap(Math.round(50 * this.getTotalScrapMult()));
     this.audio.playExplosion(true);
-    this.addShake(boss.kind === 'helios_zero' ? 18 : 15, 0.45);
+    this.addShake(12, 0.38);
 
     if (boss.kind === 'helios_zero') {
       this.spawnSparks(boss.x, boss.y, '#fbbf24', 52);
@@ -7512,15 +7865,17 @@ export class LootLaneEngine {
     const effDt = dt * cryoSlow;
 
     // Enter smoothly to targetY
-    if (boss.y < boss.targetY) {
+    if (boss.y < boss.targetY && (!boss.ramState || boss.ramState === 'idle')) {
       boss.y += (boss.targetY - boss.y) * Math.min(1, dt * 3.2) + 40 * dt;
       if (boss.y > boss.targetY) boss.y = boss.targetY;
       return;
     }
 
-    // Gentle strafe across the upper highway (Cryo slows boss strafe by 20%)
-    boss.strafePhase += effDt * (boss.phase >= 2 ? 1.15 : 0.8);
-    boss.x = ROAD_CENTER + Math.sin(boss.strafePhase) * 38;
+    // Gentle strafe across the upper highway (paused while War-Rig lines up a Prow Ram)
+    if (!boss.ramState || boss.ramState === 'idle') {
+      boss.strafePhase += effDt * (boss.phase >= 2 ? 1.15 : 0.8);
+      boss.x = ROAD_CENTER + Math.sin(boss.strafePhase) * 38;
+    }
 
     // -------- ACT 2 BOSS: AEGIS ORBITAL CARRIER --------
     if (boss.kind === 'aegis_carrier') {
@@ -7554,19 +7909,18 @@ export class LootLaneEngine {
         }
       }
 
-      // Broadside Missile Pods fire 2 telegraphed Orbital Strikes (leaving 1 lane safe!)
-      if (podsAlive > 0) {
-        boss.missileCooldown = (boss.missileCooldown ?? 5.2) - effDt;
-        if (boss.missileCooldown <= 0) {
-          boss.missileCooldown = (boss.phase >= 2 ? 4.4 : 5.2) * bossCadence;
-          const lanes = this.pickSafeLanesForStrike(2, true);
-          for (const lane of lanes) {
-            this.spawnOrbitalStrike(lane, 1.0);
+      // Process queued cascading Orbital Strike wave beats
+      if (boss.cascadeStrikes && boss.cascadeStrikes.length > 0) {
+        for (let ci = boss.cascadeStrikes.length - 1; ci >= 0; ci--) {
+          boss.cascadeStrikes[ci].delay -= dt;
+          if (boss.cascadeStrikes[ci].delay <= 0) {
+            this.spawnOrbitalStrike(boss.cascadeStrikes[ci].lane, 1.0);
+            boss.cascadeStrikes.splice(ci, 1);
           }
         }
       }
 
-      // Alternating Dual-Lane Stationary Orbital Ion Beams (always leaving 1 lane safe!)
+      // Active Dual-Lane Stationary Orbital Ion Beams (always leaving 1 lane safe!)
       const laser = boss.laser;
       const secLaser = boss.secondaryLaser;
       if (laser.active) {
@@ -7575,17 +7929,17 @@ export class LootLaneEngine {
         if (laser.phase === 'telegraph') {
           if (laser.timer <= 0) {
             laser.phase = 'firing';
-            laser.duration = 1.0;
-            laser.timer = 1.0;
+            laser.duration = 0.95;
+            laser.timer = 0.95;
             laser.hitCooldown = 0;
             if (secLaser && secLaser.active) {
               secLaser.phase = 'firing';
-              secLaser.duration = 1.0;
-              secLaser.timer = 1.0;
+              secLaser.duration = 0.95;
+              secLaser.timer = 0.95;
               secLaser.hitCooldown = 0;
             }
             this.audio.playLaserFire();
-            this.addShake(6, 0.22);
+            this.addShake(4.8, 0.18);
           }
         } else {
           const beams = secLaser && secLaser.active ? [laser, secLaser] : [laser];
@@ -7602,34 +7956,64 @@ export class LootLaneEngine {
           if (laser.timer <= 0) {
             laser.active = false;
             if (secLaser) secLaser.active = false;
-            boss.attackCooldown = (boss.phase >= 2 ? 3.2 : 4.0) * bossCadence;
+            boss.attackCooldown = (boss.phase >= 2 ? 2.6 : 3.2) * bossCadence;
           }
         }
       } else {
         boss.attackCooldown -= effDt;
         if (boss.attackCooldown <= 0) {
-          const [l1, l2] = this.pickSafeLanesForStrike(2, true);
-          const x1 = getLaneCenter(l1);
-          const x2 = getLaneCenter(l2);
-          laser.active = true;
-          laser.phase = 'telegraph';
-          laser.duration = 1.45;
-          laser.timer = 1.45;
-          laser.startX = x1;
-          laser.endX = x1;
-          laser.laneX = x1;
-          laser.width = 58;
-          if (secLaser) {
-            secLaser.active = true;
-            secLaser.phase = 'telegraph';
-            secLaser.duration = 1.45;
-            secLaser.timer = 1.45;
-            secLaser.startX = x2;
-            secLaser.endX = x2;
-            secLaser.laneX = x2;
-            secLaser.width = 58;
+          const pat = (boss.attackPatternIndex ?? 0) % 3;
+          boss.attackPatternIndex = pat + 1;
+
+          if (pat === 0) {
+            // Move 0: Dual Stationary Orbital Ion Columns
+            const [l1, l2] = this.pickSafeLanesForStrike(2, true);
+            const x1 = getLaneCenter(l1);
+            const x2 = getLaneCenter(l2);
+            laser.active = true;
+            laser.phase = 'telegraph';
+            laser.duration = 1.3;
+            laser.timer = 1.3;
+            laser.startX = x1;
+            laser.endX = x1;
+            laser.laneX = x1;
+            laser.width = 58;
+            if (secLaser) {
+              secLaser.active = true;
+              secLaser.phase = 'telegraph';
+              secLaser.duration = 1.3;
+              secLaser.timer = 1.3;
+              secLaser.startX = x2;
+              secLaser.endX = x2;
+              secLaser.laneX = x2;
+              secLaser.width = 58;
+            }
+            this.audio.playOrbitalWarning();
+          } else if (pat === 1) {
+            // Move 1: Cascading 3-Beat Orbital Strike Wave
+            const forward = Math.random() < 0.5;
+            const order: LaneIndex[] = forward ? [0, 1, 2] : [2, 1, 0];
+            boss.cascadeStrikes = order.map((lane, idx) => ({ lane, delay: idx * 0.38 }));
+            boss.attackCooldown = (boss.phase >= 2 ? 2.8 : 3.5) * bossCadence;
+            this.audio.playOrbitalWarning();
+          } else {
+            // Move 2: Shield Pylon Drone Squadron + 2-Lane Pincer Strike
+            if (
+              this.countEnemiesByKind('shield_pylon_drone') < 2 &&
+              (pylonsAlive > 0 || podsAlive > 0)
+            ) {
+              const addLv = this.getCurrentEnemyLevel();
+              const spawnCount = Math.min(2 - this.countEnemiesByKind('shield_pylon_drone'), boss.phase >= 2 ? 2 : 1);
+              for (let k = 0; k < spawnCount; k++) {
+                const lx = getLaneCenter(k === 0 ? 0 : 2);
+                this.spawnEnemy('shield_pylon_drone', lx, boss.y + 40, addLv);
+              }
+            }
+            for (const lane of this.pickSafeLanesForStrike(2, true)) {
+              this.spawnOrbitalStrike(lane, 1.0);
+            }
+            boss.attackCooldown = (boss.phase >= 2 ? 2.6 : 3.4) * bossCadence;
           }
-          this.audio.playOrbitalWarning();
         }
       }
 
@@ -7643,7 +8027,7 @@ export class LootLaneEngine {
 
       boss.spawnAddCooldown -= effDt;
       if (boss.spawnAddCooldown <= 0 && (pylonsAlive > 0 || podsAlive > 0)) {
-        boss.spawnAddCooldown = 6.8;
+        boss.spawnAddCooldown = 7.4;
         const sideLane: LaneIndex = Math.random() < 0.5 ? 0 : 2;
         const sideX = getLaneCenter(sideLane);
         const addLevel = this.getCurrentEnemyLevel();
@@ -7673,40 +8057,38 @@ export class LootLaneEngine {
         this.transitionHeliosPhase3();
       }
 
-      // Phase 3 Dyson Singularity expanding ring + Orbital Strikes
-      if (boss.phase >= 3) {
-        boss.singularityTimer = (boss.singularityTimer ?? 3.6) - effDt;
-        if (boss.singularityTimer <= 0) {
-          boss.singularityTimer = 3.6 * bossCadence;
-          this.pushRing({
-            x: boss.x,
-            y: boss.y,
-            radius: 16,
-            maxRadius: 185,
-            color: '#fbbf24',
-            life: 0.55,
-            maxLife: 0.55,
-            lineWidth: 5,
-          });
-          this.pushRing({
-            x: boss.x,
-            y: boss.y,
-            radius: 10,
-            maxRadius: 120,
-            color: '#c084fc',
-            life: 0.42,
-            maxLife: 0.42,
-            lineWidth: 3.5,
-          });
-          this.addShake(6, 0.2);
-          const strikeCount = Math.random() < 0.6 ? 2 : 1;
-          for (const lane of this.pickSafeLanesForStrike(strikeCount, true)) {
-            this.spawnOrbitalStrike(lane, 1.05);
+      // Process queued Radial Solar Orb Fan waves (Phase 2 & 3)
+      if (boss.orbWavesLeft && boss.orbWavesLeft > 0) {
+        boss.orbVolleyCooldown = (boss.orbVolleyCooldown ?? 0) - dt;
+        if (boss.orbVolleyCooldown <= 0) {
+          const isSecondWave = boss.orbWavesLeft === 1;
+          const orbCount = isSecondWave ? 4 : 5;
+          const spreadSpan = isSecondWave ? 240 : 300;
+          const dmg = Math.round(boss.laser.damagePerHit * 0.8);
+          for (let k = 0; k < orbCount; k++) {
+            const t = orbCount > 1 ? k / (orbCount - 1) : 0.5;
+            const vx = -spreadSpan * 0.5 + t * spreadSpan;
+            const vy = (210 + (1 - Math.abs(t - 0.5) * 2) * 25) * BALANCE.laneSpeedScale;
+            this.spawnEnemyProjectile({
+              kind: 'solar_orb',
+              x: boss.x,
+              y: boss.y + 30,
+              vx,
+              vy,
+              radius: 10,
+              damage: dmg,
+              hp: 0,
+              color: '#fbbf24',
+              accentColor: '#c084fc',
+            });
           }
+          this.audio.playLaserFire();
+          boss.orbWavesLeft -= 1;
+          boss.orbVolleyCooldown = 0.65;
         }
       }
 
-      // Solar Flare Lasers (Phase 1 sweeping, Phase 2 faster golden-amber, Phase 3 sweeping or dual-lane!)
+      // Active lasers (Golden Corona sweep or Phase 3 Dual Ion Columns)
       const laser = boss.laser;
       const secLaser = boss.secondaryLaser;
       if (laser.active) {
@@ -7715,7 +8097,7 @@ export class LootLaneEngine {
         if (laser.phase === 'telegraph') {
           if (laser.timer <= 0) {
             laser.phase = 'firing';
-            const fireDur = boss.phase >= 2 ? 0.95 : 1.15;
+            const fireDur = boss.phase >= 2 ? 0.9 : 1.05;
             laser.duration = fireDur;
             laser.timer = fireDur;
             laser.hitCooldown = 0;
@@ -7726,7 +8108,7 @@ export class LootLaneEngine {
               secLaser.hitCooldown = 0;
             }
             this.audio.playLaserFire();
-            this.addShake(boss.phase >= 3 ? 7 : 5, 0.2);
+            this.addShake(boss.phase >= 3 ? 5.2 : 4.2, 0.16);
           }
         } else {
           const progress = 1 - Math.max(0, laser.timer / Math.max(0.01, laser.duration));
@@ -7748,46 +8130,94 @@ export class LootLaneEngine {
           if (laser.timer <= 0) {
             laser.active = false;
             if (secLaser) secLaser.active = false;
-            boss.attackCooldown = (boss.phase >= 3 ? 2.15 : boss.phase === 2 ? 2.5 : 3.6) * bossCadence;
+            boss.attackCooldown = (boss.phase >= 3 ? 2.2 : 2.55) * bossCadence;
           }
         }
       } else {
         boss.attackCooldown -= effDt;
-        if (boss.attackCooldown <= 0) {
-          const useDualLane = boss.phase >= 3 && Math.random() < 0.5;
-          if (useDualLane && secLaser) {
-            const [l1, l2] = this.pickSafeLanesForStrike(2, true);
-            const x1 = getLaneCenter(l1);
-            const x2 = getLaneCenter(l2);
-            laser.active = true;
-            laser.phase = 'telegraph';
-            laser.duration = 1.25;
-            laser.timer = 1.25;
-            laser.startX = x1;
-            laser.endX = x1;
-            laser.laneX = x1;
-            laser.width = 58;
-            secLaser.active = true;
-            secLaser.phase = 'telegraph';
-            secLaser.duration = 1.25;
-            secLaser.timer = 1.25;
-            secLaser.startX = x2;
-            secLaser.endX = x2;
-            secLaser.laneX = x2;
-            secLaser.width = 58;
-            this.audio.playOrbitalWarning();
+        if (boss.attackCooldown <= 0 && !(boss.orbWavesLeft && boss.orbWavesLeft > 0)) {
+          if (boss.phase === 1) {
+            // Phase 1: Mirror Prism Crossfire
+            this.spawnBossPrismCross(boss, boss.laser.damagePerHit);
+            boss.attackCooldown = 2.8 * bossCadence;
+          } else if (boss.phase === 2) {
+            // Phase 2: Alternate Twin Radial Solar Orb Fan & Golden Corona Sweep
+            const pat = (boss.attackPatternIndex ?? 0) % 2;
+            boss.attackPatternIndex = pat + 1;
+            if (pat === 0) {
+              boss.orbWavesLeft = 2;
+              boss.orbVolleyCooldown = 0.05;
+              boss.attackCooldown = 2.6 * bossCadence;
+            } else {
+              const leftToRight = Math.random() < 0.5;
+              laser.active = true;
+              laser.phase = 'telegraph';
+              laser.duration = 1.05;
+              laser.timer = 1.05;
+              laser.startX = leftToRight ? ROAD_LEFT + 62 : ROAD_RIGHT - 62;
+              laser.endX = leftToRight ? ROAD_RIGHT - 78 : ROAD_LEFT + 78;
+              laser.laneX = laser.startX;
+              laser.width = 58;
+              if (secLaser) secLaser.active = false;
+              this.audio.playSniperTelegraph();
+            }
           } else {
-            const leftToRight = Math.random() < 0.5;
-            laser.active = true;
-            laser.phase = 'telegraph';
-            laser.duration = boss.phase >= 2 ? 1.15 : 1.35;
-            laser.timer = laser.duration;
-            laser.startX = leftToRight ? ROAD_LEFT + 62 : ROAD_RIGHT - 62;
-            laser.endX = leftToRight ? ROAD_RIGHT - 78 : ROAD_LEFT + 78;
-            laser.laneX = laser.startX;
-            laser.width = boss.phase >= 2 ? 60 : 56;
-            if (secLaser) secLaser.active = false;
-            this.audio.playSniperTelegraph();
+            // Phase 3: Dyson Singularity — Cross Prism + Strikes / Twin Solar Orbs / Dual Ion Columns
+            const pat = (boss.attackPatternIndex ?? 0) % 3;
+            boss.attackPatternIndex = pat + 1;
+            if (pat === 0) {
+              this.pushRing({
+                x: boss.x,
+                y: boss.y,
+                radius: 16,
+                maxRadius: 185,
+                color: '#fbbf24',
+                life: 0.55,
+                maxLife: 0.55,
+                lineWidth: 5,
+              });
+              this.pushRing({
+                x: boss.x,
+                y: boss.y,
+                radius: 10,
+                maxRadius: 120,
+                color: '#c084fc',
+                life: 0.42,
+                maxLife: 0.42,
+                lineWidth: 3.5,
+              });
+              this.addShake(5.0, 0.18);
+              this.spawnBossPrismCross(boss, boss.laser.damagePerHit);
+              for (const lane of this.pickSafeLanesForStrike(2, true)) {
+                this.spawnOrbitalStrike(lane, 1.0);
+              }
+              boss.attackCooldown = 2.9 * bossCadence;
+            } else if (pat === 1) {
+              boss.orbWavesLeft = 2;
+              boss.orbVolleyCooldown = 0.05;
+              boss.attackCooldown = 2.4 * bossCadence;
+            } else if (secLaser) {
+              const [l1, l2] = this.pickSafeLanesForStrike(2, true);
+              const x1 = getLaneCenter(l1);
+              const x2 = getLaneCenter(l2);
+              laser.active = true;
+              laser.phase = 'telegraph';
+              laser.duration = 1.2;
+              laser.timer = 1.2;
+              laser.startX = x1;
+              laser.endX = x1;
+              laser.laneX = x1;
+              laser.width = 58;
+              secLaser.active = true;
+              secLaser.phase = 'telegraph';
+              secLaser.duration = 1.2;
+              secLaser.timer = 1.2;
+              secLaser.startX = x2;
+              secLaser.endX = x2;
+              secLaser.laneX = x2;
+              secLaser.width = 58;
+              this.audio.playOrbitalWarning();
+            }
           }
         }
       }
@@ -7809,47 +8239,156 @@ export class LootLaneEngine {
     }
 
     // -------- ACT 1 BOSS: OUTRUN WAR-RIG MK-IV --------
-    const laser = boss.laser;
-    if (laser.active) {
-      laser.timer -= dt;
-      if (laser.phase === 'telegraph') {
-        if (laser.timer <= 0) {
-          laser.phase = 'firing';
-          laser.duration = SECTOR_BOSS_CONFIG.laserFireSeconds;
-          laser.timer = laser.duration;
-          laser.hitCooldown = 0;
-          this.audio.playLaserFire();
-          this.addShake(5, 0.2);
+    const leftTurret = boss.parts.find((p) => p.kind === 'left_turret');
+    const rightTurret = boss.parts.find((p) => p.kind === 'right_turret');
+    const armorPod = boss.parts.find((p) => p.kind === 'armor_pod');
+    const turretsAlive =
+      (leftTurret && !leftTurret.destroyed ? 1 : 0) +
+      (rightTurret && !rightTurret.destroyed ? 1 : 0);
+
+    // 1. Active Turret Artillery Barrage bursts
+    if (boss.volleyShotsLeft && boss.volleyShotsLeft > 0) {
+      boss.volleyCooldown = (boss.volleyCooldown ?? 0) - dt;
+      if (boss.volleyCooldown <= 0) {
+        const allLanes: LaneIndex[] = [0, 1, 2];
+        const safeLane = boss.volleySafeLane ?? 1;
+        const targets = allLanes.filter((l) => l !== safeLane);
+        const dmg = Math.round(boss.laser.damagePerHit * 0.85);
+        const maxShots = turretsAlive >= 2 ? 2 : 1;
+        for (let t = 0; t < maxShots && t < targets.length; t++) {
+          const lane = turretsAlive === 1 ? targets[boss.volleyShotsLeft % targets.length] : targets[t];
+          const originX =
+            turretsAlive === 0
+              ? boss.x
+              : t === 0 && leftTurret && !leftTurret.destroyed
+                ? boss.x + leftTurret.offsetX
+                : rightTurret && !rightTurret.destroyed
+                  ? boss.x + rightTurret.offsetX
+                  : boss.x;
+          const targetX = getLaneCenter(lane);
+          this.spawnEnemyProjectile({
+            kind: 'artillery_shell',
+            x: originX,
+            y: boss.y + 34,
+            vx: (targetX - originX) * 0.72,
+            vy: 235 * BALANCE.laneSpeedScale,
+            radius: 11,
+            damage: dmg,
+            hp: 0,
+            color: '#ff2e63',
+            accentColor: '#fde047',
+          });
         }
-      } else {
-        // Sweep beam from startX -> endX
-        const progress = 1 - Math.max(0, laser.timer / Math.max(0.01, laser.duration));
-        laser.laneX = laser.startX + (laser.endX - laser.startX) * progress;
-        if (laser.hitCooldown > 0) laser.hitCooldown -= dt;
+        this.audio.playExplosion(false);
+        boss.volleyShotsLeft -= 1;
+        boss.volleyCooldown = 0.32;
+      }
+    }
+
+    // 2. Active Armor Prow Ram Charge
+    const ramState = boss.ramState ?? 'idle';
+    if (ramState !== 'idle') {
+      boss.ramTimer = (boss.ramTimer ?? 0) - dt;
+      const dur = Math.max(0.01, boss.ramDuration ?? 1);
+      const p = Math.min(1, Math.max(0, 1 - boss.ramTimer / dur));
+      if (ramState === 'telegraph') {
+        const destX = boss.ramLaneX ?? ROAD_CENTER;
+        boss.x += (destX - boss.x) * Math.min(1, dt * 6.5);
+        if (boss.ramTimer <= 0) {
+          boss.ramState = 'charging';
+          boss.ramTimer = 0.52;
+          boss.ramDuration = 0.52;
+          boss.ramHasHit = false;
+          this.audio.playExplosion(false);
+        }
+      } else if (ramState === 'charging') {
+        const eased = p * p;
+        boss.y = boss.targetY + (PLAYER_Y - 58 - boss.targetY) * eased;
         if (
-          laser.hitCooldown <= 0 &&
-          Math.abs(this.playerX - laser.laneX) <= laser.width / 2 + 12
+          !boss.ramHasHit &&
+          boss.y >= PLAYER_Y - 115 &&
+          Math.abs(this.playerX - boss.x) <= boss.w * 0.28 + 18
         ) {
-          laser.hitCooldown = 0.45;
-          this.applySquadDamage(0, laser.damagePerHit, true);
+          boss.ramHasHit = true;
+          this.applySquadDamage(0, Math.round(boss.laser.damagePerHit * 1.15), true);
+          this.addShake(8, 0.22);
         }
-        if (laser.timer <= 0) {
-          laser.active = false;
-          boss.attackCooldown = Math.max(2.2, (SECTOR_BOSS_CONFIG.attackInterval - (boss.phase - 1) * 0.6) * bossCadence);
+        if (boss.ramTimer <= 0) {
+          boss.ramState = 'returning';
+          boss.ramTimer = 0.72;
+          boss.ramDuration = 0.72;
+        }
+      } else if (ramState === 'returning') {
+        const eased = 1 - (1 - p) * (1 - p);
+        boss.y = PLAYER_Y - 58 + (boss.targetY - (PLAYER_Y - 58)) * eased;
+        if (boss.ramTimer <= 0) {
+          boss.y = boss.targetY;
+          boss.ramState = 'idle';
+          boss.attackCooldown = (boss.phase >= 2 ? 2.2 : 2.9) * bossCadence;
         }
       }
-    } else {
+    } else if (!(boss.volleyShotsLeft && boss.volleyShotsLeft > 0)) {
       boss.attackCooldown -= effDt;
       if (boss.attackCooldown <= 0) {
-        const leftToRight = Math.random() < 0.5;
-        laser.active = true;
-        laser.phase = 'telegraph';
-        laser.duration = SECTOR_BOSS_CONFIG.laserTelegraphSeconds;
-        laser.timer = laser.duration;
-        laser.startX = leftToRight ? ROAD_LEFT + 62 : ROAD_RIGHT - 62;
-        laser.endX = leftToRight ? ROAD_RIGHT - 78 : ROAD_LEFT + 78;
-        laser.laneX = laser.startX;
-        this.audio.playSniperTelegraph();
+        const pat = (boss.attackPatternIndex ?? 0) % 3;
+        boss.attackPatternIndex = pat + 1;
+
+        if (pat === 0) {
+          // Move 0: Turret Artillery Barrage
+          const safeChoices: LaneIndex[] = [0, 1, 2];
+          boss.volleySafeLane = safeChoices[Math.floor(Math.random() * safeChoices.length)];
+          boss.volleyShotsLeft = boss.phase >= 2 ? 4 : 3;
+          boss.volleyCooldown = 0.05;
+          boss.attackCooldown = (boss.phase >= 2 ? 2.5 : 3.2) * bossCadence;
+          this.audio.playSniperTelegraph();
+        } else if (pat === 1) {
+          // Move 1: Rolling Highway Mines (shootable!)
+          const lanes = this.pickSafeLanesForStrike(2, true);
+          const mineHp = Math.max(90, Math.round(this.getHybridScaleDps() * 0.35));
+          const mineDmg = Math.round(boss.laser.damagePerHit * 0.95);
+          for (const lane of lanes) {
+            this.spawnEnemyProjectile({
+              kind: 'rolling_mine',
+              x: getLaneCenter(lane),
+              y: boss.y + 42,
+              vx: 0,
+              vy: 135 * BALANCE.laneSpeedScale,
+              radius: 18,
+              damage: mineDmg,
+              hp: mineHp,
+              color: '#f97316',
+              accentColor: '#fde047',
+            });
+          }
+          this.audio.playOrbitalWarning();
+          boss.attackCooldown = (boss.phase >= 2 ? 2.4 : 3.0) * bossCadence;
+        } else {
+          // Move 2: Armor Prow Ram Charge (while armor_pod lives; otherwise quick Rolling Mine)
+          if (armorPod && !armorPod.destroyed) {
+            boss.ramState = 'telegraph';
+            boss.ramTimer = 1.35;
+            boss.ramDuration = 1.35;
+            boss.ramLaneX = getLaneCenter(this.getPlayerLane());
+            boss.ramHasHit = false;
+            this.audio.playSniperTelegraph();
+          } else {
+            const lane = this.getPlayerLane();
+            const mineHp = Math.max(90, Math.round(this.getHybridScaleDps() * 0.32));
+            this.spawnEnemyProjectile({
+              kind: 'rolling_mine',
+              x: getLaneCenter(lane),
+              y: boss.y + 42,
+              vx: 0,
+              vy: 145 * BALANCE.laneSpeedScale,
+              radius: 18,
+              damage: Math.round(boss.laser.damagePerHit * 0.95),
+              hp: mineHp,
+              color: '#f97316',
+              accentColor: '#fde047',
+            });
+            boss.attackCooldown = 1.6 * bossCadence;
+          }
+        }
       }
     }
 
@@ -7863,9 +8402,6 @@ export class LootLaneEngine {
     }
 
     // Occasional flank drones / bomb-bots if turrets remain alive
-    const turretsAlive = boss.parts.filter(
-      (p) => (p.kind === 'left_turret' || p.kind === 'right_turret') && !p.destroyed
-    ).length;
     boss.spawnAddCooldown -= effDt;
     if (boss.spawnAddCooldown <= 0 && turretsAlive > 0) {
       boss.spawnAddCooldown = SECTOR_BOSS_CONFIG.addSpawnInterval;
@@ -7971,7 +8507,7 @@ export class LootLaneEngine {
       // Partial cooldown cap keeps waves overlapping continuously instead of resetting dead gaps!
       this.fillerCooldown = Math.min(
         this.fillerCooldown,
-        Math.max(1.05, density.fillerInterval * 0.55 * cadenceMult)
+        Math.max(0.78, density.fillerInterval * 0.55 * cadenceMult)
       );
     }
 
@@ -8042,7 +8578,7 @@ export class LootLaneEngine {
       const isVault = this.currentNodeKind === 'vault_heist';
       const scale = this.currentEncounter.difficultyMult * (0.95 + this.getPowerLevel() * 0.14);
       const enemyLevel = this.getCurrentEnemyLevel();
-      this.fillerCooldown = Math.max(1.05, density.fillerInterval * cadenceMult);
+      this.fillerCooldown = Math.max(0.78, density.fillerInterval * cadenceMult);
       this.advanceLaneRotation();
       const { powerLaneA, powerLaneB, hordeX, powerAX, powerBX } = this.getThreeLaneSetup();
       const roll = Math.random();
@@ -8696,10 +9232,17 @@ export class LootLaneEngine {
       leadOffsetY += 32;
     }
 
-    // Tight horde packing inside the 117px lane: 4-col × 24px for big swarms, 3-col mid, 2-col small
+    // Tight horde packing inside the 117px lane: 5-col for Act 2/3 mega swarms, 4-col big, 3-col mid, 2-col small
     const count = Math.max(1, Math.round(runnerCount * BALANCE.enemyDensityMult));
-    const cols = count > 9 ? 4 : count > 4 ? 3 : 2;
-    const colOffsets = cols === 4 ? [-39, -13, 13, 39] : cols === 3 ? [-34, 0, 34] : [-24, 24];
+    const cols = count > 22 ? 5 : count > 9 ? 4 : count > 4 ? 3 : 2;
+    const colOffsets =
+      cols === 5
+        ? [-42, -21, 0, 21, 42]
+        : cols === 4
+          ? [-39, -13, 13, 39]
+          : cols === 3
+            ? [-34, 0, 34]
+            : [-24, 24];
     for (let i = 0; i < count; i++) {
       const col = i % cols;
       const row = Math.floor(i / cols);
@@ -8897,8 +9440,9 @@ export class LootLaneEngine {
   }
 
   private addShake(intensity: number, duration: number): void {
-    this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
-    this.shakeTime = Math.max(this.shakeTime, duration);
+    const capped = Math.min(12, Math.max(0, intensity));
+    this.shakeIntensity = Math.min(12, Math.max(this.shakeIntensity, capped));
+    this.shakeTime = Math.max(this.shakeTime, Math.min(0.42, duration));
   }
 
   private emitDamageNumber(
@@ -9163,6 +9707,8 @@ export class LootLaneEngine {
       sniperBeams: this.sniperBeams,
       orbitalStrikes: this.orbitalStrikes,
       prismRays: this.prismRays,
+      enemyProjectiles: this.enemyProjectiles,
+      enemyLasers: this.enemyLasers,
       boss: this.boss,
       bullets: this.activeBullets,
       dmgNumbers: this.dmgNumbers,
