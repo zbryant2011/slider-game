@@ -51,7 +51,7 @@ export const ACT_CONFIGS: Record<1 | 2 | 3, ActConfig> = {
     bossKind: 'war_rig',
     bossName: 'OUTRUN WAR-RIG MK-IV',
     bossShortName: 'WAR-RIG',
-    bossSubtitle: 'Break Turrets & Armor Prow to expose Crit Core',
+    bossSubtitle: 'Dodge Artillery, shoot Rolling Mines & evade Prow Ram',
     palette: {
       skyTop: '#09071a',
       skyMid: '#100926',
@@ -86,7 +86,7 @@ export const ACT_CONFIGS: Record<1 | 2 | 3, ActConfig> = {
     bossKind: 'aegis_carrier',
     bossName: 'AEGIS ORBITAL CARRIER',
     bossShortName: 'AEGIS CARRIER',
-    bossSubtitle: 'Shatter Shield Pylons & evade Dual Orbital Ion Beams',
+    bossSubtitle: 'Break Shield Pylons · Evade Dual Ion & Cascading Strikes',
     palette: {
       skyTop: '#04091b',
       skyMid: '#091834',
@@ -121,7 +121,7 @@ export const ACT_CONFIGS: Record<1 | 2 | 3, ActConfig> = {
     bossKind: 'helios_zero',
     bossName: 'HELIOS-ZERO: THE VAULT SOVEREIGN',
     bossShortName: 'HELIOS-ZERO',
-    bossSubtitle: 'Bypass Mirror Shields · Survive Corona Surge · Shatter Dyson Core',
+    bossSubtitle: 'Weave Crossing Prism Rays, Solar Orbs & Singularity Surge',
     palette: {
       skyTop: '#140724',
       skyMid: '#240e2d',

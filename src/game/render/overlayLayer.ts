@@ -98,9 +98,15 @@ export class OverlayLayer {
       this.bannerBg.visible = true;
       this.bannerBg.alpha = 0.72 * a;
 
+      const maxBannerW = WORLD_W - 28;
+
       this.bannerTitle.visible = true;
       if (this.bannerTitle.text !== state.bannerText) {
         this.bannerTitle.text = state.bannerText;
+      }
+      this.bannerTitle.scale.set(1);
+      if (this.bannerTitle.width > maxBannerW && this.bannerTitle.width > 0) {
+        this.bannerTitle.scale.set(maxBannerW / this.bannerTitle.width);
       }
       this.bannerTitle.tint = parseCssHex(state.bannerColor, 0x38bdf8);
       this.bannerTitle.alpha = a;
@@ -109,6 +115,10 @@ export class OverlayLayer {
         this.bannerSub.visible = true;
         if (this.bannerSub.text !== state.bannerSubtext) {
           this.bannerSub.text = state.bannerSubtext;
+        }
+        this.bannerSub.scale.set(1);
+        if (this.bannerSub.width > maxBannerW && this.bannerSub.width > 0) {
+          this.bannerSub.scale.set(maxBannerW / this.bannerSub.width);
         }
         this.bannerSub.alpha = a * 0.92;
       } else {

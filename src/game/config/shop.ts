@@ -1,6 +1,5 @@
 import { DRONE_CONFIGS, DRONE_IDS, WINGMAN_CONFIGS, WINGMAN_IDS } from './classes';
-import { BALANCE } from './balance';
-import { ELEMENT_META } from './elements';
+import { ELEMENT_IDS, ELEMENT_META } from './elements';
 import { getHeatEffects } from './heat';
 import { DEPTH_BAND_RARITY_WEIGHTS, MANUFACTURER_TABLE } from './weapons';
 import {
@@ -10,7 +9,7 @@ import {
   getDepthBand,
   RARITY_TABLE,
 } from '../loot';
-import type { CampaignRunState, DroneId, Rarity, Weapon, WingmanId } from '../types';
+import type { CampaignRunState, DroneId, ElementId, Rarity, Weapon, WingmanId } from '../types';
 
 export const SHOP_CONFIG = {
   weaponPriceByRarity: {
@@ -34,10 +33,12 @@ export const SHOP_CONFIG = {
   } as Record<Rarity, number>,
   affixRerollCost: 65,
   elementInfusionCost: 75,
+  elementInfusionLicensedCost: 50,
   emergencyRepairCost: 50,
   emergencyRepairPct: 0.3,
-  baseTrooperBaseCost: 90,
-  baseTrooperCostStep: 55,
+  baseTrooperBaseCost: 120,
+  baseTrooperCostStep: 95,
+  baseTrooperCostQuadStep: 15,
   weaponLevelSyncBaseCost: 40,
   weaponLevelSyncPerLevelCost: 30,
   shopRerollScrapCost: 45,
@@ -74,7 +75,7 @@ export function getShopPrice(baseCost: number, heatLevel = 0): number {
   return Math.round(baseCost * getHeatEffects(heatLevel).shopPriceMult);
 }
 
-/** Escalating Scrap price for each paid Chop Shop reroll during the current shop visit. */
+/** Escalating Scrap price for each paid Chop Shop reroll across the entire run. */
 export function getShopRerollCost(paidRerollsUsed: number, heatLevel = 0): number {
   const count = Math.max(0, Math.floor(paidRerollsUsed));
   return getShopPrice(
@@ -83,13 +84,44 @@ export function getShopRerollCost(paidRerollsUsed: number, heatLevel = 0): numbe
   );
 }
 
-/** Escalating Scrap price for +1 Base Starting Trooper (retained for compatibility). */
+/** Steeply escalating Scrap price for +1 Base Starting Trooper purchased at Chop Shops (120, 230, 370, 540...). */
 export function getBaseTrooperShopCost(campaign: CampaignRunState): number {
-  const purchased = Math.max(0, campaign.baseStartingTroopers - BALANCE.startingTroopers);
+  const bought = Math.max(0, Math.floor(campaign.shopTroopersBought ?? 0));
   return getShopPrice(
-    SHOP_CONFIG.baseTrooperBaseCost + purchased * SHOP_CONFIG.baseTrooperCostStep,
+    SHOP_CONFIG.baseTrooperBaseCost +
+      bought * SHOP_CONFIG.baseTrooperCostStep +
+      bought * bought * SHOP_CONFIG.baseTrooperCostQuadStep,
     campaign.heatLevel ?? 0
   );
+}
+
+/** Rolls 2 distinct random elements different from the player's currently equipped weapon element. */
+export function rollShopElementSwaps(currentElement: ElementId | null): ElementId[] {
+  const candidates = ELEMENT_IDS.filter((el) => el !== currentElement);
+  for (let i = candidates.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+  }
+  return candidates.slice(0, 2);
+}
+
+/** Replaces any element swap slot matching the newly equipped weapon element with another unused element. */
+export function ensureDistinctShopElementSwaps(
+  swaps: ElementId[],
+  currentElement: ElementId | null
+): ElementId[] {
+  const next = swaps.slice(0, 2);
+  const used = new Set<ElementId>();
+  if (currentElement) used.add(currentElement);
+  for (let i = 0; i < next.length; i++) {
+    if (used.has(next[i])) {
+      const replacement = ELEMENT_IDS.find((el) => !used.has(el) && !next.includes(el))
+        ?? ELEMENT_IDS.find((el) => !used.has(el));
+      if (replacement) next[i] = replacement;
+    }
+    used.add(next[i]);
+  }
+  return next;
 }
 
 /** Scrap price to sync an equipped weapon up to the current node's unlocked level tier. */

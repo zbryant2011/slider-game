@@ -24,9 +24,86 @@
       <div class="game-stage" id="game-stage">
         <canvas id="game-canvas" aria-label="Loot Lane game canvas"></canvas>
 
-        <!-- Top Tactical HUD -->
+        <!-- Top Tactical HUD: DPS + Weapon Badge + Pack Size, then SHD / HP -->
         <header class="hud-top hidden" id="hud-top">
-          <div class="hud-top-row">
+          <div class="hud-loadout-row">
+            <div class="hud-dps-chip" id="hud-dps-chip" title="Effective Team DPS">
+              <span class="dps-chip-label">DPS</span>
+              <span class="dps-chip-val" id="weapon-dps">113</span>
+            </div>
+
+            <div class="weapon-badge" id="weapon-badge" data-rarity="common">
+              <div class="weapon-rarity-bar" id="weapon-rarity-bar"></div>
+              <div class="weapon-info">
+                <div class="weapon-top-row">
+                  <span class="weapon-name" id="weapon-name">Pulse Repeater</span>
+                  <div class="weapon-metrics">
+                    <span class="weapon-crit" id="weapon-crit">16% CRIT</span>
+                  </div>
+                </div>
+                <div class="weapon-sub-row">
+                  <span class="weapon-tier" id="weapon-tier">COMMON</span>
+                  <div class="weapon-affixes" id="weapon-affixes">
+                    <span class="affix-chip">STD ISSUE</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="squad-chip" id="squad-chip" data-tier="0">
+              <div class="squad-chip-top">
+                <span class="squad-chip-label">PACK</span>
+                <span class="veteran-badge hidden" id="veteran-badge">★0</span>
+              </div>
+              <span class="squad-chip-val" id="squad-val">x2</span>
+              <span class="squad-chip-dps" id="squad-dps">+0 DPS</span>
+              <div class="squad-vet-track" title="Progress to next ★ Veteran (+15% DMG &amp; Pierce)">
+                <div class="squad-vet-fill" id="squad-vet-fill"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Dual Hero Shield + Hero HP Bar -->
+          <div class="hud-vitals-row">
+            <div class="vital-bar vital-shield">
+              <span class="vital-tag">SHD</span>
+              <div class="vital-track">
+                <div class="vital-fill vital-fill-shield" id="hud-shield-fill"></div>
+              </div>
+              <span class="vital-num" id="hud-shield-val">20/20</span>
+            </div>
+            <div class="vital-bar vital-hp">
+              <span class="vital-tag">HP</span>
+              <div class="vital-track">
+                <div class="vital-fill vital-fill-hp" id="hud-hp-fill"></div>
+              </div>
+              <span class="vital-num" id="hud-hp-val">100/100</span>
+            </div>
+          </div>
+        </header>
+
+        <!-- Bottom HUD: 4 Class Slots Strip + Progress/Timer + Scrap + Action Buttons -->
+        <footer class="hud-bottom hidden" id="hud-bottom">
+          <div class="class-slots-strip" id="class-slots-strip" aria-label="Active Wingmen and Orbital Drones">
+            <div class="class-slot is-empty" id="slot-wingman-0">
+              <span class="slot-kind">WM-L</span>
+              <span class="slot-name">EMPTY</span>
+            </div>
+            <div class="class-slot is-empty" id="slot-wingman-1">
+              <span class="slot-kind">WM-R</span>
+              <span class="slot-name">EMPTY</span>
+            </div>
+            <div class="class-slot is-empty" id="slot-drone-0">
+              <span class="slot-kind">DRN-1</span>
+              <span class="slot-name">EMPTY</span>
+            </div>
+            <div class="class-slot is-empty" id="slot-drone-1">
+              <span class="slot-kind">DRN-2</span>
+              <span class="slot-name">EMPTY</span>
+            </div>
+          </div>
+
+          <div class="hud-bottom-bar">
             <div class="hud-progress-wrap" id="hud-progress-wrap">
               <div class="hud-progress-meta">
                 <span class="hud-phase-label" id="hud-phase-label">BEAT 1 · NEON ON-RAMP</span>
@@ -70,79 +147,6 @@
               >
                 ❚❚
               </button>
-            </div>
-          </div>
-
-          <!-- Dual Hero Shield + Hero HP Bar -->
-          <div class="hud-vitals-row">
-            <div class="vital-bar vital-shield">
-              <span class="vital-tag">SHD</span>
-              <div class="vital-track">
-                <div class="vital-fill vital-fill-shield" id="hud-shield-fill"></div>
-              </div>
-              <span class="vital-num" id="hud-shield-val">60/60</span>
-            </div>
-            <div class="vital-bar vital-hp">
-              <span class="vital-tag">HP</span>
-              <div class="vital-track">
-                <div class="vital-fill vital-fill-hp" id="hud-hp-fill"></div>
-              </div>
-              <span class="vital-num" id="hud-hp-val">100/100</span>
-            </div>
-          </div>
-        </header>
-
-        <!-- Bottom HUD: 4 Class Slots Strip + Equipped Weapon Badge + Trooper Pack Chip -->
-        <footer class="hud-bottom hidden" id="hud-bottom">
-          <div class="class-slots-strip" id="class-slots-strip" aria-label="Active Wingmen and Orbital Drones">
-            <div class="class-slot is-empty" id="slot-wingman-0">
-              <span class="slot-kind">WM-L</span>
-              <span class="slot-name">EMPTY</span>
-            </div>
-            <div class="class-slot is-empty" id="slot-wingman-1">
-              <span class="slot-kind">WM-R</span>
-              <span class="slot-name">EMPTY</span>
-            </div>
-            <div class="class-slot is-empty" id="slot-drone-0">
-              <span class="slot-kind">DRN-1</span>
-              <span class="slot-name">EMPTY</span>
-            </div>
-            <div class="class-slot is-empty" id="slot-drone-1">
-              <span class="slot-kind">DRN-2</span>
-              <span class="slot-name">EMPTY</span>
-            </div>
-          </div>
-
-          <div class="hud-bottom-main">
-            <div class="weapon-badge" id="weapon-badge" data-rarity="common">
-              <div class="weapon-rarity-bar" id="weapon-rarity-bar"></div>
-              <div class="weapon-info">
-                <div class="weapon-top-row">
-                  <span class="weapon-name" id="weapon-name">Pulse Repeater</span>
-                  <div class="weapon-metrics">
-                    <span class="weapon-dps" id="weapon-dps">113 DPS</span>
-                    <span class="weapon-crit" id="weapon-crit">16% CRIT</span>
-                  </div>
-                </div>
-                <div class="weapon-sub-row">
-                  <span class="weapon-tier" id="weapon-tier">COMMON</span>
-                  <div class="weapon-affixes" id="weapon-affixes">
-                    <span class="affix-chip">STD ISSUE</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div class="squad-chip" id="squad-chip" data-tier="0">
-              <div class="squad-chip-top">
-                <span class="squad-chip-label">PACK</span>
-                <span class="veteran-badge hidden" id="veteran-badge">★0</span>
-              </div>
-              <span class="squad-chip-val" id="squad-val">x2</span>
-              <span class="squad-chip-dps" id="squad-dps">+0 DPS</span>
-              <div class="squad-vet-track" title="Progress to next ★ Veteran (+15% DMG &amp; Pierce)">
-                <div class="squad-vet-fill" id="squad-vet-fill"></div>
-              </div>
             </div>
           </div>
         </footer>
@@ -274,9 +278,10 @@
 
             <div class="debug-section">
               <div class="debug-section-label">ENCOUNTER &amp; DRAFT TRIGGERS</div>
-              <div class="debug-btn-grid debug-grid-3">
+              <div class="debug-btn-grid debug-grid-2">
                 <button type="button" class="debug-btn debug-btn-cyan" id="btn-dbg-draft">Synth Draft</button>
                 <button type="button" class="debug-btn debug-btn-orange" id="btn-dbg-speeder">Loot-Speeder</button>
+                <button type="button" class="debug-btn debug-btn-magenta" id="btn-dbg-miniboss">Mini-Boss</button>
                 <button type="button" class="debug-btn debug-btn-magenta" id="btn-dbg-boss">Jump Boss</button>
               </div>
             </div>

@@ -16,6 +16,9 @@ const STORAGE_MUSIC_VOLUME = 'lootlane_music_volume';
  */
 export class SoundFX {
   private ctx: AudioContext | null = null;
+  private masterCompressor: DynamicsCompressorNode | null = null;
+  private masterGain: GainNode | null = null;
+  private sfxGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private muted = false;
   private lastShotAt = 0;
@@ -26,6 +29,12 @@ export class SoundFX {
   private lastComboAt = 0;
   private lastGateBumpAt = 0;
   private lastOvercritAt = 0;
+  private lastExplosionAt = 0;
+  private lastHeavyExplosionAt = 0;
+  private lastSalvageAt = 0;
+  private lastSquadHitAt = 0;
+  private lastTelegraphAt = 0;
+  private lastLaserAt = 0;
   private activeVoices = 0;
   private critStreak = 0;
 
@@ -71,7 +80,33 @@ export class SoundFX {
     }
   }
 
+  private ensureAudioGraph(ctx: AudioContext): void {
+    if (!this.masterCompressor) {
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.setValueAtTime(-10, ctx.currentTime);
+      comp.knee.setValueAtTime(12, ctx.currentTime);
+      comp.ratio.setValueAtTime(12, ctx.currentTime);
+      comp.attack.setValueAtTime(0.003, ctx.currentTime);
+      comp.release.setValueAtTime(0.12, ctx.currentTime);
+      this.masterCompressor = comp;
+    }
+    if (!this.masterGain) {
+      const mGain = ctx.createGain();
+      mGain.gain.setValueAtTime(0.9, ctx.currentTime);
+      this.masterGain = mGain;
+      this.masterCompressor.connect(mGain);
+      mGain.connect(ctx.destination);
+    }
+    if (!this.sfxGain) {
+      const sGain = ctx.createGain();
+      sGain.gain.setValueAtTime(0.78, ctx.currentTime);
+      this.sfxGain = sGain;
+      sGain.connect(this.masterCompressor);
+    }
+  }
+
   private ensureMusicNodes(ctx: AudioContext): void {
+    this.ensureAudioGraph(ctx);
     if (!this.musicFilter) {
       const filter = ctx.createBiquadFilter();
       filter.type = 'lowpass';
@@ -84,7 +119,7 @@ export class SoundFX {
       gain.gain.setValueAtTime(0.0001, ctx.currentTime);
       this.musicGain = gain;
       this.musicFilter.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.masterCompressor ?? ctx.destination);
     }
   }
 
@@ -122,6 +157,7 @@ export class SoundFX {
         this.noiseBuffer = this.createNoiseBuffer(this.ctx);
       }
       if (this.ctx) {
+        this.ensureAudioGraph(this.ctx);
         this.ensureMusicNodes(this.ctx);
         this.attachVisibilityHandler();
         void this.preloadMusic();
@@ -290,6 +326,7 @@ export class SoundFX {
     if (!this.noiseBuffer) {
       this.noiseBuffer = this.createNoiseBuffer(this.ctx);
     }
+    this.ensureAudioGraph(this.ctx);
     return this.ctx;
   }
 
@@ -312,24 +349,29 @@ export class SoundFX {
     duration: number,
     peakGain: number
   ): void {
+    if (this.activeVoices >= 16) return;
+    const t = Math.max(ctx.currentTime, startTime);
+    const dur = Math.max(0.015, duration);
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = type;
-    osc.frequency.setValueAtTime(Math.max(20, startFreq), startTime);
+    osc.frequency.setValueAtTime(Math.max(20, startFreq), t);
     if (endFreq !== startFreq) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), startTime + duration);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), t + dur);
     }
-    gain.gain.setValueAtTime(Math.max(0.0001, peakGain), startTime);
-    gain.gain.exponentialRampToValueAtTime(0.0008, startTime + duration);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(Math.max(0.0005, peakGain), t + Math.min(0.003, dur * 0.25));
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     osc.connect(gain);
-    gain.connect(ctx.destination);
-    if (this.activeVoices >= 24) return;
+    gain.connect(this.sfxGain ?? ctx.destination);
     this.activeVoices++;
     osc.onended = () => {
       this.activeVoices = Math.max(0, this.activeVoices - 1);
+      osc.disconnect();
+      gain.disconnect();
     };
-    osc.start(startTime);
-    osc.stop(startTime + duration + 0.015);
+    osc.start(t);
+    osc.stop(t + dur + 0.015);
   }
 
   private playNoise(
@@ -342,33 +384,38 @@ export class SoundFX {
     filterFreqEnd?: number,
     q = 1.2
   ): void {
-    if (!this.noiseBuffer) return;
+    if (!this.noiseBuffer || this.activeVoices >= 16) return;
+    const t = Math.max(ctx.currentTime, startTime);
+    const dur = Math.max(0.015, duration);
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
 
     const filter = ctx.createBiquadFilter();
     filter.type = filterType;
-    filter.Q.setValueAtTime(q, startTime);
-    filter.frequency.setValueAtTime(filterFreqStart, startTime);
+    filter.Q.setValueAtTime(q, t);
+    filter.frequency.setValueAtTime(filterFreqStart, t);
     if (filterFreqEnd !== undefined && filterFreqEnd !== filterFreqStart) {
-      filter.frequency.exponentialRampToValueAtTime(Math.max(30, filterFreqEnd), startTime + duration);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(30, filterFreqEnd), t + dur);
     }
 
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(Math.max(0.0001, peakGain), startTime);
-    gain.gain.exponentialRampToValueAtTime(0.0008, startTime + duration);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(Math.max(0.0005, peakGain), t + Math.min(0.003, dur * 0.25));
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.sfxGain ?? ctx.destination);
 
-    if (this.activeVoices >= 24) return;
     this.activeVoices++;
     src.onended = () => {
       this.activeVoices = Math.max(0, this.activeVoices - 1);
+      src.disconnect();
+      filter.disconnect();
+      gain.disconnect();
     };
-    src.start(startTime);
-    src.stop(startTime + duration + 0.015);
+    src.start(t);
+    src.stop(t + dur + 0.015);
   }
 
   public playShot(archetype: WeaponArchetypeId, element: ElementId | null = null): void {
@@ -377,7 +424,7 @@ export class SoundFX {
 
     const now = ctx.currentTime;
     // Rate-limit voices so dense squad fire stays crisp without clipping
-    if (now - this.lastShotAt < 0.052) return;
+    if (now - this.lastShotAt < 0.058) return;
     this.lastShotAt = now;
 
     switch (archetype) {
@@ -424,7 +471,7 @@ export class SoundFX {
     }
 
     // Phase 3: Subtle 1-node elemental texture accent (skipped under heavy voice load)
-    if (element && this.activeVoices < 18) {
+    if (element && this.activeVoices < 10) {
       switch (element) {
         case 'cryo':
           this.playTone(ctx, 'sine', 3800, 3400, now, 0.03, 0.014);
@@ -448,14 +495,14 @@ export class SoundFX {
     const now = ctx.currentTime;
 
     if (critTier === 0) {
-      if (now - this.lastHitAt < 0.042) return;
+      if (now - this.lastHitAt < 0.055) return;
       this.lastHitAt = now;
       this.playTone(ctx, 'sine', 270, 130, now, 0.028, 0.022);
       return;
     }
 
     if (critTier === 1) {
-      if (now - this.lastCritAt < 0.032) return;
+      if (now - this.lastCritAt < 0.048) return;
       if (now - this.lastCritAt > 0.45) {
         this.critStreak = 0;
       } else {
@@ -467,25 +514,27 @@ export class SoundFX {
       const scaleMult = [1, 1.122, 1.26, 1.498, 1.682, 2.0, 2.245][this.critStreak];
       const base = 784 * scaleMult;
       this.playTone(ctx, 'triangle', base, base * 1.32, now, 0.075, 0.058);
-      this.playTone(ctx, 'sine', base * 1.5, base * 2.0, now + 0.012, 0.065, 0.032);
+      if (this.activeVoices < 11) {
+        this.playTone(ctx, 'sine', base * 1.5, base * 2.0, now + 0.012, 0.065, 0.03);
+      }
       return;
     }
 
     // critTier === 2: OVERCRIT! Huge harmonically stacked synth-bell / arpeggio punch
-    if (now - this.lastOvercritAt < 0.085) return;
+    if (now - this.lastOvercritAt < 0.11) return;
     this.lastOvercritAt = now;
     this.lastCritAt = now;
 
-    // Punchy sub-hit + shimmering synth-bell stack (2 voices under heavy load)
-    this.playTone(ctx, 'triangle', 190, 62, now, 0.09, 0.075);
-    if (this.activeVoices >= 18) {
-      this.playTone(ctx, 'sine', 2093.0, 2155.0, now + 0.02, 0.12, 0.055);
+    // Punchy sub-hit + shimmering synth-bell stack (compact 2 voices under load)
+    this.playTone(ctx, 'triangle', 190, 62, now, 0.09, 0.072);
+    if (this.activeVoices >= 10) {
+      this.playTone(ctx, 'sine', 2093.0, 2155.0, now + 0.02, 0.12, 0.052);
       return;
     }
     const arp = [1046.5, 1318.5, 1567.98, 2093.0];
     arp.forEach((freq, i) => {
       const t = now + i * 0.026;
-      this.playTone(ctx, i % 2 === 0 ? 'triangle' : 'sine', freq, freq * 1.03, t, 0.14, 0.055);
+      this.playTone(ctx, i % 2 === 0 ? 'triangle' : 'sine', freq, freq * 1.03, t, 0.14, 0.05);
     });
   }
 
@@ -493,7 +542,7 @@ export class SoundFX {
     const ctx = this.readyCtx;
     if (!ctx) return;
     const now = ctx.currentTime;
-    if (now - this.lastGateBumpAt < 0.045) return;
+    if (now - this.lastGateBumpAt < 0.055) return;
     this.lastGateBumpAt = now;
     if (positive) {
       this.playTone(ctx, 'triangle', 540, 840, now, 0.068, 0.058);
@@ -564,6 +613,8 @@ export class SoundFX {
     const ctx = this.readyCtx;
     if (!ctx) return;
     const now = ctx.currentTime;
+    if (now - this.lastSalvageAt < 0.065) return;
+    this.lastSalvageAt = now;
     // Crisp metallic coin / scrap double-chime
     this.playTone(ctx, 'triangle', 1174.66, 1210, now, 0.065, 0.052);
     this.playTone(ctx, 'sine', 1567.98, 1620, now + 0.045, 0.11, 0.062);
@@ -574,15 +625,26 @@ export class SoundFX {
     const ctx = this.readyCtx;
     if (!ctx) return;
     const now = ctx.currentTime;
-    const dur = heavy ? 0.38 : 0.16;
+    if (heavy) {
+      if (now - this.lastHeavyExplosionAt < 0.09) return;
+      if (now - this.lastExplosionAt < 0.04) return;
+      this.lastHeavyExplosionAt = now;
+      this.lastExplosionAt = now;
+    } else {
+      if (now - this.lastExplosionAt < 0.075) return;
+      this.lastExplosionAt = now;
+    }
+    const dur = heavy ? 0.34 : 0.14;
 
-    this.playTone(ctx, 'sawtooth', heavy ? 135 : 190, 26, now, dur, heavy ? 0.12 : 0.065);
-    this.playTone(ctx, 'sine', heavy ? 95 : 125, 24, now, dur * 1.05, heavy ? 0.11 : 0.055);
+    this.playTone(ctx, 'sawtooth', heavy ? 135 : 190, 26, now, dur, heavy ? 0.105 : 0.052);
+    if (heavy || this.activeVoices < 10) {
+      this.playTone(ctx, 'sine', heavy ? 95 : 125, 24, now, dur * 1.05, heavy ? 0.095 : 0.044);
+    }
     this.playNoise(
       ctx,
       now,
-      heavy ? 0.34 : 0.14,
-      heavy ? 0.1 : 0.055,
+      heavy ? 0.3 : 0.12,
+      heavy ? 0.085 : 0.042,
       'lowpass',
       heavy ? 1400 : 1100,
       140,
@@ -594,6 +656,8 @@ export class SoundFX {
     const ctx = this.readyCtx;
     if (!ctx) return;
     const now = ctx.currentTime;
+    if (now - this.lastTelegraphAt < 0.12) return;
+    this.lastTelegraphAt = now;
     // Twin rising synth alarm sweep
     this.playTone(ctx, 'sawtooth', 680, 1180, now, 0.09, 0.046);
     this.playTone(ctx, 'square', 920, 1520, now + 0.1, 0.11, 0.042);
@@ -603,26 +667,30 @@ export class SoundFX {
     const ctx = this.readyCtx;
     if (!ctx) return;
     const now = ctx.currentTime;
+    if (now - this.lastLaserAt < 0.12) return;
+    this.lastLaserAt = now;
     // Heavy synthwave laser beam discharge
-    this.playTone(ctx, 'sawtooth', 980, 115, now, 0.26, 0.085);
-    this.playTone(ctx, 'square', 490, 72, now, 0.24, 0.052);
-    this.playNoise(ctx, now, 0.22, 0.068, 'bandpass', 2200, 380, 1.5);
+    this.playTone(ctx, 'sawtooth', 980, 115, now, 0.24, 0.075);
+    this.playTone(ctx, 'square', 490, 72, now, 0.22, 0.046);
+    this.playNoise(ctx, now, 0.2, 0.058, 'bandpass', 2200, 380, 1.5);
   }
 
   public playSquadHit(heroDirect = false): void {
     const ctx = this.readyCtx;
     if (!ctx) return;
     const now = ctx.currentTime;
+    if (now - this.lastSquadHitAt < 0.09) return;
+    this.lastSquadHitAt = now;
 
     if (heroDirect) {
       // Heavy shield / hero impact
-      this.playTone(ctx, 'sawtooth', 195, 42, now, 0.22, 0.11);
-      this.playTone(ctx, 'square', 410, 110, now, 0.14, 0.055);
-      this.playNoise(ctx, now, 0.16, 0.07, 'bandpass', 1100, 260, 1.1);
+      this.playTone(ctx, 'sawtooth', 195, 42, now, 0.22, 0.1);
+      this.playTone(ctx, 'square', 410, 110, now, 0.14, 0.05);
+      this.playNoise(ctx, now, 0.16, 0.062, 'bandpass', 1100, 260, 1.1);
     } else {
       // Trooper loss thud
-      this.playTone(ctx, 'triangle', 165, 58, now, 0.13, 0.085);
-      this.playTone(ctx, 'sawtooth', 120, 48, now, 0.11, 0.048);
+      this.playTone(ctx, 'triangle', 165, 58, now, 0.13, 0.08);
+      this.playTone(ctx, 'sawtooth', 120, 48, now, 0.11, 0.044);
     }
   }
 
@@ -668,32 +736,32 @@ export class SoundFX {
     const ctx = this.readyCtx;
     if (!ctx) return;
     const now = ctx.currentTime;
-    if (now - this.lastComboAt < 0.12) return;
+    if (now - this.lastComboAt < 0.16) return;
     this.lastComboAt = now;
 
     switch (combo) {
       case 'superconduct': {
         // Icy high crystalline triangle zap + crisp bandpass hiss
-        this.playTone(ctx, 'triangle', 1046.5, 1567.98, now, 0.075, 0.068);
-        this.playTone(ctx, 'triangle', 1567.98, 2093.0, now + 0.045, 0.13, 0.06);
-        this.playTone(ctx, 'sine', 2093.0, 2637.02, now + 0.07, 0.16, 0.036);
-        this.playNoise(ctx, now, 0.14, 0.048, 'bandpass', 3200, 1400, 1.8);
+        this.playTone(ctx, 'triangle', 1046.5, 1567.98, now, 0.075, 0.062);
+        this.playTone(ctx, 'triangle', 1567.98, 2093.0, now + 0.045, 0.13, 0.054);
+        this.playTone(ctx, 'sine', 2093.0, 2637.02, now + 0.07, 0.16, 0.032);
+        this.playNoise(ctx, now, 0.14, 0.042, 'bandpass', 3200, 1400, 1.8);
         break;
       }
       case 'meltdown': {
         // Low bubbling saw boom + acid resonant sweep
-        this.playTone(ctx, 'sawtooth', 180, 60, now, 0.24, 0.088);
-        this.playTone(ctx, 'triangle', 110, 48, now + 0.02, 0.22, 0.065);
-        this.playTone(ctx, 'sawtooth', 600, 1400, now + 0.015, 0.18, 0.042);
-        this.playNoise(ctx, now, 0.22, 0.052, 'bandpass', 600, 1400, 2.8);
+        this.playTone(ctx, 'sawtooth', 180, 60, now, 0.24, 0.078);
+        this.playTone(ctx, 'triangle', 110, 48, now + 0.02, 0.22, 0.058);
+        this.playTone(ctx, 'sawtooth', 600, 1400, now + 0.015, 0.18, 0.038);
+        this.playNoise(ctx, now, 0.22, 0.046, 'bandpass', 600, 1400, 2.8);
         break;
       }
       case 'thermal_shatter': {
         // Sharp glass-snap + sub thump
-        this.playTone(ctx, 'triangle', 1800, 420, now, 0.12, 0.062);
-        this.playNoise(ctx, now, 0.13, 0.062, 'highpass', 2400, 1200, 1.4);
-        this.playTone(ctx, 'sine', 150, 45, now, 0.2, 0.105);
-        this.playTone(ctx, 'sawtooth', 120, 40, now + 0.01, 0.14, 0.045);
+        this.playTone(ctx, 'triangle', 1800, 420, now, 0.12, 0.058);
+        this.playNoise(ctx, now, 0.13, 0.055, 'highpass', 2400, 1200, 1.4);
+        this.playTone(ctx, 'sine', 150, 45, now, 0.2, 0.092);
+        this.playTone(ctx, 'sawtooth', 120, 40, now + 0.01, 0.14, 0.04);
         break;
       }
       case 'acid_arc': {
@@ -701,9 +769,9 @@ export class SoundFX {
         const notes = [523.25, 783.99, 1174.66, 1567.98];
         notes.forEach((freq, i) => {
           const t = now + i * 0.032;
-          this.playTone(ctx, i % 2 === 0 ? 'square' : 'triangle', freq, freq * 1.04, t, 0.09, 0.042);
+          this.playTone(ctx, i % 2 === 0 ? 'square' : 'triangle', freq, freq * 1.04, t, 0.09, 0.038);
         });
-        this.playNoise(ctx, now, 0.14, 0.042, 'bandpass', 2600, 1000, 2.4);
+        this.playNoise(ctx, now, 0.14, 0.038, 'bandpass', 2600, 1000, 2.4);
         break;
       }
     }
@@ -713,7 +781,7 @@ export class SoundFX {
     const ctx = this.readyCtx;
     if (!ctx) return;
     const now = ctx.currentTime;
-    if (now - this.lastElementProcAt < 0.08) return;
+    if (now - this.lastElementProcAt < 0.11) return;
     this.lastElementProcAt = now;
 
     switch (element) {
@@ -740,6 +808,8 @@ export class SoundFX {
     const ctx = this.readyCtx;
     if (!ctx) return;
     const now = ctx.currentTime;
+    if (now - this.lastTelegraphAt < 0.12) return;
+    this.lastTelegraphAt = now;
     // Rising dual-tone orbital lock sonar chime
     this.playTone(ctx, 'sine', 587.33, 880.0, now, 0.14, 0.052);
     this.playTone(ctx, 'triangle', 1174.66, 1760.0, now, 0.11, 0.026);

@@ -357,6 +357,8 @@ export interface CampaignRunState {
   runScrap: number;
   baseStartingTroopers: number; // Active Troopers reset to this at every combat node
   rerollCharges: number;
+  shopPaidRerollsUsed: number;
+  shopTroopersBought: number;
   synthCoresEarned: number;
   lootGuard: LootDroughtState;
   totals: CampaignRunTotals;
@@ -566,9 +568,48 @@ export interface Enemy {
   prismStopY?: number;
   prismAngle?: number;
   prismSweepDir?: 1 | -1;
+  // Mini-Boss sliding laser & burst AI state
+  miniBossState?: 'entering' | 'patrol' | 'telegraph' | 'sweeping' | 'cooldown';
+  miniBossTimer?: number;
+  miniBossSweepDir?: 1 | -1;
+  miniBossVolleyCd?: number;
   spawnedAt?: number;
   firstHitAt?: number;
   dead?: boolean;
+}
+
+export interface EnemyProjectile {
+  id: number;
+  kind: 'artillery_shell' | 'rolling_mine' | 'solar_orb';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  damage: number;
+  hp: number;
+  maxHp: number;
+  color: string;
+  accentColor: string;
+  life: number;
+  pulse: number;
+  hitFlash?: number;
+}
+
+export interface EnemySweepingLaser {
+  id: number;
+  enemyId: number;
+  x: number;
+  y: number;
+  startX: number;
+  endX: number;
+  width: number;
+  phase: 'telegraph' | 'fire';
+  progress: number;
+  damage: number;
+  hitCooldown: number;
+  color: string;
+  accentColor: string;
 }
 
 export interface SniperBeam {
@@ -598,6 +639,8 @@ export interface OrbitalStrike {
 export interface SolarPrismRay {
   id: number;
   enemyId: number;
+  ownerKind?: 'enemy' | 'boss';
+  mirrorPartId?: number;
   x: number;
   y: number;
   angle: number; // radians from straight down (0 = straight down)
@@ -684,6 +727,21 @@ export interface SectorBoss {
   secondaryLaser?: BossLaserAttack;
   missileCooldown?: number;
   singularityTimer?: number;
+  attackPatternIndex?: number;
+  ramState?: 'idle' | 'telegraph' | 'charging' | 'returning';
+  ramTimer?: number;
+  ramDuration?: number;
+  ramLaneX?: number;
+  ramHasHit?: boolean;
+  volleyCooldown?: number;
+  volleyShotsLeft?: number;
+  volleySafeLane?: LaneIndex;
+  mineCooldown?: number;
+  orbVolleyCooldown?: number;
+  orbWavesLeft?: number;
+  prismSalvoCooldown?: number;
+  cascadeStrikes?: Array<{ lane: LaneIndex; delay: number }>;
+  droneSquadCooldown?: number;
   status?: EnemyStatusState;
   hitFlash: number;
   defeated: boolean;
@@ -990,6 +1048,8 @@ export interface RenderState {
   sniperBeams: SniperBeam[];
   orbitalStrikes: OrbitalStrike[];
   prismRays: SolarPrismRay[];
+  enemyProjectiles: EnemyProjectile[];
+  enemyLasers: EnemySweepingLaser[];
   boss: SectorBoss | null;
   bullets: Bullet[];
   dmgNumbers: DamageNumber[];
